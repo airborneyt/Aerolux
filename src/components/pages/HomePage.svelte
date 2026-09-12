@@ -151,7 +151,7 @@ function handleOpenProject() {
     <!-- easter egg -->
     {#if showEgg}
         <div class="al-tip-card" style="border-color:var(--color-success-border);background:var(--color-success-subtle);margin-bottom:var(--space-4);animation:al-slide-up 0.3s ease both">
-            <img src="/airborneyt.svg" alt="Made by Airborne" width="25" height="25" />
+            <img src="/images/airborneyt.svg" alt="Made by Airborne" width="25" height="25" />
             <span class="al-tip-label" style="color:var(--color-success)">
                 {egg}
             </span>
