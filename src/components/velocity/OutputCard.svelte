@@ -125,9 +125,7 @@ function handleShare() {
 
         <div style="display:flex;gap:6px;margin-left:auto;position:relative">
             <button class="al-btn" onclick={() => presetNameOpen = !presetNameOpen}
-                title="Save as preset">💾</button>
-            <button class="al-btn" onclick={handleShare}
-                title="Share gradient as URL">🔗 Share</button>
+                title="Save as preset">Save</button>
             <button class="al-btn" onclick={handleCopy}>Copy</button>
             <button class="al-btn al-btn-green" onclick={handleExport}>⬇ Export .txt</button>
         </div>
