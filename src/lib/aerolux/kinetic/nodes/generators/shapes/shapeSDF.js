@@ -96,7 +96,7 @@ export function insideXShape(lx, ly, armLength, armWidth) {
     const rad = -Math.PI / 4;
     const rx = lx * Math.cos(rad) - ly * Math.sin(rad);
     const ry = lx * Math.sin(rad) + ly * Math.cos(rad);
-    return insideCross(rx, ry, armLength, armWidth);
+    return insidePlus(rx, ry, armLength, armWidth);
 }
 
 /**
