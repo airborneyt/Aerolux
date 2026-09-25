@@ -5,6 +5,8 @@ import NewProjectModal from '../modals/NewProjectModal.svelte';
 import RecentProjectsList from '../home/RecentProjectsList.svelte';
 import { router, clearIntent } from '../../stores/router.svelte.js';
 import { openProject, loadRecentProject } from '../../stores/projects.svelte.js';
+import { startNewProject } from '../../lib/aerolux/menu.svelte.js';
+import { settings } from '../../stores/settings.svelte.js';
 import { hapticMajorAction } from '../../lib/aerolux/haptics';
 
 let { onNewProject, onOpenProject, onOpenRecent } = $props();
@@ -42,6 +44,7 @@ const eggs = [
     'Lightshows bro, lightshows!',
     'choqam olkowk... impressed... 🫪',
     'this is FIRE!!! extinguish it!!!',
+    'attic',
     'on the lights, sure, on the song HELL NO.',
     'The world hasn\'t ended yet.',
     'Keep making great stuff.',
@@ -92,6 +95,11 @@ async function handleOpenRecent(recent) {
 
 function handleNewProject() {
     hapticMajorAction();
+    const defaultEditor = settings.constants?.defaultEditor;
+    if (defaultEditor === 'velocity' || defaultEditor === 'kinetic') {
+        startNewProject(defaultEditor);
+        return;
+    }
     newProjectModalOpen = true;
 }
 
@@ -189,7 +197,7 @@ function handleOpenProject() {
 
     <!-- version stamp -->
     <p class="al-dim" style="text-align:center;padding-top:var(--space-4)">
-        Aerolux 2.0.0-alpha.5 · by Airborne
+        Aerolux 2.0.0-alpha.6 · by Airborne
     </p>
 
     <NewProjectModal bind:open={newProjectModalOpen} />

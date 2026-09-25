@@ -44,7 +44,7 @@ const subtitle = $derived(
 .ucm-overlay {
     position:        fixed;
     inset:           0;
-    z-index:         2000;
+    z-index:         9999;
     display:         flex;
     align-items:     center;
     justify-content: center;

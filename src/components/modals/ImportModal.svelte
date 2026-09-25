@@ -6,6 +6,8 @@
 <script>
 import { open }         from '@tauri-apps/plugin-dialog';
 import { readTextFile } from '@tauri-apps/plugin-fs';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { onMount } from 'svelte';
 import { editor }       from '../../stores/velocity.svelte.js';
 import { pushUndo }     from '../../stores/velocityActions.svelte.js';
 import { parseImportedGradient } from '../../lib/aerolux/import-logic.js';
@@ -22,6 +24,30 @@ let isDragging      = $state(false);
 let pendingStops  = null;
 let pendingSteps  = null;
 let pendingNextId = null;
+
+onMount(() => {
+    let unlisten;
+    let disposed = false;
+    getCurrentWebview().onDragDropEvent(async event => {
+        if (!modalOpen || event.payload.type !== 'drop') return;
+        const path = event.payload.paths?.[0];
+        if (!path) return;
+        const name = path.split(/[\\/]/).pop() ?? '';
+        if (!name.toLowerCase().endsWith('.txt')) {
+            status = '✗ Please drop a .txt file exported from Aerolux';
+            statusOk = false;
+            confirmDisabled = true;
+            return;
+        }
+        try { handleText(await readTextFile(path), name); }
+        catch (err) {
+            status = '✗ Could not read file: ' + err.message;
+            statusOk = false;
+            confirmDisabled = true;
+        }
+    }).then(stop => { if (disposed) stop(); else unlisten = stop; });
+    return () => { disposed = true; unlisten?.(); };
+});
 
 // parse text ────────────────────────────────────────────────────────
 function handleText(text, filename = '') {

@@ -23,6 +23,7 @@ import { showToast } from '../../lib/aerolux/toast.js';
 import { hapticSnap, hapticTick } from '../../lib/aerolux/haptics.js';
 import { registerDropHandler, unregisterDropHandler, requestRename } from '../../stores/kineticUiSignals.svelte.js';
 import GraphBreadcrumb from './GraphBreadcrumb.svelte';
+import { focusKineticSurface, registerKineticKeyboardActions } from '../../stores/kineticKeyboard.svelte.js';
 
 const NODE_W = 170;
 const NODE_H = 56;
@@ -35,6 +36,8 @@ const WIRE_SNAP_DISTANCE = 24;
 let { boundMultiSelectCount = $bindable(0) } = $props();
 
 let svgEl = $state(null);
+let graphBox = $state({ width: 0, height: 0 });
+let graphMapDrag = false;
 
 // device filter ––––––––––––––––––––––––––––––––––––––––––––––––––––
 let deviceFilterId = $state(null);
@@ -58,6 +61,30 @@ let panOrigin  = { x: 0, y: 0 };
 function graphToScreen(gx, gy) { return { x: gx * zoom + pan.x, y: gy * zoom + pan.y }; }
 function screenToGraph(sx, sy) { return { x: (sx - pan.x) / zoom, y: (sy - pan.y) / zoom }; }
 function resetView() { pan = { ...DEFAULT_PAN }; zoom = DEFAULT_ZOOM; }
+
+const graphBounds = $derived.by(() => {
+    const instances = currentInstances();
+    if (!instances.length) return null;
+    const xs = instances.map(n => n.position?.x ?? 0), ys = instances.map(n => n.position?.y ?? 0);
+    const x0 = Math.min(...xs) - 36, y0 = Math.min(...ys) - 36;
+    const x1 = Math.max(...xs) + NODE_W + 36, y1 = Math.max(...ys) + NODE_H + 36;
+    return { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) };
+});
+const graphNeedsMinimap = $derived.by(() => {
+    if (!graphBounds || !graphBox.width || !graphBox.height) return false;
+    const x0 = -pan.x / zoom, y0 = -pan.y / zoom;
+    const x1 = (graphBox.width - pan.x) / zoom, y1 = (graphBox.height - pan.y) / zoom;
+    return x0 > graphBounds.x || y0 > graphBounds.y || x1 < graphBounds.x + graphBounds.width || y1 < graphBounds.y + graphBounds.height;
+});
+function graphMapNavigate(e) {
+    if (!graphBounds || !svgEl) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const u = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const v = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    const gx = graphBounds.x + u * graphBounds.width;
+    const gy = graphBounds.y + v * graphBounds.height;
+    pan = { x: graphBox.width / 2 - gx * zoom, y: graphBox.height / 2 - gy * zoom };
+}
 
 // wire dragging ––––––––––––––––––––––––––––––––––––––––––––––––––––
 let pendingWire = $state(null);
@@ -476,92 +503,53 @@ function addFromSearch(nodeId) {
 }
 
 // keyboard –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-function isTyping(e) {
-    const tag = e.target?.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable;
-}
-function onKeyDown(e) {
-    if (isTyping(e)) return;
-
-    const mod = e.metaKey || e.ctrlKey;
-
-    if (mod && e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        handleDuplicateSelection();
-        return;
-    }
-    if (mod && e.key.toLowerCase() === 'c') {
-        e.preventDefault();
+const graphKeyboardActions = {
+    duplicate: handleDuplicateSelection,
+    copy: () => {
         const ids = multiSelectCount > 0 ? [...multiSelected] : (kinetic.selectedInstanceId ? [kinetic.selectedInstanceId] : []);
         if (ids.length) copySelectionToClipboard(ids);
-        return;
-    }
-    if (mod && e.key.toLowerCase() === 'v') {
-        e.preventDefault();
+    },
+    paste: () => {
         const pastedIds = pasteClipboard();
         if (pastedIds.length) {
             clearMultiSelect();
             multiSelected = new Set(pastedIds);
         }
-        return;
-    }
-    if (mod && e.key.toLowerCase() === 'a') {
-        e.preventDefault();
+    },
+    selectAll: () => {
         multiSelected = new Set(currentInstances().map(n => n.instanceId));
-        return;
-    }
-    if (mod && e.key.toLowerCase() === 'g') {
-        e.preventDefault();
-        handleGroup();
-        return;
-    }
-    if (mod && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redoKinetic(); else undoKinetic();
-        return;
-    }
-    if (mod && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        redoKinetic();
-        return;
-    }
-    if (e.key === 'Home' || e.key === '.') {
-        e.preventDefault();
-        resetView();
-        return;
-    }
-    if (e.key === 'Delete' || e.key === 'Backspace') {
+    },
+    group: handleGroup,
+    undo: undoKinetic,
+    redo: redoKinetic,
+    resetView,
+    toggleNode: () => { if (kinetic.selectedInstanceId) toggleNode(kinetic.selectedInstanceId); },
+    delete: () => {
         if (multiSelectCount > 0) {
             runKineticBatch(() => { for (const id of multiSelected) removeNode(id); });
             clearMultiSelect();
         } else if (kinetic.selectedInstanceId) removeNode(kinetic.selectedInstanceId);
         else if (kinetic.selectedWireId) removeWire(kinetic.selectedWireId);
-    }
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
-        const step = e.shiftKey ? 20 : 4;
-        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
-        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
-        if (nudgeSelection(dx, dy)) e.preventDefault();
-        return;
-    }
-    if (e.key === 'Escape') {
-        if (boxSelect) {
-            boxSelect = null;
-        } else if (searchOpen || ctxMenu || multiSelectCount > 0) {
+    },
+    escape: () => {
+        if (boxSelect) boxSelect = null;
+        else if (searchOpen || ctxMenu || multiSelectCount > 0) {
             searchOpen = false;
             ctxMenu = null;
             clearMultiSelect();
-        } else if (kinetic.graphPath.length) {
-            // nothing else to dismiss; back out one composite level, so
-            // the breadcrumb isn't the only way out of a nested graph.
-            closeComposite();
-        }
-    }
-}
-
-
-onMount(() => window.addEventListener('keydown', onKeyDown));
-onDestroy(() => window.removeEventListener('keydown', onKeyDown));
+        } else if (kinetic.graphPath.length) closeComposite();
+    },
+    arrow: (key, shift) => {
+        if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) return;
+        const step = shift ? 20 : 4;
+        const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
+        const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+        return nudgeSelection(dx, dy);
+    },
+};
+let unregisterGraphKeys;
+onMount(() => { unregisterGraphKeys = registerKineticKeyboardActions('graph', graphKeyboardActions); });
+onDestroy(() => unregisterGraphKeys?.());
 
 // bound API for the parent page (KineticPage.svelte's top bar) –––––
 // lets a page-level Bake/Group button act on whatever's currently 
@@ -576,8 +564,10 @@ export function getMultiSelectCount() { return multiSelectCount; }
 
 <svg
     bind:this={svgEl}
+    bind:clientWidth={graphBox.width}
+    bind:clientHeight={graphBox.height}
     class="ng-canvas"
-    onpointerdown={onBgPointerDown}
+    onpointerdown={e => { focusKineticSurface('graph'); onBgPointerDown(e); }}
     onpointermove={onBgPointerMove}
     onpointerup={onBgPointerUp}
     onwheel={onBgWheel}
@@ -604,7 +594,7 @@ export function getMultiSelectCount() { return multiSelectCount; }
                 <path
                     class="ng-wire {kinetic.selectedWireId === wire.id ? 'selected' : ''}"
                     d={wirePath(fp.x, fp.y, tp.x, tp.y)}
-                    onclick={() => selectWire(wire.id)}
+                    onclick={() => { focusKineticSurface('graph'); selectWire(wire.id); }}
                     ondblclick={() => removeWire(wire.id)}
                 />
             {/if}
@@ -633,7 +623,7 @@ export function getMultiSelectCount() { return multiSelectCount; }
             <g
                 class="ng-node ng-node-blur {selected ? 'selected' : ''} {multiSel ? 'multi-selected' : ''} {!instance.enabled ? 'bypassed' : ''} {isDimmed(instance.instanceId) ? 'dimmed' : ''}"
                 transform="translate({gx},{gy})"
-                onpointerdown={e => onNodePointerDown(e, instance.instanceId)}
+                onpointerdown={e => { focusKineticSurface('graph'); onNodePointerDown(e, instance.instanceId); }}
                 oncontextmenu={e => onNodeRightClick(e, instance.instanceId)}
                 ondblclick={e => onNodeDblClick(e, instance)}
             >
@@ -686,6 +676,22 @@ export function getMultiSelectCount() { return multiSelectCount; }
         <text x="50%" y="52%" class="ng-empty-s" text-anchor="middle">Double-click, or drag from the Node Menu, to add a node</text>
     {/if}
 </svg>
+
+{#if graphNeedsMinimap && graphBounds}
+    {@const scale = Math.min(124 / graphBounds.width, 78 / graphBounds.height)}
+    {@const viewX = (-pan.x / zoom - graphBounds.x) * scale}
+    {@const viewY = (-pan.y / zoom - graphBounds.y) * scale}
+    {@const viewW = graphBox.width / zoom * scale}
+    {@const viewH = graphBox.height / zoom * scale}
+    <div class="ng-minimap" role="presentation" onpointerdown={e => { graphMapDrag = true; e.currentTarget.setPointerCapture(e.pointerId); graphMapNavigate(e); }} onpointermove={e => { if (graphMapDrag) graphMapNavigate(e); }} onpointerup={() => graphMapDrag = false}>
+        <svg width={graphBounds.width * scale} height={graphBounds.height * scale}>
+            {#each currentInstances() as instance (instance.instanceId)}
+                <rect x={((instance.position?.x ?? 0) - graphBounds.x) * scale} y={((instance.position?.y ?? 0) - graphBounds.y) * scale} width={NODE_W * scale} height={NODE_H * scale} rx="1" fill={NODE_DEFS[instance.nodeId]?.color ?? 'var(--color-text-dim)'} opacity=".8" />
+            {/each}
+            <rect x={viewX} y={viewY} width={viewW} height={viewH} class="ng-minimap-view" />
+        </svg>
+    </div>
+{/if}
 
 {#if kinetic.devices.length > 1}
     <div class="ng-device-filter">
@@ -776,6 +782,9 @@ export function getMultiSelectCount() { return multiSelectCount; }
     cursor:   default;
     user-select: none;
 }
+.ng-minimap { position: absolute; z-index: 18; right: 12px; bottom: 12px; width: 140px; height: 94px; box-sizing: border-box; display: grid; place-items: center; overflow: hidden; padding: 5px; border: 1px solid var(--color-border-bright); background: var(--color-glass-header); box-shadow: var(--shadow-card); cursor: grab; touch-action: none; }
+.ng-minimap:active { cursor: grabbing; }
+.ng-minimap-view { fill: var(--color-accent-subtle); stroke: var(--color-accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .ng-bg { cursor: default; }
 
 .ng-wire {

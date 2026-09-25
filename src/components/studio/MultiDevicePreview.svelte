@@ -106,13 +106,14 @@ const scale = $derived(computeFitScale(containerW, containerH, bounds.width, bou
         <p class="al-hint-text">No enabled devices. Add one from the Stage.</p>
     {:else}
         <div class="mdp-canvas" style="width:{bounds.width * scale}px; height:{bounds.height * scale}px">
-            {#each enabledDevices as device (device.id)}
+            {#each enabledDevices as device, index (device.id)}
                 {@const tileSize = DEVICE_FOOTPRINT.width * scale}
                 <div
                     class="mdp-device"
                     style="left:{(device.position.x - bounds.minX) * scale}px;
                            top:{(device.position.y - bounds.minY) * scale}px;
-                           width:{tileSize}px; height:{tileSize}px;"
+                           width:{tileSize}px; height:{tileSize}px;
+                           z-index:{device.layer ?? index};"
                 >
                     <div class="mdp-rotator" style="transform:rotate({device.rotation}deg)">
                         <VirtualLP

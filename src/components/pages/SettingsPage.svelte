@@ -357,9 +357,9 @@ async function resetAllSettings() {
                             <div class="al-setting-label">Default gradient steps</div>
                             <div class="al-setting-desc">Number of generated colour steps for new Velocity projects.</div>
                         </div>
-                        <input class="al-num-input" type="number" min="2" max="16"
+                        <input class="al-num-input" type="number" min="2" max="32"
                             value={settings.editor.velocitySteps}
-                            onchange={e => saveSetting('editor.velocitySteps', Math.max(2, Math.min(16, Number(e.target.value) || 16)))} />
+                            onchange={e => saveSetting('editor.velocitySteps', Math.max(2, Math.min(32, Number(e.target.value) || 16)))} />
                     </div>
                     <div class="al-setting-row">
                         <div>
@@ -584,7 +584,7 @@ async function resetAllSettings() {
                         <div>
                             <div class="al-setting-label">Version</div>
                         </div>
-                        <span class="al-mono">2.0.0-alpha.5</span>
+                        <span class="al-mono">2.0.0-alpha.6</span>
                     </div>
                     <div class="al-setting-row">
                         <div>

@@ -72,6 +72,13 @@ function endDrag() {
     window.removeEventListener('pointerup',   endDrag);
 }
 
+function beginEdit(e) {
+    e.stopPropagation();
+    ondragstart();
+    inputStr = displayVal.toFixed(decimals);
+    editing = true;
+}
+
 function commitInput() {
     editing = false;
     const parsed = parseFloat(inputStr);
@@ -125,11 +132,11 @@ const paths = $derived(arcPath(visualAngle));
         <svg width="64" height="64" viewBox="0 0 64 64">
             <!-- track background -->
             <path d={paths.tPath} fill="none"
-                stroke="rgba(255,255,255,0.1)" stroke-width="2"
+                stroke="var(--color-border-bright)" stroke-width="2"
                 stroke-linecap="round" />
             <!-- filled arc -->
             <path d={paths.fPath} fill="none"
-                stroke="var(--color-accent)" stroke-width="4"
+                stroke="var(--color-accent)" stroke-width="3"
                 stroke-linecap="round" />
             <!-- dot indicator -->
             <circle
@@ -139,11 +146,11 @@ const paths = $derived(arcPath(visualAngle));
             />
             <!-- centre fill -->
             <circle cx="32" cy="32" r="18"
-                fill="var(--color-surface-2)" stroke="var(--color-border)" stroke-width="1" />
+                fill="var(--color-surface-2)" stroke="var(--color-border-bright)" stroke-width="1" />
         </svg>
         
         <!-- value readout, click to type -->
-        <div style="margin-top:4px;" class="knob-readout" onclick={() => { ondragstart(); editing = true; inputStr = displayVal.toFixed(decimals); }}>
+        <div class="knob-readout">
             {#if editing}
                 <input
                     class="knob-input"
@@ -153,8 +160,10 @@ const paths = $derived(arcPath(visualAngle));
                     autofocus
                 />
             {:else}
-                <span class="knob-value">{displayVal.toFixed(decimals)}</span>
-                {#if unit}<span class="knob-unit">{unit}</span>{/if}
+                <button class="knob-value-button" onclick={beginEdit} title="Click to type a value">
+                    <span class="knob-value">{displayVal.toFixed(decimals)}</span>
+                    {#if unit}<span class="knob-unit">{unit}</span>{/if}
+                </button>
             {/if}
         </div>
     </div>
@@ -172,14 +181,14 @@ const paths = $derived(arcPath(visualAngle));
     flex-direction:  column;
     align-items:     center;
     user-select:     none;
+    touch-action:    none;
+    border-radius:   50%;
+    outline:none;
 }
-.knob-readout {
-    display:         flex;
-    align-items:     baseline;
-    gap:             2px;
-    margin-top:      -6px;
-    cursor:          text;
-}
+.knob-body:focus-visible { outline:2px solid var(--color-accent); outline-offset:3px; border-radius:50%; }
+.knob-readout { display:flex; align-items:baseline; justify-content:center; min-height:22px; margin-top:-4px; }
+.knob-value-button { display:inline-flex; align-items:baseline; gap:3px; padding:2px 5px; border:1px solid transparent; border-radius:var(--radius-xs, 3px); background:transparent; cursor:text; }
+.knob-value-button:hover { border-color:var(--color-border); background:var(--color-surface-1); }
 .knob-value { font-family: 'Geist Mono', monospace; font-size: 12px; color: var(--color-text); }
 .knob-unit  { font-size: 10px; color: var(--color-text-dim); }
 .knob-input {
@@ -194,4 +203,5 @@ const paths = $derived(arcPath(visualAngle));
     padding:         2px 4px;
     outline:         none;
 }
+.knob-body:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
 </style>

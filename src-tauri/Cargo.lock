@@ -4,7 +4,7 @@ version = 3
 
 [[package]]
 name = "Aerolux"
-version = "2.0.0-alpha.5"
+version = "2.0.0-alpha.6"
 dependencies = [
  "cocoa",
  "discord-rich-presence",

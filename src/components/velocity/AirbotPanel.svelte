@@ -13,7 +13,7 @@ import { readFile }           from '@tauri-apps/plugin-fs';
 
 import { editor }             from '../../stores/velocity.svelte.js';
 import { pushUndo }           from '../../stores/velocityActions.svelte.js';
-import { setLlamaStatus, initLlamaServerStore } from '../../stores/llama-server.svelte.js';
+import { llamaServer, setLlamaStatus, initLlamaServerStore } from '../../stores/llama-server.svelte.js';
 
 import { toHex }              from '../../lib/aerolux/palette.js';
 import { showToast }          from '../../lib/aerolux/toast.js';
@@ -200,6 +200,25 @@ onMount(async () => {
     // initialise shared store
     // idempotent, safe to call here even if another component calls it too
     await initLlamaServerStore();
+
+    // restore local controls from app-wide server state when remounted
+    switch (llamaServer.status) {
+        case 'ready':
+            serverStatus = 'ready';
+            serverStatusText = 'Airbot ready';
+            break;
+        case 'starting':
+            serverStatus = 'starting';
+            serverStatusText = 'Starting Airbot…';
+            break;
+        case 'failed':
+            serverStatus = 'error';
+            serverStatusText = 'Airbot failed to start';
+            break;
+        default:
+            serverStatus = 'idle';
+            serverStatusText = 'Not started';
+    }
 
     try { paths = await invoke('get_llama_paths'); } catch {}
 

@@ -326,13 +326,9 @@ export function isCanvasPointVisible(x, y, devices) {
     for (const device of devices ?? []) {
         if (!device.enabled) continue;
         const dx = x - device.position.x, dy = y - device.position.y;
-        let lx, ly;
-        switch (device.rotation) {
-            case 90:  lx = dy; ly = -dx; break;
-            case 180: lx = -dx; ly = -dy; break;
-            case 270: lx = -dy; ly = dx; break;
-            default:  lx = dx; ly = dy; break;
-        }
+        const rad = -(Number(device.rotation) || 0) * Math.PI / 180;
+        const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+        const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
         if (lx >= -0.5 && lx <= 9.5 && ly >= -0.5 && ly <= 9.5) return true;
     }
     return false;
@@ -343,13 +339,9 @@ export function isCanvasPointVisible(x, y, devices) {
 function stampCanvasPosition(localX, localY, devices) {
     const device = (devices ?? []).find(d => d.enabled) ?? { position: { x: 0, y: 0 }, rotation: 0 };
     const dx = localX - 4.5, dy = localY - 4.5;
-    let rx, ry;
-    switch (device.rotation) {
-        case 90:  rx = -dy; ry = dx; break;
-        case 180: rx = -dx; ry = -dy; break;
-        case 270: rx = dy; ry = -dx; break;
-        default:  rx = dx; ry = dy; break;
-    }
+    const rad = (Number(device.rotation) || 0) * Math.PI / 180;
+    const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
     return { x: rx + 4.5 + device.position.x, y: ry + 4.5 + device.position.y };
 }
 

@@ -39,14 +39,20 @@ let { open = $bindable(false) } = $props();
 
           <p class="al-label">Keyboard shortcuts</p>
           <p class="al-help-p">
-            Use the Command <code class="al-code">Cmd</code> key if you are on a Mac.<br>
-            <code class="al-code">Ctrl+Z</code> Undo &nbsp;
-            <code class="al-code">Ctrl+Y</code> Redo<br>
-            <code class="al-code">Ctrl+C</code> Copy output<br>
+            These shortcuts work in the focused Kinetic panel. Use <code class="al-code">Cmd</code> on Mac or <code class="al-code">Ctrl</code> on Windows/Linux.<br>
+            <code class="al-code">Space</code> Play / pause &nbsp;
+            <code class="al-code">Esc</code> Clear selection / close nested graph<br>
+            <code class="al-code">Cmd/Ctrl+Z</code> Undo &nbsp;
+            <code class="al-code">Cmd/Ctrl+Shift+Z</code> Redo<br>
+            <code class="al-code">Cmd/Ctrl+C</code> Copy &nbsp;
+            <code class="al-code">Cmd/Ctrl+V</code> Paste &nbsp;
+            <code class="al-code">Cmd/Ctrl+D</code> Duplicate<br>
+            <code class="al-code">Delete</code> Delete selection &nbsp;
+            <code class="al-code">Arrow keys</code> Nudge selection<br>
+            In the node graph: <code class="al-code">Cmd/Ctrl+A</code> Select all, <code class="al-code">Cmd/Ctrl+G</code> Group, <code class="al-code">Cmd/Ctrl+\</code> Toggle node menu, <code class="al-code">Home</code> Reset view.<br>
+            In automation: <code class="al-code">Cmd/Ctrl+X</code> Cut, arrows nudge selected points; hold <code class="al-code">Shift</code> for larger steps.<br>
             <code class="al-code">Enter</code> in prompt → Generate<br>
-            <code class="al-code">Esc</code> Deselect / close modal<br>
-            <code class="al-code">R</code> Randomise stops<br>
-            <code class="al-code">Delete</code> Delete selected stop
+            <code class="al-code">R</code> Randomise stops
           </p>
 
           <p class="al-label">Export</p>

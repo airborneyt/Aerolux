@@ -49,7 +49,7 @@ export function compileGraph(nodeInstances, wires, context, resolveField) {
         if (cache.has(instanceId)) return cache.get(instanceId);
 
         const instance = instances.get(instanceId);
-        if (!instance || instance.enabled === false) {
+        if (!instance) {
             cache.set(instanceId, null);
             return null;
         }
@@ -66,6 +66,15 @@ export function compileGraph(nodeInstances, wires, context, resolveField) {
         const wireA = inWires.find(w => w.toPort !== 'inputB');
         const wireB = inWires.find(w => w.toPort === 'inputB');
         const fieldA = wireA ? build(wireA.fromId) : null;
+
+        // bypass is a true wire-through for nodes with an input. source nodes
+        // have nothing to pass through and therefore become unlit
+        if (instance.enabled === false) {
+            visiting.delete(instanceId);
+            cache.set(instanceId, fieldA);
+            return fieldA;
+        }
+
         const fieldB = wireB ? build(wireB.fromId) : null;
 
         visiting.delete(instanceId);

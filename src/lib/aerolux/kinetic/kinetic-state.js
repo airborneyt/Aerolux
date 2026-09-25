@@ -14,7 +14,7 @@ const MAX_UNDO    = 40;
 const MAX_HISTORY = 12;
 
 /**
- * @param {{ getSnapshot: () => *, applySnapshot: (snap:*) => void, afterRestore?: () => void }} config
+ * @param {{ getSnapshot: () => *, applySnapshot: (snap:*) => void, afterRestore?: () => void, onToast: () => void, onHistoryChange: () => void, onStackChange: () => void }} config
  */
 export function createUndoEngine({ 
     getSnapshot, 

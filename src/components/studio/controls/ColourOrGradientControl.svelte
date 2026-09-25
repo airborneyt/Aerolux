@@ -127,10 +127,10 @@ const holdMode  = $derived(value?.holdMode ?? 'linked');
     <div class="cog-header">
         <p class="al-label" style="margin:0">{label}</p>
         <div class="cog-mode-toggle">
-            <button class="al-btn al-btn-sm {mode === 'palette' ? 'al-btn-blue' : ''}" onclick={() => setMode('palette')}>
+            <button class="al-btn al-btn-sm {mode === 'palette' ? 'al-btn-blue' : ''}" aria-pressed={mode === 'palette'} onclick={() => setMode('palette')}>
                 Colour
             </button>
-            <button class="al-btn al-btn-sm {mode === 'gradient' ? 'al-btn-blue' : ''}" onclick={() => setMode('gradient')}>
+            <button class="al-btn al-btn-sm {mode === 'gradient' ? 'al-btn-blue' : ''}" aria-pressed={mode === 'gradient'} onclick={() => setMode('gradient')}>
                 Gradient
             </button>
         </div>
@@ -165,7 +165,7 @@ const holdMode  = $derived(value?.holdMode ?? 'linked');
                 {/each}
             </div>
         {:else}
-            <p class="al-hint-text">No gradient data yet. Pick a source below.</p>
+            <p class="al-hint-text">No gradient data yet. Pick a source below, or initialise Velocity.</p>
         {/if}
 
         <select class="al-select" value={value?.gradientId ?? 'current'} onchange={e => patchGradientValue({ gradientId: e.target.value })}>
@@ -233,15 +233,16 @@ const holdMode  = $derived(value?.holdMode ?? 'linked');
 </div>
 
 <style>
-.cog-wrap    { display: flex; flex-direction: column; gap: 6px; }
-.cog-header  { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.cog-mode-toggle { display: flex; gap: 4px; }
+.cog-wrap    { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.cog-header  { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.cog-mode-toggle { display:flex; width:100%; gap:3px; padding:2px; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-0); }
+.cog-mode-toggle :global(.al-btn) { flex:1; min-width:0; justify-content:center; }
 
-.cog-preview { display: flex; align-items: center; gap: 6px; }
+.cog-preview { display:flex; align-items:center; gap:7px; min-height:20px; }
 .cog-swatch  { width: 16px; height: 16px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.15); flex-shrink: 0; }
 .cog-idx     { font-family: monospace; font-size: 10px; color: var(--color-text-dim); }
 
-.cog-palette-grid { display: grid; grid-template-columns: repeat(16, 1fr); gap: 1.5px; }
+.cog-palette-grid { display:grid; grid-template-columns:repeat(16, minmax(0, 1fr)); gap:2px; padding:3px 1px; }
 .cog-pad {
     aspect-ratio: 1; border: none; border-radius: 1.5px;
     cursor: pointer; padding: 0; transition: transform 0.08s;
@@ -254,10 +255,10 @@ const holdMode  = $derived(value?.holdMode ?? 'linked');
 .cog-pad.disabled { opacity: 0.15; cursor: not-allowed; }
 
 .cog-grad-bar {
-    height: 18px; display: flex; border-radius: var(--radius-xs);
+    height:20px; display:flex; border-radius:var(--radius-xs);
     overflow: hidden; border: 1px solid var(--color-border);
 }
-.cog-cycle-row, .cog-hold-row { display: flex; align-items: center; gap: 8px; }
-.cog-cycle-toggle { display: flex; gap: 4px; }
-.cog-pos-row       { display: flex; align-items: center; gap: 8px; }
+.cog-cycle-row, .cog-hold-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.cog-cycle-toggle { display:flex; gap:3px; }
+.cog-pos-row       { display:flex; align-items:center; gap:7px; }
 </style>

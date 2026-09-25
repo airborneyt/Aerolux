@@ -5,6 +5,8 @@
 <script>
 import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { onMount } from "svelte";
 import { parseImportedPalette } from "../../lib/aerolux/import-logic";
 import { DEFAULT_PALETTE } from "../../lib/aerolux/palette";
 import { showToast } from "../../lib/aerolux/toast";
@@ -19,6 +21,24 @@ let isDragging          = $state(false);
 
 let pendingPalette      = null;
 let pendingPaletteIndex = null;
+
+onMount(() => {
+    let unlisten;
+    let disposed = false;
+    getCurrentWebview().onDragDropEvent(async event => {
+        if (!modalOpen || event.payload.type !== 'drop') return;
+        const path = event.payload.paths?.[0];
+        if (!path) return;
+        const name = path.split(/[\\/]/).pop() ?? '';
+        try { handleText(await readTextFile(path), name); }
+        catch (err) {
+            status = '✗ Could not read file: ' + err.message;
+            statusOk = false;
+            confirmDisabled = true;
+        }
+    }).then(stop => { if (disposed) stop(); else unlisten = stop; });
+    return () => { disposed = true; unlisten?.(); };
+});
 
 // parse text
 function normalizePalette(palette) {

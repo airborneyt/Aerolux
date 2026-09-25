@@ -14,15 +14,16 @@ export const DEVICE_FOOTPRINT = { width: 10, height: 10 };
 export const DEVICE_GAP = 0;
 
 function rotatedFootprint(rotation, footprint) {
-    return (rotation === 90 || rotation === 270)
-        ? { width: footprint.height, height: footprint.width }
-        : { width: footprint.width, height: footprint.height };
+    const rad = (Number(rotation) || 0) * Math.PI / 180;
+    const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+    return { width: footprint.width * c + footprint.height * s, height: footprint.width * s + footprint.height * c };
 }
 
 /**
-    packs a new device immediately to the right of whatever's in the current
-    bottom row, wrapping to a new row beneath everything once the row would
-    exceed `maxRowWidth`.
+    packs a new device flush against the current stage bounds, wrapping to a
+    new row beneath the arrangement when the next device would exceed
+    `maxRowWidth`. rotated axis-aligned bounds are used for gapless placement 
+    at arbitrary angles
 
 @param {DeviceInstance[]} existingDevices
 @param {{footprint?, gap?, maxRowWidth?, newRotation?}} [opts]
@@ -38,32 +39,23 @@ export function computeAutoPosition(existingDevices, opts = {}) {
 
     if (!existingDevices.length) return { x: 0, y: 0 };
 
-    let maxY = -Infinity;
-    for (const d of existingDevices) {
+    const bounds = existingDevices.map(d => {
         const fp = rotatedFootprint(d.rotation, footprint);
-        maxY = Math.max(maxY, d.position.y + fp.height);
-    }
-
-    // "bottom row" = devices whose footprint's bottom edge reaches the
-    // overall bounding box's bottom edge.
-    const bottomRow = existingDevices.filter(d => {
-        const fp = rotatedFootprint(d.rotation, footprint);
-        return d.position.y + fp.height >= maxY - 0.001;
+        const offsetX = (footprint.width - fp.width) / 2;
+        const offsetY = (footprint.height - fp.height) / 2;
+        return { left: d.position.x + offsetX, top: d.position.y + offsetY, width: fp.width, height: fp.height };
     });
-
-    const rowRightEdge = Math.max(...bottomRow.map(d => {
-        const fp = rotatedFootprint(d.rotation, footprint);
-        return d.position.x + fp.width;
-    }));
-    const rowTop = Math.min(...bottomRow.map(d => d.position.y));
-
+    const minX = Math.min(...bounds.map(b => b.left));
+    const minY = Math.min(...bounds.map(b => b.top));
+    const maxX = Math.max(...bounds.map(b => b.left + b.width));
+    const maxY = Math.max(...bounds.map(b => b.top + b.height));
     const newFp = rotatedFootprint(newRotation, footprint);
-    const nextX = rowRightEdge + gap;
-
-    if (nextX + newFp.width <= maxRowWidth) {
-        return { x: nextX, y: rowTop };
-    }
-
-    // doesn't fit = start a new row beneath everything placed so far.
-    return { x: 0, y: maxY + gap };
+    const targetLeft = maxX - minX + newFp.width + gap <= maxRowWidth
+        ? maxX + gap
+        : minX;
+    const targetTop = targetLeft === minX ? maxY + gap : minY;
+    return {
+        x: targetLeft + (newFp.width - footprint.width) / 2,
+        y: targetTop + (newFp.height - footprint.height) / 2,
+    };
 }

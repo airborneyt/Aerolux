@@ -4,7 +4,7 @@ import { defineTracks, definePack } from './packs.js';
 
 defineTracks([
     { id: 'track_00', source: '/sounds/ost/track_00.mp3' },
-    { id: 'track_01', source: '/sounds/ost/track_01.mp3' },
+    { id: 'default_1am',      source: '/sounds/ost/default/1am.mp3' },
     { id: 'track_02', source: '/sounds/ost/track_02.mp3' },
     { id: 'track_03', source: '/sounds/ost/track_03.mp3' },
     { id: 'track_04', source: '/sounds/ost/track_04.mp3' },
@@ -16,7 +16,7 @@ defineTracks([
     { id: 'track_10', source: '/sounds/ost/track_10.mp3' },
     { id: 'track_11', source: '/sounds/ost/track_11.mp3' },
     { id: 'track_12', source: '/sounds/ost/track_12.mp3' },
-    { id: 'track_13', source: '/sounds/ost/track_13.mp3' },
+    { id: 'default_1pm',      source: '/sounds/ost/default/1pm.mp3' },
     { id: 'track_14', source: '/sounds/ost/track_14.mp3' },
     { id: 'track_15', source: '/sounds/ost/track_15.mp3' },
     { id: 'track_16', source: '/sounds/ost/track_16.mp3' },

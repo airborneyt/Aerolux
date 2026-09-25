@@ -21,6 +21,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { navigate } from '../../stores/router.svelte';
 import { newProject, openProject, projects, saveProject, saveProjectAs } from '../../stores/projects.svelte';
 import { router } from '../../stores/router.svelte';
+import { settings } from '../../stores/settings.svelte.js';
 import { markCleanExit } from './crash-recovery.svelte';
 import { undoKinetic, redoKinetic } from '../../stores/kinetic.svelte';
 import { undo, redo } from '../../stores/velocityActions.svelte';
@@ -85,6 +86,10 @@ export async function startNewProject(type = 'velocity') {
 }
 
 export async function openNewProjectPicker() {
+    const defaultEditor = settings.constants?.defaultEditor;
+    if (defaultEditor === 'velocity' || defaultEditor === 'kinetic') {
+        return startNewProject(defaultEditor);
+    }
     const result = await guardUnsavedChanges('new');
     if (result === 'cancel') return false;
     navigate('home', 'newProject');

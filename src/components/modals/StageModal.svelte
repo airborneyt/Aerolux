@@ -20,7 +20,8 @@
 -->
 <script>
 import {
-    kinetic, addDevice, removeDevice, setPrimaryDevice, updateDevice, deviceLabel, pushKineticUndo,
+    kinetic, addDevice, removeDevice, setPrimaryDevice, updateDevice, renameDevice, pushKineticUndo,
+    reorderDeviceLayer, deviceLayerPosition,
     connectDeviceOutput, disconnectDeviceOutput, setDeviceDisplayMode,
 } from '../../stores/kinetic.svelte.js';
 import { showToast } from '../../lib/aerolux/toast.js';
@@ -41,14 +42,13 @@ function rateLabel(hz) { return hz === 0 ? 'Unlimited' : `${hz} fps`; }
 let { open = $bindable(false) } = $props();
 
 const SCALE = 16; // px per canvas unit, for the stage's own mini-map
-const ROTATE_CYCLE = { 0: 90, 90: 180, 180: 270, 270: 0 };
 const MINI_GRID_SIZE = 10; // matches the shared grid's x/y range (0..9 on each axis)
 const GRID_SIZE = 1; // canvas units, for snapping to grid when dragging devices
 
 function footprintFor(device) {
-    return (device.rotation === 90 || device.rotation === 270)
-        ? { width: DEVICE_FOOTPRINT.height, height: DEVICE_FOOTPRINT.width }
-        : { width: DEVICE_FOOTPRINT.width, height: DEVICE_FOOTPRINT.height };
+    const rad = (Number(device.rotation) || 0) * Math.PI / 180;
+    const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+    return { width: DEVICE_FOOTPRINT.width * c + DEVICE_FOOTPRINT.height * s, height: DEVICE_FOOTPRINT.width * s + DEVICE_FOOTPRINT.height * c };
 }
 
 // single shared grid, indexed by "x,y" for O(1) lookup while rendering the
@@ -104,9 +104,21 @@ function onDragUp() {
 }
 
 // actions ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-function cycleRotation(device) {
+function setRotation(device, value) {
+    const rotation = ((Number(value) || 0) % 360 + 360) % 360;
+    if (rotation === device.rotation) return;
+    pushKineticUndo(); updateDevice(device.id, { rotation });
+}
+
+let sliderEditingDeviceId = null;
+function beginRotationSlider(device) {
+    if (sliderEditingDeviceId === device.id) return;
+    sliderEditingDeviceId = device.id;
     pushKineticUndo();
-    updateDevice(device.id, { rotation: ROTATE_CYCLE[device.rotation] ?? 0 });
+}
+function previewRotation(device, value) {
+    const rotation = ((Number(value) || 0) % 360 + 360) % 360;
+    updateDevice(device.id, { rotation });
 }
 
 function handleAddDevice() {
@@ -172,6 +184,7 @@ function padColour(frame, sysexPad) {
     const to8 = v => Math.round((v / 63) * 255);
     return `rgb(${to8(rgb[0])},${to8(rgb[1])},${to8(rgb[2])})`;
 }
+function layerPosition(device) { return deviceLayerPosition(device.id); }
 </script>
 
 {#if open}
@@ -181,12 +194,12 @@ function padColour(frame, sysexPad) {
             <h2 class="stg-title">Stage</h2>
             <button class="al-icon-btn" onclick={() => open = false}>✕</button>
         </div>
-        <p class="al-hint-text" style="margin-bottom:14px">
-            Drag devices to arrange them the way they physically sit on your desk.
-            New devices are placed automatically, dragging overrides that for just
-            that device.
-        </p>
-
+        <div class="stg-workspace">
+        <section class="stg-layout-pane">
+            <div class="stg-pane-heading">
+                <h3>Stage layout</h3>
+                <p class="al-hint-text">Drag devices to arrange them edge-to-edge.</p>
+            </div>
         <div class="stg-canvas-wrap">
             <div class="stg-canvas">
                 {#each kinetic.devices as device (device.id)}
@@ -194,11 +207,12 @@ function padColour(frame, sysexPad) {
                     {@const frame = frameFor(device.id)}
                     <div
                         class="stg-device {device.isPrimary ? 'primary' : ''} {device.enabled ? '' : 'disabled'}"
-                        style="left:{device.position.x * SCALE}px; top:{device.position.y * SCALE}px;
-                               width:{fp.width * SCALE}px; height:{fp.height * SCALE}px;"
+                        style="left:{(device.position.x + (10 - fp.width) / 2) * SCALE}px;
+                               top:{(device.position.y + (10 - fp.height) / 2) * SCALE}px;
+                               width:{fp.width * SCALE}px; height:{fp.height * SCALE}px; z-index:{device.layer ?? layerPosition(device)};"
                         onpointerdown={e => onDevicePointerDown(e, device)}
                     >
-                        <div class="stg-rotator" style="transform:rotate({device.rotation}deg)">
+                        <div class="stg-board" style="left:{(fp.width - 10) / 2 * SCALE}px; top:{(fp.height - 10) / 2 * SCALE}px; transform:rotate({device.rotation}deg)">
                             <div class="stg-mini-grid" style="grid-template-columns:repeat({MINI_GRID_SIZE},1fr); grid-template-rows:repeat({MINI_GRID_SIZE},1fr)">
                                 {#each Array(MINI_GRID_SIZE) as _, row}
                                     {#each Array(MINI_GRID_SIZE) as _, col}
@@ -211,63 +225,92 @@ function padColour(frame, sysexPad) {
                                 {/each}
                             </div>
                         </div>
-                        <div class="stg-device-label">
-                            {device.instanceNo}
-                            {#if device.isPrimary}<span class="stg-primary-badge">★</span>{/if}
-                        </div>
+                        <div class="stg-device-label">{device.instanceNo}{#if device.isPrimary}<span class="stg-primary-badge">★</span>{/if}</div>
                     </div>
                 {/each}
             </div>
         </div>
 
+        </section>
+        <section class="stg-controls-pane">
+        <div class="stg-pane-heading stg-devices-heading">
+            <h3>Devices <span>{kinetic.devices.length}</span></h3>
+        </div>
         <div class="stg-device-list">
             {#each kinetic.devices as device (device.id)}
                 <div class="stg-device-row">
-                    <span class="stg-device-id">{device.instanceNo}</span>
+                    <div class="stg-device-identity">
+                        <span class="al-dim stg-section-label">DEVICE</span>
+                        <input class="al-text-input stg-name-input" aria-label="Device name" value={device.instanceNo} maxlength="32"
+                            onchange={e => renameDevice(device.id, e.currentTarget.value)} />
+                        <div class="stg-identity-actions">
+                            <button class="al-btn al-btn-sm {device.isPrimary ? 'al-btn-blue' : ''}" onclick={() => setPrimaryDevice(device.id)}>
+                                {device.isPrimary ? '★ Primary' : 'Set primary'}
+                            </button>
+                            <label class="al-toggle-wrap stg-enabled">
+                                <input type="checkbox" checked={device.enabled}
+                                    onchange={e => { pushKineticUndo(); updateDevice(device.id, { enabled: e.target.checked }); }} />
+                                <span class="al-dim">Enabled</span>
+                            </label>
+                        </div>
+                    </div>
                     <div class="stg-device-controls">
-                        <button class="al-btn al-btn-sm" onclick={() => cycleRotation(device)}>
-                            ↻ {device.rotation}°
-                        </button>
-                        <button
-                            class="al-btn al-btn-sm {device.isPrimary ? 'al-btn-blue' : ''}"
-                            onclick={() => setPrimaryDevice(device.id)}
-                        >{device.isPrimary ? '★ Primary' : 'Set primary'}</button>
-                        <label class="al-toggle-wrap" style="margin:0 6px">
-                            <input type="checkbox" checked={device.enabled}
-                                onchange={e => { pushKineticUndo(); updateDevice(device.id, { enabled: e.target.checked }); }} />
-                            <span class="al-dim">Enabled</span>
-                        </label>
-                        <label class="stg-logomode" title="Logo and mode both render live in preview; this picks which one gets exported.">
-                            <span class="al-dim" style="font-size:10px">Export:</span>
-                            <select class="al-select stg-logomode-select" value={device.logoOrMode}
-                                onchange={e => { pushKineticUndo(); invalidateDeviceAddresses(device.id); updateDevice(device.id, { logoOrMode: e.target.value }); }}>
-                                <option value="logo">Logo</option>
-                                <option value="mode">Mode</option>
-                            </select>
-                        </label>
-                        <label class="stg-logomode" title="Palette snaps colours to the app's 128-colour palette for visual consistency (quantized in Rust). Sysex sends full 262,144-colour RGB directly to hardware.">
-                            <span class="al-dim" style="font-size:10px">Display:</span>
-                            <select class="al-select stg-logomode-select" value={device.displayMode}
-                                onchange={e => handleDisplayModeChange(device, e.target.value)}>
-                                <option value="palette">Palette</option>
-                                <option value="sysex">Sysex (full colour)</option>
-                            </select>
-                        </label>
-                        <label class="stg-logomode" title="Live output port">
-                            <span class="al-dim" style="font-size:10px">Output:</span>
-                            <select class="al-select stg-logomode-select" style="width:120px" value={device.outputPort ?? ''}
-                                onchange={e => handlePortChange(device, e.target.value)}>
-                                <option value="">None</option>
-                                {#each availablePorts as port}
-                                    <option value={port}>{port}</option>
-                                {/each}
-                            </select>
-                        </label>
-                        <button
-                            class="al-btn al-btn-sm al-btn-danger"
-                            disabled={kinetic.devices.length <= 1}
-                            onclick={() => handleRemove(device.id)}
-                        >Remove</button>
+                        <div class="stg-control-group stg-placement-controls">
+                            <span class="al-dim stg-section-label">PLACEMENT</span>
+                            <div class="stg-rotation-row">
+                                <label class="stg-rotation"><span>↻</span><input type="number" min="0" max="359" step="1" value={device.rotation} aria-label="Rotation in degrees"
+                                    onchange={e => setRotation(device, e.currentTarget.value)} /><span>°</span></label>
+                                <input class="stg-rotation-slider" type="range" min="0" max="359" step="1" value={device.rotation} aria-label="Rotate device"
+                                    onfocus={() => beginRotationSlider(device)}
+                                    onpointerdown={() => beginRotationSlider(device)}
+                                    onpointerup={() => sliderEditingDeviceId = null}
+                                    onpointercancel={() => sliderEditingDeviceId = null}
+                                    oninput={e => previewRotation(device, e.currentTarget.value)}
+                                    onchange={() => sliderEditingDeviceId = null} />
+                            </div>
+                        </div>
+                        <div class="stg-control-group stg-layer-controls">
+                            <div class="stg-layer-heading"><span class="al-dim stg-section-label">LAYER</span><span class="stg-layer-number">{layerPosition(device) + 1}/{kinetic.devices.length}</span></div>
+                            <div class="stg-layer-buttons">
+                                <button class="al-btn al-btn-sm" title="Bring to front" aria-label="Bring to front" disabled={layerPosition(device) === kinetic.devices.length - 1}
+                                    onclick={() => reorderDeviceLayer(device.id, 'front')}>⇈</button>
+                                <button class="al-btn al-btn-sm" title="Move forward" aria-label="Move forward" disabled={layerPosition(device) === kinetic.devices.length - 1}
+                                    onclick={() => reorderDeviceLayer(device.id, 'forward')}>↑</button>
+                                <button class="al-btn al-btn-sm" title="Move backward" aria-label="Move backward" disabled={layerPosition(device) === 0}
+                                    onclick={() => reorderDeviceLayer(device.id, 'backward')}>↓</button>
+                                <button class="al-btn al-btn-sm" title="Send to back" aria-label="Send to back" disabled={layerPosition(device) === 0}
+                                    onclick={() => reorderDeviceLayer(device.id, 'back')}>⇊</button>
+                            </div>
+                        </div>
+                        <div class="stg-control-group stg-routing-controls">
+                            <span class="al-dim stg-section-label">HARDWARE</span>
+                            <div class="stg-select-row">
+                                <label class="stg-logomode" title="Choose which display is exported.">
+                                    <span>Export</span>
+                                    <select class="al-select stg-logomode-select" value={device.logoOrMode}
+                                        onchange={e => { pushKineticUndo(); invalidateDeviceAddresses(device.id); updateDevice(device.id, { logoOrMode: e.target.value }); }}>
+                                        <option value="logo">Logo</option><option value="mode">Mode</option>
+                                    </select>
+                                </label>
+                                <label class="stg-logomode" title="Palette uses the 128-colour palette; Sysex sends full RGB colour.">
+                                    <span>Display</span>
+                                    <select class="al-select stg-logomode-select" value={device.displayMode}
+                                        onchange={e => handleDisplayModeChange(device, e.target.value)}>
+                                        <option value="palette">Palette</option><option value="sysex">Sysex</option>
+                                    </select>
+                                </label>
+                                <label class="stg-logomode" title="Live output port">
+                                    <span>Output</span>
+                                    <select class="al-select stg-output-select" value={device.outputPort ?? ''}
+                                        onchange={e => handlePortChange(device, e.target.value)}>
+                                        <option value="">None</option>
+                                        {#each availablePorts as port}<option value={port}>{port}</option>{/each}
+                                    </select>
+                                </label>
+                                <button class="al-btn al-btn-sm al-btn-danger stg-remove"
+                                    disabled={kinetic.devices.length <= 1} onclick={() => handleRemove(device.id)}>🗑️</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             {/each}
@@ -288,6 +331,8 @@ function padColour(frame, sysexPad) {
             </label>
             <button class="al-btn al-btn-blue" onclick={handleAddDevice}>+ Add device</button>
         </div>
+        </section>
+        </div>
     </div>
 </div>
 {/if}
@@ -307,7 +352,7 @@ function padColour(frame, sysexPad) {
     border: 1px solid var(--color-border-bright);
     border-radius: var(--radius-xl);
     padding: var(--space-6);
-    width: min(92vw, 880px);
+    width: min(96vw, 1480px);
     max-height: 88vh;
     overflow-y: auto;
     backdrop-filter: blur(20px) saturate(1.4);
@@ -317,6 +362,14 @@ function padColour(frame, sysexPad) {
 }
 .stg-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-2); user-select: none; -webkit-user-select: none; }
 .stg-title  { font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); user-select: none; -webkit-user-select: none; }
+.stg-workspace { display:grid; grid-template-columns:minmax(0, 1.08fr) minmax(460px, 1fr); gap:18px; align-items:stretch; }
+.stg-layout-pane { min-width:0; display:flex; flex-direction:column; }
+.stg-controls-pane { min-width:0; }
+.stg-pane-heading { min-height:40px; display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:10px; }
+.stg-pane-heading h3 { margin:0; color:var(--color-text); font-size:13px; font-weight:600; }
+.stg-pane-heading p { margin:0; font-size:10px; }
+.stg-devices-heading h3 { display:flex; align-items:center; gap:7px; }
+.stg-devices-heading h3 span { color:var(--color-text-dim); font-size:10px; font-family:'Geist Mono',monospace; font-weight:400; }
 
 .stg-canvas-wrap {
     border: 1px solid var(--color-border);
@@ -324,31 +377,44 @@ function padColour(frame, sysexPad) {
     background: var(--color-surface-1);
     overflow: auto;
     margin-bottom: var(--space-4);
-    padding: 16px;
+    padding: 36px;
+    min-height: 280px;
+    min-width: 100%;
+    box-sizing: border-box;
+    flex:1 0 280px;
+    display:flex;
 }
-.stg-canvas { position: relative; width: 100%; min-height: 240px; }
+.stg-canvas {
+    position: relative; width: 100%; min-height: 240px; min-width: 100%; flex:1;
+    background-image:radial-gradient(var(--color-text-dim) 0.55px, transparent 0.7px);
+    background-size:20px 20px;
+    background-position:0 0;
+}
 
 .stg-device {
     position: absolute;
-    border: 1.5px solid rgba(255,255,255,0.18);
-    border-radius: var(--radius-sm);
+    border: 0;
     cursor: grab;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
-    background: rgba(18,22,40,0.9);
+    overflow: visible;
+    background: transparent;
     user-select: none; 
     -webkit-user-select: none;
 }
 .stg-device:active { cursor: grabbing; }
-.stg-device.primary { border-color: var(--color-accent); box-shadow: var(--glow-accent); }
+.stg-device:hover { z-index:3; }
+.stg-device.primary .stg-board { border-color: var(--color-accent); }
 .stg-device.disabled { opacity: 0.4; }
 
-.stg-rotator {
+.stg-board {
+    position: absolute;
+    width: 160px; height: 160px;
     display: flex;
-    width: 100%;
-    aspect-ratio: 1;
-    flex-shrink: 0;
+    border: 1.5px solid rgba(255,255,255,0.18);
+    border-radius: var(--radius-sm);
+    background: rgba(18,22,40,0.9);
+    transform-origin: center;
     transition: transform var(--duration-base, 200ms) var(--ease-smooth, ease);
 }
 .stg-mini-grid {
@@ -360,29 +426,62 @@ function padColour(frame, sysexPad) {
 .stg-mini-pad { border-radius: 1px; aspect-ratio: 1; }
 
 .stg-device-label {
-    font-size: 9px;
+    font-size: 8px;
     font-family: 'Geist Mono', monospace;
-    color: rgba(255,255,255,0.6);
+    color: rgba(255,255,255,0.9);
+    position: absolute;
+    left: 5px; top: 5px;
     padding: 2px 4px;
-    background: rgba(0,0,0,0.2);
+    background: rgba(0,0,0,0.45);
+    border-radius: 3px;
     display: flex; align-items: center; gap: 3px;
-    transform: translateY(-15px);
+    max-width: calc(100% - 10px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    pointer-events:none;
+    z-index:1;
     user-select: none; -webkit-user-select: none;
 }
 .stg-primary-badge { color: var(--color-accent); }
 
-.stg-device-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--space-4); }
+.stg-device-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: var(--space-3); }
 .stg-device-row {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: var(--space-2) var(--space-3);
+    display: grid; grid-template-columns: minmax(110px, .42fr) minmax(0, 1.58fr); align-items: stretch; gap: 9px;
+    padding: 9px;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface-1);
 }
-.stg-device-id { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); user-select: none; -webkit-user-select: none; }
-.stg-logomode { display: flex; align-items: center; gap: 5px; margin: 0 4px; }
-.stg-logomode-select { width: 68px; height: 26px; font-size: 11px; }
-.stg-device-controls { display: flex; align-items: center; gap: 6px; }
+.stg-device-identity { display:flex; flex-direction:column; gap:7px; justify-content:center; min-width:0; }
+.stg-section-label { font-size:9px; letter-spacing:.08em; font-weight:600; }
+.stg-name-input { width:100%; height:30px; font-size:12px; }
+.stg-identity-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.stg-enabled { margin:0; }
+.stg-device-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; min-width:0; }
+.stg-control-group { display:flex; flex-direction:column; justify-content:center; gap:8px; min-width:0; padding:8px 10px; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface-2); }
+.stg-routing-controls { grid-column:1 / -1; }
+.stg-rotation-row { display:flex; align-items:center; gap:10px; }
+.stg-rotation { display:flex; align-items:center; gap:4px; border:1px solid var(--color-border); border-radius:var(--radius-sm); padding:4px 7px; color:var(--color-text-secondary); background:var(--color-surface-1); flex:0 0 auto; }
+.stg-rotation input { width:42px; border:0; background:transparent; color:var(--color-text); font:inherit; text-align:right; outline:none; }
+.stg-rotation-slider { flex:1; min-width:44px; accent-color:var(--color-accent); }
+.stg-layer-heading { display:flex; justify-content:space-between; align-items:center; }
+.stg-layer-number { font:10px 'Geist Mono',monospace; color:var(--color-text-dim); }
+.stg-layer-buttons { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; }
+.stg-layer-buttons .al-btn { min-width:0; padding-left:3px; padding-right:3px; }
+.stg-rotation-hint { font-size:10px; color:var(--color-text-dim); }
+.stg-select-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.stg-logomode { display:flex; align-items:center; gap:5px; color:var(--color-text-secondary); font-size:10px; }
+.stg-logomode-select { width:76px; height:28px; font-size:11px; }
+.stg-output-select { width:140px; height:28px; font-size:11px; }
+.stg-remove { margin-left:auto; }
+
+@media (max-width: 1100px) {
+    .stg-workspace { grid-template-columns:1fr; }
+}
+
+@media (max-width: 760px) {
+    .stg-device-row { grid-template-columns: 1fr; }
+    .stg-device-controls { grid-template-columns:1fr; }
+    .stg-remove { margin-left:0; }
+}
 
 .stg-footer { display: flex; align-items: center; gap: 8px; padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
 </style>

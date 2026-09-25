@@ -104,3 +104,8 @@ export function unregisterCurveRevealHandler(fn) { if (curveRevealHandler === fn
 export function requestCurveReveal(instanceId, paramKey) {
     curveRevealHandler?.({ instanceId, paramKey });
 }
+
+// note node helpers ––––––––––––––––––––––––––––––––––––––––––––––––
+export const noteEditor = $state({ open: false, instanceId: null });
+export function openNoteEditor(instanceId) { noteEditor.instanceId = instanceId; noteEditor.open = true; }
+export function closeNoteEditor() { noteEditor.open = false; noteEditor.instanceId = null; }

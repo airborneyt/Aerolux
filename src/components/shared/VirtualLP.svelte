@@ -7,6 +7,7 @@
 import { onMount, onDestroy } from 'svelte';
 import { getCachedGrid } from '../../lib/aerolux/midi-layout.js';
 import { subscribeFrame } from '../../lib/aerolux/frameTicker.js';
+import { unrotatePoint } from '../../lib/aerolux/kinetic/mirrorLayout.js';
 
 // ── Props ─────────────────────────────────────────────────────────
 let {
@@ -16,12 +17,14 @@ let {
     pressedPads   = new Set(),
     onPadPress    = (/** @type {number} */ _sx) => {},
     onPadRelease  = (/** @type {number} */ _sx) => {},
-    brightness    = 1.0,         // 0.0–1.0, applied in linear light
+    onPadCancel   = (/** @type {number} */ _sx) => {},
+    rotation      = 0,           // CSS rotation applied by the parent, for hit-testing
+    brightness    = 0.55,        // 0.0–1.0 off-pad level; active LED colours stay unchanged
 } = $props();
 
 // ── Layout constants ──────────────────────────────────────────────
 const GAP        = 2.5;   // px between pads
-const MODE_RATIO = 0.55;  // mode-light row height as fraction of normal pad height
+const FRAME_RATIO = 0.055;
 
 // ── Layout math ───────────────────────────────────────────────────
 // The display grid is 10 columns × 10 rows (x=0..9, y=0..9, top-left origin
@@ -29,32 +32,25 @@ const MODE_RATIO = 0.55;  // mode-light row height as fraction of normal pad hei
 // y=9 in coord space → display row 0 (top); y=0 → display row 9 (bottom).
 // x=0..9 in coord space → display col 0..9.
 //
-// Total vertical space: 10 normal rows + 10 gaps + 1 mode gap + mode row
-// size = 11*GAP + 10*padH + modeGap + modeH
-// modeH = padH * MODE_RATIO
-// → padH = (size - 12*GAP - modeGap) / (10 + MODE_RATIO)
-// We set modeGap = GAP*2 for a clear visual separation.
-
-const MODE_GAP = GAP * 4;
-
 function layoutMetrics(sz) {
-    const padH = (sz - (11 * GAP)) / 10;
-    const padW = (sz - (11 * GAP)) / 10;
-    const modeH = padH * MODE_RATIO;
-    const modeW = padW * 0.35;
-    return { padW, padH, modeH, modeW };
+    const frame = sz * FRAME_RATIO;
+    const face = sz - frame * 2;
+    const padH = (face - (11 * GAP)) / 10;
+    const padW = (face - (11 * GAP)) / 10;
+    const modeH = Math.max(3, sz * 0.035);
+    const modeW = padW * 0.48;
+    return { frame, face, padW, padH, modeH, modeW };
 }
 
 // Convert a cell's (x,y) coord to canvas pixel (top-left of the pad).
 // x,y in Launchpad coord space (x=0..9, y=-1..9; y=9=top; y=-1=mode row).
 function cellToPixel(cell, sz) {
-    const { padW, padH, modeH, modeW } = layoutMetrics(sz);
+    const { frame, face, padW, padH, modeH, modeW } = layoutMetrics(sz);
 
     if (cell.y === -1) {
-        // Mode light row — below display row 9
-        // Center horizontally: 10 columns, center at x=4.5
-        const px = GAP + 4.97 * (padW + GAP) - modeW / 2;
-        const py = GAP + 10 * (padH + GAP) - MODE_GAP;
+        // Launchpad Pro MK2 mode indicator, set into the bottom-edge notch.
+        const px = (sz - modeW) / 2;
+        const py = sz - modeH;
         return { px, py, pw: modeW, ph: modeH };
     }
 
@@ -63,9 +59,23 @@ function cellToPixel(cell, sz) {
     const dispCol = cell.x;
 
     // Fractional x (e.g. logo at x=4.5) — centre the pad
-    const px = GAP + dispCol * (padW + GAP);
-    const py = GAP + dispRow * (padH + GAP);
-    return { px, py, pw: padW, ph: padH };
+    let pw = padW, ph = padH;
+    // Four corner controls use the same outlined style, at a smaller scale.
+    if ([0, 9].includes(cell.x) && [0, 9].includes(cell.y)) {
+        pw *= 0.68;
+        ph *= 0.68;
+    }
+    const px = frame + GAP + dispCol * (padW + GAP) + (padW - pw) / 2;
+    const py = frame + GAP + dispRow * (padH + GAP) + (padH - ph) / 2;
+    return { px, py, pw, ph };
+}
+
+function centerBevelFor(cell) {
+    if (cell.x === 5 && cell.y === 5) return 3;
+    if (cell.x === 4 && cell.y === 5) return 4;
+    if (cell.x === 5 && cell.y === 4) return 1;
+    if (cell.x === 4 && cell.y === 4) return 2;
+    return 0;
 }
 
 // ── WebGL state ───────────────────────────────────────────────────
@@ -78,11 +88,12 @@ let colData = null;      // Float32Array (128*4)
 let dpr     = 1;
 let dirty   = true;
 let unsubscribeFrame = null;
+let pressedData = new Float32Array(0);
 
 // Uniform locations
-let uRes, uBrightness, uColTex;
+let uRes, uOffBrightness, uColTex;
 // Attribute locations (per-instance)
-let aRect, aColIdx, aPressed;
+let aRect, aColIdx, aPressed, aCenterBevel;
 
 // ── Programmer menu state ─────────────────────────────────────────
 let progMenuOpen  = $state(false);
@@ -99,12 +110,14 @@ precision highp float;
 in vec4  aRect;     // x, y, w, h  (CSS pixels, top-left origin)
 in float aColIdx;   // SysEx pad index 0-127; -1 = unlit/virtual
 in float aPressed;  // 0 or 1
+in float aCenterBevel; // inward-facing central corner: 1 TL, 2 TR, 3 BL, 4 BR
 
 uniform vec2 uRes;  // canvas CSS size in px
 
 out vec2  vUV;      // 0..1 within the pad
 flat out float vColIdx;
 flat out float vPressed;
+flat out float vCenterBevel;
 
 void main() {
     // Expand unit quad [-0.5..0.5] to pad rect
@@ -125,6 +138,7 @@ void main() {
     vUV         = q;
     vColIdx     = aColIdx;
     vPressed    = aPressed;
+    vCenterBevel = aCenterBevel;
 }
 `;
 
@@ -134,45 +148,73 @@ const FS = `#version 300 es
 precision highp float;
 
 uniform sampler2D uColTex;
-uniform float     uBrightness;
+uniform float     uOffBrightness;
 
 in vec2  vUV;
 flat in float vColIdx;
 flat in float vPressed;
+flat in float vCenterBevel;
 
 out vec4 fragColor;
 
 void main() {
-    vec3 bg  = vec3(0.012);
+    vec3 bg  = vec3(0.58 * uOffBrightness);
     vec3 col = bg;
+    bool lit = false;
 
     if (vColIdx >= 0.0) {
         float u   = (vColIdx + 0.5) / 128.0;
         vec4  tex = texture(uColTex, vec2(u, 0.5));
-        vec3  raw = tex.rgb * uBrightness;
-        col = dot(raw, vec3(1.0)) > 0.001 ? raw : bg;
+        vec3 raw = tex.rgb;
+        lit = dot(raw, vec3(1.0)) > 0.001;
+        col = lit ? raw : bg;
     }
 
-    if (vPressed > 0.5) col += vec3(0.06);
+    // Fine bevel line gives the unlit pads the engraved outline of hardware keys.
+    float edge = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
+    if (edge < 0.035) col = mix(col, lit ? vec3(0.075) : bg * 0.72, 0.72);
 
-    fragColor = vec4(col, 1.0);
+    // Chamfer the inward-facing corner of each of the four central pads.
+    float alpha = 1.0;
+    if (vCenterBevel > 0.5) {
+        vec2 corner = vUV;
+        if (vCenterBevel > 1.5 && vCenterBevel < 2.5) corner = vec2(1.0 - vUV.x, vUV.y);
+        else if (vCenterBevel > 2.5 && vCenterBevel < 3.5) corner = vec2(vUV.x, 1.0 - vUV.y);
+        else if (vCenterBevel > 3.5) corner = vec2(1.0 - vUV.x, 1.0 - vUV.y);
+
+        float diagonal = corner.x + corner.y;
+        if (diagonal < 0.19) {
+            alpha = 0.0;
+        } else {
+            float bevelRidge = 1.0 - smoothstep(0.012, 0.032, abs(diagonal - 0.19));
+            vec3 bevelLight = lit ? vec3(0.30) : min(bg + vec3(0.12), vec3(0.85));
+            col = mix(col, bevelLight, bevelRidge * 0.6);
+        }
+    }
+
+    // pointerdown reads as an immediate, unmistakable white flash regardless
+    // of the pad's own colour (or lack of one); vPressed decays from 1 -> 0
+    // after release (computed per-frame in JS, see uploadPressed/FADE_MS),
+    // so letting go reads as a soft glow fading out rather than a hard cut.
+    col = mix(col, vec3(1.0), vPressed * 0.94);
+
+    fragColor = vec4(col, alpha);
 }`;
 
 // ── Canvas sizing ─────────────────────────────────────────────────
 function applyCanvasSize(sz) {
+    const displayDpr = window.devicePixelRatio || 1;
+    dpr = Math.min(displayDpr, sz < 120 ? 1 : sz < 240 ? 1.5 : 2);
     canvas.width  = sz * dpr;
     canvas.height = sz * dpr;
 }
 
 // ── WebGL init ────────────────────────────────────────────────────
 function initGL() {
-    dpr = window.devicePixelRatio || 1;
     applyCanvasSize(size);
 
-    gl = canvas.getContext('webgl2', { alpha: false, antialias: true, depth: false, stencil: false });
+    gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: true, depth: false, stencil: false });
     if (!gl) { console.warn('VirtualLP: WebGL2 unavailable'); return false; }
-    gl.getExtension('EXT_color_buffer_float');
-
     // Shader compile
     function compile(type, src) {
         const s = gl.createShader(type);
@@ -192,13 +234,14 @@ function initGL() {
 
     // Uniform locations
     uRes        = gl.getUniformLocation(prog, 'uRes');
-    uBrightness = gl.getUniformLocation(prog, 'uBrightness');
+    uOffBrightness = gl.getUniformLocation(prog, 'uOffBrightness');
     uColTex     = gl.getUniformLocation(prog, 'uColTex');
 
     // Attribute locations
     aRect    = gl.getAttribLocation(prog, 'aRect');
     aColIdx  = gl.getAttribLocation(prog, 'aColIdx');
     aPressed = gl.getAttribLocation(prog, 'aPressed');
+    aCenterBevel = gl.getAttribLocation(prog, 'aCenterBevel');
 
     // VAO + instance buffers — populated in buildInstanceBuffers()
     vao = gl.createVertexArray();
@@ -229,6 +272,7 @@ let instanceCount  = 0;
 let rectBuf        = null;
 let colIdxBuf      = null;
 let pressedBuf     = null;
+let centerBevelBuf = null;
 let padEntries     = []; // { cell, px, py, pw, ph } — for hit testing
 
 function buildInstanceBuffers(sz) {
@@ -240,6 +284,7 @@ function buildInstanceBuffers(sz) {
     const rects    = [];
     const colIdxs  = [];
     const presseds = [];
+    const centerBevels = [];
 
     for (const cell of cells) {
         const pix = cellToPixel(cell, sz);
@@ -251,9 +296,11 @@ function buildInstanceBuffers(sz) {
         rects.push(px, py, pw, ph);
         colIdxs.push(cell.sysexPad !== null ? cell.sysexPad : -1);
         presseds.push(0);
+        centerBevels.push(centerBevelFor(cell));
     }
 
     instanceCount = padEntries.length;
+    pressedData = new Float32Array(instanceCount);
 
     gl.bindVertexArray(vao);
 
@@ -281,6 +328,13 @@ function buildInstanceBuffers(sz) {
     gl.vertexAttribPointer(aPressed, 1, gl.FLOAT, false, 0, 0);
     gl.vertexAttribDivisor(aPressed, 1);
 
+    if (!centerBevelBuf) centerBevelBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, centerBevelBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(centerBevels), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(aCenterBevel);
+    gl.vertexAttribPointer(aCenterBevel, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(aCenterBevel, 1);
+
     gl.bindVertexArray(null);
     dirty = true;
 }
@@ -298,7 +352,9 @@ function uploadColours() {
         const r6 = rgb[0] ?? 0;
         const g6 = rgb[1] ?? 0;
         const b6 = rgb[2] ?? 0;
-        // 6-bit → [0,1] → linear light (sRGB EOTF)
+        // RGB63 values are already the device/display channel values used by
+        // the rest of the app. Keep them encoded directly so the preview
+        // matches the palette and physical Launchpad output.
         const i = pad * 4;
         colData[i + 0] = r6 / 63;
         colData[i + 1] = g6 / 63;
@@ -312,16 +368,43 @@ function uploadColours() {
     dirty = true;
 }
 
-// ── Pressed buffer update ─────────────────────────────────────────
-function uploadPressed() {
+// ── Pressed buffer update ───────────────────────────────────────────
+// A pad's press intensity is 1 while actually held (instant, no attack —
+// a button press should read as immediate, not eased in), then decays
+// linearly to 0 over FADE_MS once released, so letting go still feels like
+// a deliberate, visible action rather than the light just vanishing.
+const FADE_MS = 170;
+let pressFade = new Map();      // sysexPad -> release timestamp (performance.now())
+let prevHeldKeySet = new Set(); // held set as of the last uploadPressed() call
+
+function intensityFor(sx, now) {
+    if (pressedPads.has(sx)) return 1;
+    const releasedAt = pressFade.get(sx);
+    if (releasedAt == null) return 0;
+    const elapsed = now - releasedAt;
+    if (elapsed >= FADE_MS) { pressFade.delete(sx); return 0; }
+    return 1 - elapsed / FADE_MS;
+}
+
+/** diffs the held set against last time so a released pad starts fading
+    from full intensity, then (re)uploads every pad's current intensity. */
+function uploadPressed(now = performance.now()) {
     if (!gl || !pressedBuf || !padEntries.length) return;
-    const data = new Float32Array(instanceCount);
+
+    // Reuse the prior held set to detect releases without allocating per frame.
+    for (const sx of prevHeldKeySet) {
+        if (!pressedPads.has(sx) && !pressFade.has(sx)) pressFade.set(sx, now);
+    }
+    for (const sx of pressedPads) pressFade.delete(sx);
+    prevHeldKeySet.clear();
+    for (const sx of pressedPads) prevHeldKeySet.add(sx);
+
     for (let i = 0; i < padEntries.length; i++) {
         const sx = padEntries[i].cell.sysexPad;
-        data[i] = sx !== null && pressedPads.has(sx) ? 1 : 0;
+        pressedData[i] = sx !== null ? intensityFor(sx, now) : 0;
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, pressedBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pressedData);
     dirty = true;
 }
 
@@ -332,12 +415,12 @@ function draw() {
     const W = canvas.width;
     const H = canvas.height;
     gl.viewport(0, 0, W, H);
-    gl.clearColor(0.012, 0.012, 0.012, 1);
+    gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     gl.useProgram(prog);
     gl.uniform2f(uRes, size, size);  // CSS px
-    gl.uniform1f(uBrightness, brightness);
+    gl.uniform1f(uOffBrightness, brightness);
     gl.uniform1i(uColTex, 0);
 
     gl.activeTexture(gl.TEXTURE0);
@@ -355,53 +438,91 @@ function draw() {
 function hitTest(cx, cy) {
     const rect  = canvas.getBoundingClientRect();
     const scale = size / rect.width;
-    const lx    = (cx - rect.left)  * scale;
-    const ly    = (cy - rect.top)   * scale;
+    const { x: lx, y: ly } = unrotatePoint((cx - rect.left) * scale, (cy - rect.top) * scale, size, rotation);
     for (const { cell, px, py, pw, ph } of padEntries) {
-        if (lx >= px && lx <= px + pw && ly >= py && ly <= py + ph)
+        if (lx >= px && lx <= px + pw && ly >= py && ly <= py + ph) {
+            const bevel = centerBevelFor(cell);
+            if (bevel) {
+                let bx = (lx - px) / pw, by = (ly - py) / ph;
+                if (bevel === 2) bx = 1 - bx;
+                else if (bevel === 3) by = 1 - by;
+                else if (bevel === 4) { bx = 1 - bx; by = 1 - by; }
+                if (bx + by < 0.19) return null;
+            }
             return cell.sysexPad;
+        }
     }
     return null;
 }
 
-let _held = new Set();
+// held pads are tracked per pointer, so each finger/pointer releases only its own pads
+let _held = new Map();
+const isHeld = sx => { for (const set of _held.values()) if (set.has(sx)) return true; return false; };
+
+// shift-latch: shift+click toggles pads without releasing; letting go of shift releases them all
+let _latched = new Set();
+
+function releaseLatched() {
+    for (const sx of _latched) onPadRelease(sx);
+    _latched.clear();
+}
 
 function onPointerDown(e) {
     if (!interactive) return;
+    if (e.shiftKey) {
+        const sx = hitTest(e.clientX, e.clientY);
+        if (sx === null) return;
+        if (_latched.delete(sx)) onPadCancel(sx);
+        else { _latched.add(sx); onPadPress(sx); }
+        return;
+    }
     canvas.setPointerCapture(e.pointerId);
     const sx = hitTest(e.clientX, e.clientY);
-    if (sx !== null && !_held.has(sx)) { _held.add(sx); onPadPress(sx); }
+    if (sx === null || isHeld(sx)) return;
+    if (!_held.has(e.pointerId)) _held.set(e.pointerId, new Set());
+    _held.get(e.pointerId).add(sx);
+    onPadPress(sx);
 }
 
 function onPointerMove(e) {
-    if (!interactive || !_held.size) return;
+    const mine = _held.get(e.pointerId);
+    if (!interactive || !mine) return;
     const sx = hitTest(e.clientX, e.clientY);
-    if (sx !== null && !_held.has(sx)) { _held.add(sx); onPadPress(sx); }
+    if (sx !== null && !isHeld(sx)) { mine.add(sx); onPadPress(sx); }
 }
 
-function onPointerUp() {
-    for (const sx of _held) onPadRelease(sx);
-    _held.clear();
+function onPointerUp(e) {
+    const mine = _held.get(e.pointerId);
+    if (!mine) return;
+    _held.delete(e.pointerId);
+    for (const sx of mine) onPadRelease(sx);
 }
 
 // ── Programmer menu (Alt key) ─────────────────────────────────────
 function onKeyDown(e) { if (e.key === 'Alt') { e.preventDefault(); progMenuOpen = true;  } }
-function onKeyUp(e)   { if (e.key === 'Alt')   progMenuOpen = false; }
+function onKeyUp(e)   { if (e.key === 'Alt') progMenuOpen = false; if (e.key === 'Shift') releaseLatched(); }
 
 // ── Lifecycle ─────────────────────────────────────────────────────
 onMount(() => {
     if (initGL()) {
         uploadColours();
-        unsubscribeFrame = subscribeFrame(() => { if (dirty) draw(); });
+        unsubscribeFrame = subscribeFrame(() => {
+            // keep recomputing the decay curve every frame while any pad is
+            // still fading out; self-stops the instant the last one settles.
+            if (pressFade.size) uploadPressed();
+            if (dirty) draw();
+        });
     }
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup',   onKeyUp);
+    window.addEventListener('blur',    releaseLatched);
 });
 
 onDestroy(() => {
     unsubscribeFrame?.();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup',   onKeyUp);
+    window.removeEventListener('blur',    releaseLatched);
     // Clean up GL resources
     if (gl) {
         gl.deleteProgram(prog);
@@ -409,6 +530,7 @@ onDestroy(() => {
         gl.deleteBuffer(rectBuf);
         gl.deleteBuffer(colIdxBuf);
         gl.deleteBuffer(pressedBuf);
+        gl.deleteBuffer(centerBevelBuf);
         gl.deleteVertexArray(vao);
     }
 });
@@ -438,9 +560,12 @@ $effect(() => {
     }
 });
 
-// Pressed pads change → pressed buffer only
+// Pressed pads change → pressed buffer only. Keyed on actual membership
+// (sorted + joined) rather than .size, so e.g. a chord swap that adds one
+// pad and drops another in the same tick (same size) still re-triggers.
 $effect(() => {
-    void pressedPads.size;
+    const key = [...pressedPads].sort((a, b) => a - b).join(',');
+    void key;
     if (gl) uploadPressed();
 });
 
@@ -463,6 +588,14 @@ $effect(() => {
         onpointercancel={onPointerUp}
     ></canvas>
 
+    <svg class="vlp-hardware-edge" width={size} height={size} aria-hidden="true">
+        <path
+            d="M 1.5 1.5 H {size - 1.5} V {size - 1.5} H {size / 2 + size * 0.024} V {size - size * 0.037} H {size / 2 - size * 0.024} V {size - 1.5} H 1.5 Z"
+            fill="none" stroke="rgba(190,198,208,0.24)" stroke-width="1.5" />
+        <rect x="5" y="5" width={size - 10} height={size - 10} rx="2"
+            fill="none" stroke="rgba(0,0,0,0.24)" stroke-width="1" />
+    </svg>
+
     <!-- Programmer menu overlay (Alt held) -->
     {#if progMenuOpen}
         <div class="vlp-prog-menu" onclick={e => e.stopPropagation()}>
@@ -479,8 +612,7 @@ $effect(() => {
             </label>
 
             <label class="vlp-prog-row">
-                <span>Brightness</span>
-                <!-- Brightness slider — port this wherever needed in the app -->
+                <span>Off brightness</span>
                 <input
                     type="range" min="0" max="1" step="0.01"
                     value={brightness}
@@ -519,13 +651,30 @@ $effect(() => {
 
 <style>
 .vlp-shell {
-    overflow:       hidden;
-    background:     #000;
-    border:         1px solid var(--color-border, rgba(255,255,255,0.08));
+    overflow:      hidden;
+    background:    rgb(7, 7, 8);
+    border:        1px solid var(--color-border, rgba(255,255,255,0.08));
+    border-radius: var(--radius-md, 9px);
+    box-shadow:    var(--shadow-card, 0 1px 3px rgba(0,0,0,0.40), 0 4px 16px rgba(0,0,0,0.28));
+    transition:    border-color var(--duration-fast, 120ms) var(--ease-smooth, ease),
+                   box-shadow   var(--duration-fast, 120ms) var(--ease-smooth, ease);
+}
+.vlp-shell:has(.vlp-canvas:hover) {
+    border-color: var(--color-border-bright, rgba(255,255,255,0.16));
 }
 
 .vlp-canvas {
     image-rendering: pixelated;
+    /* the canvas itself stays square-cornered (WebGL can't clip to a
+       radius); the shell's own border-radius + overflow:hidden crops it,
+       so the rounding still reads correctly from the outside. */
+}
+
+.vlp-hardware-edge {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
 }
 
 /* ── Programmer menu ─────────────────────────────────────────── */
@@ -533,19 +682,27 @@ $effect(() => {
     position:        absolute;
     top:             8px;
     left:            8px;
-    background:      rgba(10,10,18,0.92);
-    border:          1px solid rgba(255,255,255,0.12);
-    border-radius:   8px;
+    background:      var(--color-glass-modal, rgba(10,10,18,0.92));
+    border:          1px solid var(--color-border-bright, rgba(255,255,255,0.12));
+    border-radius:   var(--radius-lg, 13px);
     padding:         10px 12px;
-    backdrop-filter: blur(12px);
+    backdrop-filter:         blur(16px) saturate(1.4);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    box-shadow:      var(--shadow-modal, 0 24px 80px rgba(0,0,0,0.65), 0 4px 20px rgba(0,0,0,0.40));
     display:         flex;
     flex-direction:  column;
     gap:             7px;
     z-index:         10;
     min-width:       200px;
     font-size:       11px;
-    color:           rgba(255,255,255,0.7);
-    font-family:     system-ui, sans-serif;
+    color:           var(--color-text-secondary, rgba(255,255,255,0.7));
+    font-family:     inherit;
+    animation:       vlp-menu-in 140ms var(--ease-out, ease-out) both;
+}
+
+@keyframes vlp-menu-in {
+    from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+    to   { opacity: 1; transform: translateY(0)    scale(1);    }
 }
 
 .vlp-prog-title {
@@ -553,7 +710,7 @@ $effect(() => {
     font-weight:    700;
     text-transform: uppercase;
     letter-spacing: 0.1em;
-    color:          rgba(255,255,255,0.3);
+    color:          var(--color-text-dim, rgba(255,255,255,0.3));
     margin-bottom:  2px;
 }
 
@@ -570,15 +727,19 @@ $effect(() => {
 }
 
 .vlp-prog-select {
-    background:    rgba(255,255,255,0.07);
-    border:        1px solid rgba(255,255,255,0.1);
-    border-radius: 5px;
+    background:    var(--color-surface-2, rgba(255,255,255,0.07));
+    border:        1px solid var(--color-border-input, rgba(255,255,255,0.1));
+    border-radius: var(--radius-sm, 6px);
     color:         inherit;
     font-size:     11px;
-    padding:       2px 4px;
+    padding:       3px 5px;
     font-family:   inherit;
     flex:          1;
+    cursor:        pointer;
+    transition:    border-color var(--duration-fast, 120ms) var(--ease-smooth, ease);
 }
+.vlp-prog-select:hover  { border-color: var(--color-border-bright, rgba(255,255,255,0.2)); }
+.vlp-prog-select:focus  { outline: none; border-color: var(--color-accent, #f5a623); }
 
 .vlp-prog-slider {
     flex:   1;
@@ -586,15 +747,15 @@ $effect(() => {
 }
 
 .vlp-prog-val {
-    min-width: 28px;
-    text-align: right;
-    opacity:    0.5;
-    font-family: monospace;
+    min-width:   28px;
+    text-align:  right;
+    color:       var(--color-text-dim, rgba(255,255,255,0.5));
+    font-family: 'Geist Mono', monospace;
 }
 
 .vlp-prog-hint {
-    font-size: 9px;
-    opacity:   0.3;
+    font-size:  9px;
+    color:      var(--color-text-dim, rgba(255,255,255,0.3));
     margin-top: 2px;
 }
 

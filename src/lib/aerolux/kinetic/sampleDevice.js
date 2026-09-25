@@ -67,20 +67,16 @@ export function getDeviceGrid() {
     device.position/CSS everywhere else).
 
 @param {{x:number, y:number}} local
-@param {{position:{x:number,y:number}, rotation:0|90|180|270}} device
+@param {{position:{x:number,y:number}, rotation:number}} device
 @returns {{x:number, y:number}}
 */
 export function localToCanvas(local, device) {
     const dx = local.x - LOCAL_CENTRE.x;
     const dy = LOCAL_CENTRE.y - local.y;
 
-    let rx, ry;
-    switch (device.rotation) {
-        case 90:  rx = -dy; ry =  dx; break;
-        case 180: rx = -dx; ry = -dy; break;
-        case 270: rx =  dy; ry = -dx; break;
-        default:  rx =  dx; ry =  dy; break; // 0
-    }
+    const rad = (Number(device.rotation) || 0) * Math.PI / 180;
+    const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
 
     return {
         x: rx + LOCAL_CENTRE.x + device.position.x,

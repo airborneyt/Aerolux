@@ -21,26 +21,41 @@
 <script>
 import { onMount, onDestroy } from 'svelte';
 import {
-    kinetic, currentInstances, addAutoPoint, updateAutoPoint, removeAutoPoints, duplicateAutoPoints,
+    kinetic, currentInstances, addAutoPoint, updateAutoPoint, updateAutoPoints, removeAutoPoints, duplicateAutoPoints, pushKineticUndo,
 } from '../../stores/kinetic.svelte.js';
 import { NODE_DEFS } from '../../lib/aerolux/kinetic/nodeRegistry.js';
 import { INTERP_TYPES, INTERP_LABELS, sampleAutomationLane } from '../../lib/aerolux/kinetic/automation.js';
 import { registerCurveRevealHandler, unregisterCurveRevealHandler } from '../../stores/kineticUiSignals.svelte.js';
+import { focusKineticSurface, registerKineticKeyboardActions } from '../../stores/kineticKeyboard.svelte.js';
 
-const RULER_H = 16, WRAP_PAD = 16;
+const RULER_H = 20, VALUE_AXIS_W = 42;
 let canvasWrapH = $state(0);
-const LANE_H = $derived(Math.max(120, canvasWrapH - RULER_H - WRAP_PAD));
+let canvasWrapW = $state(0);
+const LANE_H = $derived(Math.max(0, canvasWrapH - RULER_H));
 
 let pxPerTick = $state(0.5);
-function tickToPx(t) { return t * pxPerTick; }
-function pxToTick(px) { return px / pxPerTick; }
-const totalW = $derived(tickToPx(kinetic.transport.totalDuration));
-
+let pxPerValue = $state(0);
+let originTick = $state(0);
+let originValue = $state(0);
+let zoomEaseFrame = 0;
+let zoomTargetTick = null;
+let zoomTargetValue = null;
+function tickToPx(t) { return VALUE_AXIS_W + (t - originTick) * pxPerTick; }
+function pxToTick(px) { return originTick + (px - VALUE_AXIS_W) / pxPerTick; }
 function valueToY(value, pDesc) {
     const min = pDesc.min ?? 0, max = pDesc.max ?? 1;
     const range = (max - min) || 1;
-    return LANE_H * (1 - (value - min) / range);
+    const scale = pxPerValue || LANE_H / range;
+    const base = pxPerValue ? originValue : max;
+    return LANE_H / 2 - (value - base) * scale;
 }
+function yToValue(y, pDesc) {
+    const min = pDesc.min ?? 0, max = pDesc.max ?? 1;
+    const scale = pxPerValue || LANE_H / ((max - min) || 1);
+    const base = pxPerValue ? originValue : max;
+    return base + (LANE_H / 2 - y) / scale;
+}
+const totalW = $derived(Math.max(1, canvasWrapW));
 
 function animatableParams(def) {
     return Object.entries(def?.params ?? {})
@@ -192,35 +207,66 @@ function snapTick(tick, bypass = false) {
 }
 
 // grid + value axis ––––––––––––––––––––––––––––––––––––––––––––––––
-const gridLines = $derived.by(() => {
-    const minor = activeGridInterval();
-    if (minor == null) return []; // grid off
-    const beat = Math.max(1, kinetic.transport.timeDiv || 96);
-    const bar  = beat * 4;
-    const lines = [];
-    for (let t = 0; t <= kinetic.transport.totalDuration; t += minor) {
-        const tier = (t % bar === 0) ? 'bar' : (t % beat === 0) ? 'beat' : 'minor';
-        lines.push({ tick: t, tier });
-    }
-    return lines;
-});
 const valueAxisLines = $derived.by(() => {
     if (!activeRow) return [];
     const min = activeRow.pDesc.min ?? 0, max = activeRow.pDesc.max ?? 1;
-    const mid = (min + max) / 2;
-    return [max, mid, min].map(v => ({ value: v, label: v.toFixed(2), y: valueToY(v, activeRow.pDesc) }));
+    const range = max - min || 1;
+    const step = pxPerValue > 0 ? range / 5 : range / 2;
+    const base = pxPerValue > 0 ? originValue : max;
+    const values = new Set([min, max, (min + max) / 2]);
+    for (let i = -30; i <= 30; i++) {
+        const value = base + i * step;
+        const y = valueToY(value, activeRow.pDesc);
+        if (y >= 0 && y <= LANE_H && value >= min && value <= max) values.add(value);
+    }
+    return [...values].map(v => ({ value: v, label: Number(v.toFixed(3)).toString(), y: valueToY(v, activeRow.pDesc) }))
+        .filter(v => v.y >= 0 && v.y <= LANE_H);
 });
 const playheadX = $derived(tickToPx(kinetic.transport.playheadTick));
+const visibleGridLines = $derived.by(() => {
+    const minor = activeGridInterval();
+    if (minor == null || !canvasWrapW) return [];
+    const left = Math.floor(pxToTick(VALUE_AXIS_W) / minor) * minor;
+    const right = pxToTick(canvasWrapW) + minor;
+    const beat = Math.max(1, kinetic.transport.timeDiv || 96), bar = beat * 4;
+    const lines = [];
+    for (let t = left, count = 0; t <= right && count < 500; t += minor, count++) {
+        lines.push({ tick: t, tier: t % bar === 0 ? 'bar' : t % beat === 0 ? 'beat' : 'minor' });
+    }
+    return lines;
+});
+const gridLines = $derived(visibleGridLines);
+const splineNeedsMinimap = $derived(
+    originTick > 0 || originTick + Math.max(0, canvasWrapW - VALUE_AXIS_W) / pxPerTick < kinetic.transport.totalDuration ||
+    (activeLane.some(p => tickToPx(p.tick) < VALUE_AXIS_W || tickToPx(p.tick) > canvasWrapW))
+);
+
+let splineMapDrag = false;
+function splineMapNavigate(e) {
+    if (!canvasWrapEl || !activeRow) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const inset = 6;
+    const q = Math.max(0, Math.min(1, (e.clientX - rect.left - inset) / Math.max(1, rect.width - inset * 2)));
+    const minT = Math.min(0, ...activeLane.map(p => p.tick));
+    const maxT = Math.max(kinetic.transport.totalDuration, ...activeLane.map(p => p.tick));
+    originTick = minT + q * (maxT - minT) - (canvasWrapW - VALUE_AXIS_W) / pxPerTick / 2;
+}
 
 // eased curve path –––––––––––––––––––––––––––––––––––––––––––––––––
 function lanePath(lane, pDesc) {
     if (!lane?.length) return '';
-    const endPx = tickToPx(kinetic.transport.totalDuration);
+    const endPx = totalW;
     if (lane.length === 1) {
         const y = valueToY(lane[0].value, pDesc);
-        return `M 0 ${y} L ${endPx} ${y}`;
+        return `M ${VALUE_AXIS_W} ${y} L ${endPx} ${y}`;
     }
-    const minPx = tickToPx(lane[0].tick), maxPx = tickToPx(lane[lane.length - 1].tick);
+    const rawMinPx = tickToPx(lane[0].tick), rawMaxPx = tickToPx(lane[lane.length - 1].tick);
+    const minPx = Math.max(VALUE_AXIS_W, rawMinPx), maxPx = Math.min(endPx, rawMaxPx);
+    if (maxPx < minPx) {
+        const value = rawMinPx > endPx ? lane[0].value : lane[lane.length - 1].value;
+        const y = valueToY(value, pDesc);
+        return `M ${VALUE_AXIS_W} ${y} L ${endPx} ${y}`;
+    }
     const stepPx = 4; // sample every 4 canvas px
     let d = '';
     for (let px = minPx; px <= maxPx; px += stepPx) {
@@ -228,9 +274,20 @@ function lanePath(lane, pDesc) {
         d += `${px === minPx ? 'M' : 'L'} ${px} ${valueToY(v, pDesc)} `;
     }
     const firstY = valueToY(lane[0].value, pDesc), lastY = valueToY(lane[lane.length - 1].value, pDesc);
-    const pre  = minPx > 0     ? `M 0 ${firstY} L ${minPx} ${firstY} ` : '';
+    const pre  = minPx > VALUE_AXIS_W ? `M ${VALUE_AXIS_W} ${firstY} L ${minPx} ${firstY} ` : '';
     const post = maxPx < endPx ? `M ${maxPx} ${lastY} L ${endPx} ${lastY} ` : '';
     return pre + d + post;
+}
+
+function previewLane(lane, instanceId, paramKey) {
+    if (pointDrag?.instanceId !== instanceId || pointDrag.paramKey !== paramKey || !pointDrag.pendingPatches?.length) return lane;
+    const patches = new Map(pointDrag.pendingPatches.map(p => [p.originalTick, p]));
+    return lane
+        .map(point => {
+            const patch = patches.get(point.tick);
+            return patch ? { ...point, tick: patch.tick, value: patch.value } : point;
+        })
+        .sort((a, b) => a.tick - b.tick);
 }
 
 // refs –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
@@ -241,13 +298,32 @@ let canvasWrapEl = $state(null);
 let boxSelect = $state(null); // {startX,startY,endX,endY,additive} in canvas-local px, or null
 
 function onCanvasPointerDown(e) {
+    if (!canvasEl || (e.button !== 0 && e.button !== 1)) return;
     if (e.target !== canvasEl && !e.target.classList?.contains('sp-canvas-bg')) return;
-    if (e.button !== 0 || !canvasEl) return;
+    if (e.altKey || e.button === 1) {
+        panDrag = { x: e.clientX, y: e.clientY, originTick, originValue };
+        window.addEventListener('pointermove', onPanMove);
+        window.addEventListener('pointerup', onPanUp);
+        e.preventDefault();
+        return;
+    }
     const rect = canvasEl.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     boxSelect = { startX: x, startY: y, endX: x, endY: y, additive: e.shiftKey || e.metaKey || e.ctrlKey };
     window.addEventListener('pointermove', onBoxSelectMove);
     window.addEventListener('pointerup', onBoxSelectUp);
+}
+let panDrag = null;
+function onPanMove(e) {
+    if (!panDrag) return;
+    const dx = e.clientX - panDrag.x, dy = e.clientY - panDrag.y;
+    originTick = panDrag.originTick - dx / pxPerTick;
+    if (activeRow && pxPerValue > 0) originValue = panDrag.originValue + dy / pxPerValue;
+}
+function onPanUp() {
+    panDrag = null;
+    window.removeEventListener('pointermove', onPanMove);
+    window.removeEventListener('pointerup', onPanUp);
 }
 function onBoxSelectMove(e) {
     if (!boxSelect || !canvasEl) return;
@@ -280,9 +356,7 @@ function onCanvasDblClick(e) {
     if (!activeRow || !canvasEl) return;
     const rect = canvasEl.getBoundingClientRect();
     const tick = snapTick(Math.round(pxToTick(e.clientX - rect.left)), e.metaKey || e.ctrlKey);
-    const yRatio = (e.clientY - rect.top) / LANE_H;
-    const min = activeRow.pDesc.min ?? 0, max = activeRow.pDesc.max ?? 1;
-    const value = Math.max(min, Math.min(max, min + (1 - yRatio) * (max - min)));
+    const value = yToValue(e.clientY - rect.top, activeRow.pDesc);
     addAutoPoint(activeRow.instance.instanceId, activeRow.paramKey, tick, value);
     selectedTicks = new Set([tick]);
 }
@@ -292,23 +366,61 @@ function onCanvasWheel(e) {
     e.preventDefault();
     const rect = canvasEl.getBoundingClientRect();
     const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
     const tickAtCursor = pxToTick(mx);
-    const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    pxPerTick = Math.max(0.02, Math.min(4, pxPerTick * factor));
-    if (canvasWrapEl) {
-        canvasWrapEl.scrollLeft += (tickToPx(tickAtCursor) - mx);
+    const valueAtCursor = activeRow ? yToValue(my, activeRow.pDesc) : 0;
+    const delta = Math.max(-120, Math.min(120, e.deltaY));
+    const factor = Math.exp(-delta * 0.0022);
+    if (e.shiftKey && activeRow) {
+        const range = (activeRow.pDesc.max ?? 1) - (activeRow.pDesc.min ?? 0) || 1;
+        const current = pxPerValue || LANE_H / range;
+        const next = Math.max(0.02, Math.min(20000, current * factor));
+        zoomTargetValue = valueAtCursor - (LANE_H / 2 - my) / next;
+        zoomTargetTick = originTick;
+        animateZoom(pxPerTick, next);
+    } else {
+        const next = Math.max(0.005, Math.min(240, pxPerTick * factor));
+        zoomTargetTick = tickAtCursor - (mx - VALUE_AXIS_W) / next;
+        zoomTargetValue = originValue;
+        animateZoom(next, pxPerValue);
     }
+}
+
+function animateZoom(nextTickScale, nextValueScale) {
+    cancelAnimationFrame(zoomEaseFrame);
+    const startTickScale = pxPerTick, startValueScale = pxPerValue;
+    const startTickOrigin = originTick, startValueOrigin = originValue;
+    const endTickOrigin = zoomTargetTick ?? originTick, endValueOrigin = zoomTargetValue ?? originValue;
+    const start = performance.now(), duration = 90;
+    const ease = t => 1 - Math.pow(1 - t, 3);
+    const step = now => {
+        const t = Math.min(1, (now - start) / duration), p = ease(t);
+        pxPerTick = startTickScale + (nextTickScale - startTickScale) * p;
+        pxPerValue = startValueScale + (nextValueScale - startValueScale) * p;
+        originTick = startTickOrigin + (endTickOrigin - startTickOrigin) * p;
+        originValue = startValueOrigin + (endValueOrigin - startValueOrigin) * p;
+        if (t < 1) zoomEaseFrame = requestAnimationFrame(step);
+        else zoomEaseFrame = 0;
+    };
+    zoomEaseFrame = requestAnimationFrame(step);
 }
 
 function zoomToFit() {
     if (!activeRow || !canvasWrapEl) return;
-    if (!activeLane.length) { pxPerTick = 0.25; canvasWrapEl.scrollLeft = 0; return; }
-    const minT = Math.min(0, ...activeLane.map(p => p.tick));
-    const maxT = Math.max(kinetic.transport.timeDiv || 96, ...activeLane.map(p => p.tick));
+    const points = activeLane.length ? activeLane : [{ tick: 0 }, { tick: kinetic.transport.totalDuration }];
+    const minT = Math.min(0, ...points.map(p => p.tick));
+    const maxT = Math.max(kinetic.transport.totalDuration, ...points.map(p => p.tick));
     const span = Math.max(1, maxT - minT);
-    const containerW = canvasWrapEl.clientWidth || 600;
-    pxPerTick = Math.max(0.02, Math.min(4, (containerW - 40) / span));
-    canvasWrapEl.scrollLeft = Math.max(0, tickToPx(minT) - 20);
+    const containerW = Math.max(1, canvasWrapEl.clientWidth - VALUE_AXIS_W - 24);
+    pxPerTick = Math.max(0.005, Math.min(240, containerW / span));
+    originTick = minT - 12 / pxPerTick;
+    const minV = activeLane.length ? Math.min(...activeLane.map(p => p.value)) : (activeRow.pDesc.min ?? 0);
+    const maxV = activeLane.length ? Math.max(...activeLane.map(p => p.value)) : (activeRow.pDesc.max ?? 1);
+    const paramMin = activeRow.pDesc.min ?? 0, paramMax = activeRow.pDesc.max ?? 1;
+    const valueSpan = Math.max((paramMax - paramMin) * 0.15, maxV - minV, 0.001);
+    pxPerValue = Math.min((LANE_H - 32) / valueSpan, LANE_H / ((paramMax - paramMin) || 1));
+    originValue = (minV + maxV) / 2;
+    if (canvasWrapEl) { canvasWrapEl.scrollLeft = 0; canvasWrapEl.scrollTop = 0; }
 }
 
 // breakpoint selection + drag ––––––––––––––––––––––––––––––––––––––
@@ -318,7 +430,7 @@ function toggleSelect(tick) {
     selectedTicks = next;
 }
 
-let pointDrag = null;
+let pointDrag = $state(null);
 
 function startPointDrag(e, row, point) {
     e.stopPropagation();
@@ -356,8 +468,12 @@ function startPointDrag(e, row, point) {
         startX: e.clientX, startY: e.clientY,
         origins: origins.map(o => ({ ...o, startTick: o.currentTick })),
     };
+    pushKineticUndo();
+    e.preventDefault();
+    window.addEventListener('blur', onPointDragUp, { once: true });
     window.addEventListener('pointermove', onPointDragMove);
     window.addEventListener('pointerup', onPointDragUp);
+    window.addEventListener('pointercancel', onPointDragUp);
 }
 
 function onPointDragMove(e) {
@@ -366,29 +482,44 @@ function onPointDragMove(e) {
     const dyPx = e.clientY - pointDrag.startY;
     const range = ((pointDrag.pDesc.max ?? 1) - (pointDrag.pDesc.min ?? 0)) || 1;
 
-    let dTick  = pxToTick(dxPx);
-    let dValue = -dyPx * range / LANE_H;
+    // convert pointer displacement to a displacement in timeline space
+    let dTick  = dxPx / pxPerTick;
+    const valueScale = pxPerValue || LANE_H / range;
+    let dValue = -dyPx / valueScale;
 
     if (e.shiftKey) {
         if (Math.abs(dxPx) >= Math.abs(dyPx)) dValue = 0; else dTick = 0;
     }
 
     const bypassSnap = e.metaKey || e.ctrlKey;
-    const min = pointDrag.pDesc.min ?? 0, max = pointDrag.pDesc.max ?? 1;
-
+    const patches = [];
+    const movingTicks = new Set(pointDrag.origins.map(o => o.startTick));
+    const occupiedTicks = new Set((currentInstances().find(n => n.instanceId === pointDrag.instanceId)
+        ?.automation?.[pointDrag.paramKey] ?? [])
+        .filter(p => !movingTicks.has(p.tick))
+        .map(p => p.tick));
+    const reservedTicks = new Set(occupiedTicks);
     for (const origin of pointDrag.origins) {
-        const newTick  = snapTick(origin.startTick + dTick, bypassSnap);
-        const newValue = Math.max(min, Math.min(max, origin.origValue + dValue));
-        updateAutoPoint(pointDrag.instanceId, pointDrag.paramKey, origin.currentTick, { tick: newTick, value: newValue });
-        origin.currentTick = newTick;
+        let newTick = snapTick(origin.startTick + dTick, bypassSnap);
+        if (reservedTicks.has(newTick)) newTick = origin.startTick;
+        reservedTicks.add(newTick);
+        const newValue = origin.origValue + dValue;
+        patches.push({ originalTick: origin.startTick, tick: newTick, value: newValue });
     }
-    selectedTicks = new Set(pointDrag.origins.map(o => o.currentTick));
+    // keep the graph model and keyed svg nodes untouched while the pointer is moving
+    pointDrag = { ...pointDrag, pendingPatches: patches };
+    selectedTicks = new Set(patches.map(p => p.tick));
 }
 
 function onPointDragUp() {
+    if (pointDrag?.pendingPatches?.length) {
+        updateAutoPoints(pointDrag.instanceId, pointDrag.paramKey, pointDrag.pendingPatches);
+    }
     pointDrag = null;
+    window.removeEventListener('blur', onPointDragUp);
     window.removeEventListener('pointermove', onPointDragMove);
     window.removeEventListener('pointerup', onPointDragUp);
+    window.removeEventListener('pointercancel', onPointDragUp);
 }
 
 function onPointContextMenu(e, row, point) {
@@ -605,28 +736,27 @@ function pasteAtPlayhead() { pasteAt(kinetic.transport.playheadTick); }
 function pasteWithOffset()  { pasteAt(kinetic.transport.playheadTick + pasteOffsetAmount); }
 
 // keyboard –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-function isTyping(e) {
-    const tag = e.target?.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable;
-}
-function onKeyDown(e) {
-    if (isTyping(e) || !activeRow) return;
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
-    else if (e.key === 'Escape') { selectedTicks = new Set(); boxSelect = null; }
-    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); }
-    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') { e.preventDefault(); copySelected(); }
-    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'x') { e.preventDefault(); cutSelected(); }
-    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteAtPlayhead(); }
-    else if (e.key === 'ArrowLeft')  { e.preventDefault(); multiNudgeTick(-(e.shiftKey ? snapInterval() : 1)); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); multiNudgeTick(  e.shiftKey ? snapInterval() : 1); }
-    else if (e.key === 'ArrowUp')    { e.preventDefault(); multiNudgeValue(((activeRow.pDesc.max ?? 1) - (activeRow.pDesc.min ?? 0)) * (e.shiftKey ? 0.1 : 0.01)); }
-    else if (e.key === 'ArrowDown')  { e.preventDefault(); multiNudgeValue(-((activeRow.pDesc.max ?? 1) - (activeRow.pDesc.min ?? 0)) * (e.shiftKey ? 0.1 : 0.01)); }
-}
-onMount(() => window.addEventListener('keydown', onKeyDown));
-onDestroy(() => window.removeEventListener('keydown', onKeyDown));
+const splineKeyboardActions = {
+    duplicate: () => { if (activeRow) duplicateSelected(); },
+    copy: () => { if (activeRow) copySelected(); },
+    cut: () => { if (activeRow) cutSelected(); },
+    paste: () => { if (activeRow) pasteAtPlayhead(); },
+    delete: () => { if (activeRow && selectedTicks.size) deleteSelected(); },
+    escape: () => { selectedTicks = new Set(); boxSelect = null; },
+    arrow: (key, shift) => {
+        if (!activeRow || !selectedTicks.size) return;
+        if (key === 'ArrowLeft') multiNudgeTick(-(shift ? snapInterval() : 1));
+        else if (key === 'ArrowRight') multiNudgeTick(shift ? snapInterval() : 1);
+        else if (key === 'ArrowUp') multiNudgeValue(((activeRow.pDesc.max ?? 1) - (activeRow.pDesc.min ?? 0)) * (shift ? 0.1 : 0.01));
+        else if (key === 'ArrowDown') multiNudgeValue(-((activeRow.pDesc.max ?? 1) - (activeRow.pDesc.min ?? 0)) * (shift ? 0.1 : 0.01));
+    },
+};
+let unregisterSplineKeys;
+onMount(() => { unregisterSplineKeys = registerKineticKeyboardActions('spline', splineKeyboardActions); });
+onDestroy(() => unregisterSplineKeys?.());
 </script>
 
-<div class="sp-shell">
+<div class="sp-shell" onpointerdown={() => focusKineticSurface('spline')}>
     <div class="sp-list">
         <div class="sp-list-header">
             <span class="al-label" style="margin:0">Animatable params</span>
@@ -670,6 +800,7 @@ onDestroy(() => window.removeEventListener('keydown', onKeyDown));
                 {#each GRID_OPTIONS as opt}<option value={opt.id}>{opt.label}</option>{/each}
             </select>
             <button class="al-btn al-btn-sm" onclick={zoomToFit} disabled={!activeRow}>⤢ Fit</button>
+            <span class="sp-nav-hint">⌥/middle drag pan · wheel zoom · ⇧ wheel value</span>
             {#if clipboard}
                 <button class="al-btn al-btn-sm" onclick={pasteAtPlayhead} disabled={!activeRow} title="Paste at playhead (Ctrl/Cmd+V)">📋 Paste</button>
                 <div class="sp-paste-offset">
@@ -682,8 +813,9 @@ onDestroy(() => window.removeEventListener('keydown', onKeyDown));
             </span>
         </div>
 
-        <div class="sp-canvas-wrap" bind:this={canvasWrapEl} bind:clientHeight={canvasWrapH}>
+        <div class="sp-canvas-wrap" bind:this={canvasWrapEl} bind:clientHeight={canvasWrapH} bind:clientWidth={canvasWrapW}>
             <div class="sp-ruler" style="width:{totalW}px">
+                <span class="sp-axis-label">TIME</span>
                 {#each gridLines.filter(g => g.tier === 'bar') as g}
                     <span class="sp-tick-label" style="left:{tickToPx(g.tick)}px">{g.tick}</span>
                 {/each}
@@ -706,23 +838,30 @@ onDestroy(() => window.removeEventListener('keydown', onKeyDown));
                     <line x1="0" x2={totalW} y1={vl.y} y2={vl.y} class="sp-value-line" />
                     <text x="4" y={Math.min(LANE_H - 3, Math.max(9, vl.y - 3))} class="sp-value-label">{vl.label}</text>
                 {/each}
+                <line x1={VALUE_AXIS_W} x2={VALUE_AXIS_W} y1="0" y2={LANE_H} class="sp-axis-border" />
                 <line x1={playheadX} x2={playheadX} y1="0" y2={LANE_H} class="sp-playhead" />
 
                 {#each visibleRows as row}
                     {@const lane = row.instance.automation?.[row.paramKey]}
                     {@const isActiveCurve = active && active.instanceId === row.instance.instanceId && active.paramKey === row.paramKey}
-                    <path d={lanePath(lane, row.pDesc)} fill="none" stroke={row.def?.color ?? '#888'}
+                    {@const displayLane = previewLane(lane, row.instance.instanceId, row.paramKey)}
+                    <path d={lanePath(displayLane, row.pDesc)} fill="none" stroke={row.def?.color ?? '#888'}
                         stroke-width={isActiveCurve ? 2 : 1.25} opacity={isActiveCurve ? 1 : 0.45} />
                     {#if isActiveCurve && lane?.length}
-                        {#each lane as bp (bp.tick)}
-                            {@const selected = selectedTicks.has(bp.tick)}
+                        {#each lane as bp, i (`${row.instance.instanceId}:${row.paramKey}:${bp.id ?? `legacy-${i}`}`)}
+                            {@const dragPatch = pointDrag?.instanceId === row.instance.instanceId && pointDrag.paramKey === row.paramKey
+                                ? pointDrag.pendingPatches?.find(p => p.originalTick === bp.tick)
+                                : null}
+                            {@const displayTick = dragPatch?.tick ?? bp.tick}
+                            {@const displayValue = dragPatch?.value ?? bp.value}
+                            {@const selected = selectedTicks.has(displayTick) || selectedTicks.has(bp.tick)}
                             <circle
-                                cx={tickToPx(bp.tick)} cy={valueToY(bp.value, row.pDesc)}
+                                cx={tickToPx(displayTick)} cy={valueToY(displayValue, row.pDesc)}
                                 r={selected ? 5 : 3.5}
-                                class="sp-point {selected ? 'selected' : ''}"
-                                style="--nc:{row.def?.color ?? '#888'}"
-                                onpointerdown={e => startPointDrag(e, row, bp)}
-                                oncontextmenu={e => onPointContextMenu(e, row, bp)}
+                class="sp-point {selected ? 'selected' : ''}"
+                style="--nc:{row.def?.color ?? '#888'}"
+                onpointerdown={e => startPointDrag(e, row, bp)}
+                oncontextmenu={e => onPointContextMenu(e, row, bp)}
                             />
                         {/each}
                     {/if}
@@ -736,6 +875,21 @@ onDestroy(() => window.removeEventListener('keydown', onKeyDown));
                     <rect class="sp-box-select" x={bx0} y={by0} width={bw} height={bh} />
                 {/if}
             </svg>
+            {#if splineNeedsMinimap}
+                {@const mapMinT = Math.min(0, ...activeLane.map(p => p.tick))}
+                {@const mapMaxT = Math.max(kinetic.transport.totalDuration, ...activeLane.map(p => p.tick))}
+                {@const mapSpan = Math.max(1, mapMaxT - mapMinT)}
+                {@const viewStart = Math.max(0, (originTick - mapMinT) / mapSpan)}
+                {@const viewWidth = Math.min(1, Math.max(0.04, ((canvasWrapW - VALUE_AXIS_W) / pxPerTick) / mapSpan))}
+                {@const viewLeft = Math.min(100 - viewWidth * 100, viewStart * 100)}
+                <div class="sp-minimap" role="presentation" onpointerdown={e => { e.preventDefault(); e.stopPropagation(); splineMapDrag = true; e.currentTarget.setPointerCapture(e.pointerId); splineMapNavigate(e); }} onpointermove={e => { if (splineMapDrag) splineMapNavigate(e); }} onpointerup={e => { splineMapDrag = false; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }} onpointercancel={() => splineMapDrag = false}>
+                    <span class="sp-minimap-track"></span>
+                    {#each activeLane as point (point.tick)}
+                        <i class="sp-minimap-point" style="left:{Math.max(0, Math.min(100, (point.tick - mapMinT) / mapSpan * 100))}%"></i>
+                    {/each}
+                    <span class="sp-minimap-view" style="left:{viewLeft}%;width:{viewWidth * 100}%"></span>
+                </div>
+            {/if}
         </div>
 
         {#if !activeRow}
@@ -836,10 +990,10 @@ onDestroy(() => window.removeEventListener('keydown', onKeyDown));
 </div>
 
 <style>
-.sp-shell { display: flex; height: 100%; overflow: hidden; }
+.sp-shell { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--color-bg-solid); }
 
-.sp-list        { width: 220px; flex-shrink: 0; overflow-y: auto; border-right: 1px solid var(--color-border); display: flex; flex-direction: column; }
-.sp-list-header { padding: 8px 10px; border-bottom: 1px solid var(--color-border); flex-shrink: 0; }
+.sp-list        { width: 196px; flex-shrink: 0; overflow-y: auto; border-right: 1px solid var(--color-border); display: flex; flex-direction: column; background: var(--color-surface-0); }
+.sp-list-header { padding: 10px 11px; border-bottom: 1px solid var(--color-border); flex-shrink: 0; }
 .sp-row {
     display: flex; align-items: center; gap: 7px;
     padding: 6px 10px; cursor: pointer;
@@ -862,24 +1016,32 @@ onDestroy(() => window.removeEventListener('keydown', onKeyDown));
 .sp-group-label   { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-group-count   { font-size: 9px; font-family: 'Geist Mono', monospace; color: var(--color-text-dim); }
 
-.sp-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.sp-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 .sp-toolbar {
     display: flex; align-items: center; gap: 6px;
-    padding: 4px 10px; height: 30px; flex-shrink: 0;
+    padding: 4px 10px; min-height: 34px; flex-shrink: 0;
     border-bottom: 1px solid var(--color-border);
 }
 
-.sp-canvas-wrap { flex: 1; overflow: auto; position: relative; padding: 8px; min-height: 0; }
-.sp-ruler       { position: relative; height: 16px; }
-.sp-tick-label  { position: absolute; top: 0; font-size: 9px; color: var(--color-text); font-family: 'Geist Mono', monospace; }
+.sp-canvas-wrap { flex: 1; overflow: auto; position: relative; padding: 0; min-width: 0; min-height: 0; background: var(--color-bg-solid); }
+.sp-ruler       { position: sticky; top: 0; z-index: 2; height: 20px; min-width: 100%; box-sizing: border-box; border-bottom: 1px solid var(--color-border); background: var(--color-surface-1); }
+.sp-tick-label  { position: absolute; top: 3px; transform: translateX(4px); font-size: 9px; color: var(--color-text-secondary); font-family: 'Geist Mono', monospace; }
+.sp-axis-label { position: sticky; left: 0; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 100%; color: var(--color-text-dim); font: 8px 'Geist Mono', monospace; border-right: 1px solid var(--color-border-bright); background: var(--color-surface-1); }
 
-.sp-canvas    { position: relative; cursor: crosshair; border: 1px solid var(--color-border); display: block; }
-.sp-canvas-bg { fill: rgba(255,255,255,0.012); }
+.sp-canvas    { position: relative; cursor: crosshair; display: block; }
+.sp-canvas-bg { fill: var(--color-surface-0); }
+.sp-nav-hint { margin-left: 4px; color: var(--color-text-dim); font-size: 9px; white-space: nowrap; }
+.sp-minimap { position: absolute; z-index: 5; right: 12px; bottom: 12px; width: min(190px, 32%); height: 36px; overflow: hidden; border: 1px solid var(--color-border-bright); background: var(--color-glass-header); box-shadow: var(--shadow-card); cursor: grab; touch-action: none; }
+.sp-minimap:active { cursor: grabbing; }
+.sp-minimap-track { position: absolute; left: 6px; right: 6px; top: 17px; height: 1px; background: var(--color-border-bright); }
+.sp-minimap-point { position: absolute; top: 13px; width: 2px; height: 9px; background: var(--color-accent); opacity: .75; }
+.sp-minimap-view { position: absolute; top: 5px; bottom: 5px; border: 1px solid var(--color-text-secondary); background: var(--color-surface-2); pointer-events: none; }
 
 .sp-grid-line       { stroke: var(--color-border); stroke-width: 1; }
 .sp-grid-line.beat  { stroke: var(--color-border-bright); }
 .sp-grid-line.bar   { stroke: var(--color-border-input); }
+.sp-axis-border { stroke: var(--color-border-bright); stroke-width: 1; }
 .sp-value-line       { stroke: var(--color-border); stroke-width: 1; stroke-dasharray: 2 3; }
 .sp-value-label       { font-size: 9px; fill: var(--color-text); font-family: 'Geist Mono', monospace; }
 .sp-playhead   { stroke: var(--color-accent); stroke-width: 1; opacity: 0.8; pointer-events: none; }

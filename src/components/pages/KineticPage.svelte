@@ -45,6 +45,8 @@ import TransportBar from '../studio/TransportBar.svelte';
 import MultiDevicePreview from '../studio/MultiDevicePreview.svelte';
 import StageModal from '../modals/StageModal.svelte';
 import { setActiveEditor } from '../../stores/projects.svelte.js';
+import { focusKineticSurface, registerKineticKeyboardActions } from '../../stores/kineticKeyboard.svelte.js';
+import NoteEditorModal from '../modals/NoteEditorModal.svelte';
 
 let stageOpen = $state(false);
 let exporting = $state(false);
@@ -97,29 +99,18 @@ onMount(() => {
 });
 onDestroy(() => stopLivePushDriver());
 
-// global spacebar play/pause –––––––––––––––––––––––––––––––––––––––
-function isTyping(e) {
-    const tag = e.target?.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable;
-}
-function onGlobalKeyDown(e) {
-    if (isTyping(e)) return;
-    if (e.code === 'Space') {
-        e.preventDefault();
-        kinetic.transport.playing ? pause() : play();
-    }
-    if (e.code === 'Backslash' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        toggleNodeMenu();
-        return;
-    }
-}
+// kinetic shortcuts uniformity handler
+let unregisterKineticPageKeys;
 onMount(() => { 
     setDiscordContext('kinetic'); 
-    window.addEventListener('keydown', onGlobalKeyDown); 
+    focusKineticSurface('graph');
+    unregisterKineticPageKeys = registerKineticKeyboardActions('page', {
+        togglePlayback: () => kinetic.transport.playing ? pause() : play(),
+        toggleNodeMenu,
+    });
     setActiveEditor('kinetic'); 
 });
-onDestroy(() => window.removeEventListener('keydown', onGlobalKeyDown));
+onDestroy(() => unregisterKineticPageKeys?.());
  
 // header actions –––––––––––––––––––––––––––––––––––––––––––––––––––
 async function handleBakeClick() {
@@ -331,7 +322,7 @@ function toggleNodeMenu() {
     <div 
     class="kp-content-row" 
     class:node-menu-hidden={!nodeMenuVisible} 
-    style="--node-menu-width: {nodeMenuWidth}px; --inspector-width: {inspectorWidth}px;"
+    style="--node-menu-width: {nodeMenuVisible ? nodeMenuWidth : 0}px; --node-menu-handle-width: {nodeMenuVisible ? 6 : 0}px; --inspector-width: {inspectorWidth}px;"
     >
         <aside class="kp-nodemenu">
             <NodeMenu />
@@ -407,6 +398,7 @@ function toggleNodeMenu() {
 {/if}
  
 <StageModal bind:open={stageOpen} />
+<NoteEditorModal />
  
 <style>
 .kp-shell {
@@ -425,19 +417,17 @@ function toggleNodeMenu() {
     position: relative;
     display: grid;
     grid-template-columns:
-        var(--node-menu-width)
-        6px
+        var(--node-menu-width) var(--node-menu-handle-width, 6px)
         minmax(0, 1fr)
         6px
         var(--inspector-width);
     min-height: 0;
+    transition: grid-template-columns 180ms ease;
 }
 
 .kp-content-row.node-menu-hidden {
-    grid-template-columns:
-        minmax(0, 1fr)
-        6px
-        var(--inspector-width);
+    --node-menu-width: 0px;
+    --node-menu-handle-width: 0px;
 }
  
 .kp-nodemenu {
@@ -446,11 +436,13 @@ function toggleNodeMenu() {
     overflow: hidden;
     min-height: 0;
     min-width: 0;
+    opacity: 1;
+    transition: opacity 140ms ease;
 }
- 
-.kp-content-row.node-menu-hidden .kp-nodemenu,
-.kp-content-row.node-menu-hidden .kp-resize-node-menu {
-    display: none;
+
+.kp-content-row.node-menu-hidden .kp-nodemenu {
+    opacity: 0;
+    pointer-events: none;
 }
 
 .kp-preview {

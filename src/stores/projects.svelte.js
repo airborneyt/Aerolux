@@ -167,6 +167,8 @@ export async function removeRecent(path) {
  * next save acts as a "save as".
  */
 export function newProject(activeEditor) {
+  loadingProject = true;
+  try {
     const velocityDefaults = defaultVelocityState();
     velocityDefaults.steps = settings.editor?.velocitySteps ?? velocityDefaults.steps;
     velocityDefaults.algorithm = settings.editor?.velocityAlgorithm ?? velocityDefaults.algorithm;
@@ -182,6 +184,9 @@ export function newProject(activeEditor) {
   projects.currentName      = 'Untitled';
   projects.currentCreatedAt = null;
   projects.isDirty          = false;
+  } finally {
+    queueMicrotask(() => { loadingProject = false; });
+  }
 }
 
 // open ──────────────────────────────────────────────────────────────

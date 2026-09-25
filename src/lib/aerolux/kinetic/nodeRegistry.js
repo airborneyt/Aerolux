@@ -35,6 +35,11 @@ import { createClipImportField }        from './nodes/generators/clipImport.js';
 import { createFlowerField }            from './nodes/generators/flower.js';
 import { createRainfallField }          from './nodes/generators/rainfall.js';
 import { createCheckerboardField }      from './nodes/generators/checkerboard.js';
+import { createHeartField }             from './nodes/generators/heart.js';
+import { createTextField }              from './nodes/generators/text.js';
+
+import { createNoteField }              from './nodes/generators/noteNode.js';
+import { defaultNotePattern }           from './nodes/generators/notePattern.js';
 
     // shapes
 
@@ -250,6 +255,37 @@ export const NODE_DEFS = {
         createField: createClipImportField,
     },
 
+    text: {
+        id: 'text', label: 'Text', icon: 'T', color: CATEGORY_COLOURS.generator,
+        category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
+        hasInput: false, isMultiInput: false,
+        hint: 'Render text as a portable pixel font. Italics, size, width, height and spacing can be adjusted independently.',
+        params: {
+            text: { type: 'text', label: 'Text', default: 'AEROLUX', maxLength: 64 },
+            font: { type: 'select', label: 'Font', default: 'sans', options: [
+                { value: 'sans', label: 'Sans serif' }, { value: 'serif', label: 'Serif' },
+                { value: 'mono', label: 'Monospace' }, { value: 'bold', label: 'Bold' },
+            ] },
+            behaviour: { type: 'select', label: 'Behaviour', default: 'static', options: [
+                { value: 'static', label: 'Static' }, { value: 'scroll', label: 'Scroll' },
+                { value: 'bounce', label: 'Bounce' }, { value: 'flashLetters', label: 'Flash letters' },
+                { value: 'flashWords', label: 'Flash words' }, { value: 'rows', label: 'Multiple rows' },
+            ] },
+            size: { type: 'float', label: 'Size', default: 0.22, min: 0.05, max: 2.5, decimals: 2 },
+            width: { type: 'float', label: 'Width', default: 1, min: 0.2, max: 4, decimals: 2 },
+            height: { type: 'float', label: 'Height', default: 1, min: 0.2, max: 4, decimals: 2 },
+            letterSpacing: { type: 'float', label: 'Letter spacing', default: 1, min: -0.5, max: 3, decimals: 2 },
+            italic: { type: 'toggle', label: 'Italic', default: false },
+            rows: { type: 'int', label: 'Rows', default: 2, min: 1, max: 7, showWhen: { key: 'behaviour', equals: 'rows' } },
+            speed: { type: 'float', label: 'Motion speed', default: 2, min: 0.1, max: 12, decimals: 1, showWhen: { key: 'behaviour', includes: ['scroll', 'bounce'] } },
+            flashRate: { type: 'float', label: 'Flash rate', default: 2, min: 0.1, max: 12, decimals: 1, unit: 'Hz', showWhen: { key: 'behaviour', includes: ['flashLetters', 'flashWords'] } },
+            originX: { type: 'float', label: 'Origin X', default: 4.5, min: -40, max: 40, decimals: 2 },
+            originY: { type: 'float', label: 'Origin Y', default: 4.5, min: -40, max: 40, decimals: 2 },
+            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+        },
+        createField: createTextField,
+    },
+
     sweep: {
         id: 'sweep', label: 'Sweep', icon: '➡', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
@@ -449,6 +485,18 @@ export const NODE_DEFS = {
         createField: createCheckerboardField,
     },
 
+    noteNode: {
+        id: 'noteNode', label: 'Note', icon: '♪', color: CATEGORY_COLOURS.generator,
+        category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
+        hasInput: false, isMultiInput: false,
+        hint: 'A note-roll-authored pattern of coloured notes across canvas space.',
+        params: {
+            pattern: { type: 'notePattern', label: 'Pattern', default: defaultNotePattern() },
+            defaultColour: { type: 'colourOrGradient', label: 'Default colour', default: { mode: 'palette', index: 8 } },
+        },
+        createField: createNoteField,
+    },
+
     // shapes –––––––––––––––––––––––––––––––––––
 
     circle: {
@@ -567,6 +615,18 @@ export const NODE_DEFS = {
             ...shapeSharedParams,
         },
         createField: createPlusField,
+    },
+
+    heart: {
+        id: 'heart', label: 'Heart', icon: '♥', color: CATEGORY_COLOURS.generator,
+        category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
+        hasInput: false, isMultiInput: false,
+        hint: 'A scalable heart shape with the shared shape controls.',
+        params: {
+            size: { type: 'float', label: 'Size', default: 9, min: 0.2, max: 30, decimals: 2 },
+            ...shapeSharedParams,
+        },
+        createField: createHeartField,
     },
 
 // transforms –––––––––––––––––––––––––––––––––––––––––––––––––––––––
@@ -773,6 +833,7 @@ export const NODE_DEFS = {
             pinchAmount: {
                 type: 'float', label: 'Pinch amount', default: 0.5, min: -10, max: 10, decimals: 2,
                 animatable: true,
+                showWhen: { key: 'curveType', equals: 'pinch' },
                 hint: 'Only used when curve is "Pinch". Positive = slow-fast-slow, negative = fast-slow-fast.',
             },
         },
@@ -875,15 +936,19 @@ export const NODE_DEFS = {
             },
             minVal: {
                 type: 'knob', label: 'Min', default: 0, min: 0, max: 63, unit: 'RGB',
+                showWhen: { key: 'operation', equals: 'clamp' },
             },
             maxVal: {
                 type: 'knob', label: 'Max', default: 63, min: 0, max: 63, unit: 'RGB',
+                showWhen: { key: 'operation', equals: 'clamp' },
             },
             lowVal: {
                 type: 'knob', label: 'Low', default: 0, min: 0, max: 63, unit: 'RGB',
+                showWhen: { key: 'operation', equals: 'remap' },
             },
             highVal: {
                 type: 'knob', label: 'High', default: 63, min: 0, max: 63, unit: 'RGB',
+                showWhen: { key: 'operation', equals: 'remap' },
             },
         },
         createField: createMathOperatorField,
@@ -910,6 +975,7 @@ export const NODE_DEFS = {
             compareMode: {
                 type: 'select',
                 label: 'Compare Mode',
+                showWhen: { key: 'operation', equals: 'compare' },
                 default: 'eq',
                 options: [
                     { value: 'eq', label: 'Equal' },

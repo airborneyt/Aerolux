@@ -17,6 +17,7 @@ import {
   clearActivity,
   setActivity
 } from 'tauri-plugin-drpc';
+import { Activity, Assets, Timestamps } from 'tauri-plugin-drpc/activity.ts';
 
 import { settings, saveSetting } from '../../stores/settings.svelte.js';
 
@@ -28,6 +29,7 @@ const CLIENT_ID = '1509091230972121098';
 let running = false;
 let currentContext = 'home';
 let currentActivity = null;
+const sessionStartedAt = Math.floor(Date.now() / 1000);
 
 // activity context & builder –––––––––––––––––––––––––––––––––––––––
 
@@ -61,17 +63,19 @@ export const DISCORD_CONTEXTS = {
 };
 
 function buildActivity(overrides = {}) {
-  return {
-    details: 'Exploring Aerolux',
-    state: 'Light Effect Studio',
+  const activity = new Activity()
+    .setDetails(overrides.details ?? 'Exploring Aerolux')
+    .setState(overrides.state ?? 'Light Effect Studio')
+    .setTimestamps(new Timestamps(sessionStartedAt));
 
-    assets: {
-      large_image: 'aerolux',
-      large_text: 'Aerolux'
-    },
+  const assets = new Assets();
+  if (overrides.assets?.large_image) assets.setLargeImage(overrides.assets.large_image);
+  if (overrides.assets?.large_text) assets.setLargeText(overrides.assets.large_text);
+  if (overrides.assets?.small_image) assets.setSmallImage(overrides.assets.small_image);
+  if (overrides.assets?.small_text) assets.setSmallText(overrides.assets.small_text);
+  if (overrides.assets) activity.setAssets(assets);
 
-    ...overrides
-  };
+  return activity;
 }
 
 // internal publish function

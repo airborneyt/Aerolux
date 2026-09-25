@@ -12,6 +12,8 @@ import { createUndoEngine } from '../lib/aerolux/kinetic/kinetic-state.js';
 import { emitter } from '../lib/aerolux/aerolux-init.svelte.js';
 import { editor } from './velocity.svelte.js';
 import { settings } from './settings.svelte.js';
+import { validatePattern } from '../lib/aerolux/kinetic/nodes/generators/notePattern.js';
+import { showToast } from '../lib/aerolux/toast.js';
 
 // id helpers –––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
@@ -37,11 +39,12 @@ function replaceContents(arr, newContents) {
 function createDevice(overrides = {}) {
     return {
         id:          makeId('device'),
-        instanceNo: 'LP ' + __noCounter,
+        instanceNo: overrides.instanceNo ?? 'LP ' + __noCounter,
         midiIn:      null,
         midiOut:     null,
         position:    { x: 0, y: 0 },
         rotation:    0,
+        layer:       overrides.layer ?? 0,
         isPrimary:   false,
         enabled:     true,
         muted:       false,
@@ -167,7 +170,7 @@ function snapKineticState() {
 function applyKineticState(snap) {
     kinetic.rootInstances = stripBakes(snap.rootInstances);
     kinetic.rootWires = snap.rootWires.map(w => ({ ...w }));
-    kinetic.devices = snap.devices.map(d => ({ ...d, position: { ...d.position } }));
+    kinetic.devices = snap.devices.map((d, index) => ({ ...d, layer: Number.isFinite(d.layer) ? d.layer : index, position: { ...d.position } }));
 
     if (!kinetic.devices.some(d => d.isPrimary) && kinetic.devices.length) {
         kinetic.devices[0].isPrimary = true;
@@ -182,6 +185,9 @@ function applyKineticState(snap) {
 const kineticUndoEngine = createUndoEngine({
     getSnapshot: snapKineticState,
     applySnapshot: applyKineticState,
+    onToast: showToast,
+    onHistoryChange: () => {},
+    onStackChange: () => {}
 });
 
 export const kineticUndoState = $state({ canUndo: false, canRedo: false });
@@ -277,7 +283,7 @@ export function applyKineticProjectState(loaded) {
     kinetic.rootInstances = loaded.rootInstances;
     kinetic.rootWires = loaded.rootWires;
     kinetic.devices = (loaded.devices && loaded.devices.length)
-        ? loaded.devices
+        ? loaded.devices.map((device, index) => ({ ...device, layer: Number.isFinite(device.layer) ? device.layer : index }))
         : [createDevice({ isPrimary: true })];
     if (!kinetic.devices.some(d => d.isPrimary)) kinetic.devices[0].isPrimary = true;
 
@@ -840,7 +846,7 @@ export function addAutoPoint(instanceId, paramKey, tick, value) {
     if (!node) return;
     if (!node.automation[paramKey]) node.automation[paramKey] = [];
     const lane = node.automation[paramKey].filter(p => p.tick !== tick);
-    lane.push({ tick, value });
+    lane.push({ id: makeId('auto'), tick, value });
     lane.sort((a, b) => a.tick - b.tick);
     node.automation[paramKey] = lane;
 }
@@ -871,6 +877,29 @@ export function updateAutoPoint(instanceId, paramKey, originalTick, patch) {
 
     const next = lane.filter(p => p.tick !== originalTick && p.tick !== newTick);
     next.push({ tick: newTick, value: newValue, interp: newInterp });
+    next.sort((a, b) => a.tick - b.tick);
+    node.automation[paramKey] = next;
+}
+
+// apply a set of automation point patches as a single undoable edit
+export function updateAutoPoints(instanceId, paramKey, patches) {
+    if (!Array.isArray(patches) || patches.length === 0) return;
+    invalidateBakesAlongPath();
+    const node = currentInstances().find(n => n.instanceId === instanceId);
+    const lane = node?.automation?.[paramKey];
+    if (!lane) return;
+
+    const movingTicks = new Set(patches.map(p => p.originalTick));
+    const next = lane.filter(p => !movingTicks.has(p.tick));
+    for (const patch of patches) {
+        const original = lane.find(p => p.tick === patch.originalTick);
+        if (!original) continue;
+        const occupied = next.some(p => p.tick === patch.tick);
+        next.push({ ...original,
+            tick: occupied ? patch.originalTick : patch.tick,
+            value: patch.value ?? original.value,
+        });
+    }
     next.sort((a, b) => a.tick - b.tick);
     node.automation[paramKey] = next;
 }
@@ -917,7 +946,7 @@ export function duplicateAutoPoints(instanceId, paramKey, ticks, tickOffset) {
     const source = lane.filter(p => ticksSet.has(p.tick));
     if (!source.length) return [];
 
-    const clones = source.map(p => ({ tick: p.tick + tickOffset, value: p.value, interp: p.interp ?? 'linear' }));
+    const clones = source.map(p => ({ id: makeId('auto'), tick: p.tick + tickOffset, value: p.value, interp: p.interp ?? 'linear' }));
     const cloneTickSet = new Set(clones.map(c => c.tick));
     const next = lane.filter(p => !cloneTickSet.has(p.tick)).concat(clones);
     next.sort((a, b) => a.tick - b.tick);
@@ -966,15 +995,22 @@ export function selectWire(wireId) {
 export function addDevice(overrides = {}) {
     pushKineticUndo();
     ++__noCounter;
-    const device = createDevice(overrides);
+    const nextLayer = Math.max(-1, ...kinetic.devices.map(d => Number.isFinite(d.layer) ? d.layer : 0)) + 1;
+    const device = createDevice({ ...overrides, layer: overrides.layer ?? nextLayer });
     kinetic.devices.push(device);
     // Same fix as addNode/addWire -- return the live, proxied reference.
     return kinetic.devices.find(d => d.id === device.id);
 }
 
-export function deviceLabel() {
-    return;
+export function renameDevice(deviceId, label) {
+    pushKineticUndo();
+    const device = kinetic.devices.find(d => d.id === deviceId);
+    if (!device) return;
+    device.instanceNo = String(label ?? '').trim() || `LP ${__noCounter}`;
+    markKineticDirty();
 }
+
+export function deviceLabel(device) { return device?.instanceNo ?? 'Device'; }
 
 export function removeDevice(deviceId) {
     pushKineticUndo();
@@ -991,6 +1027,35 @@ export function removeDevice(deviceId) {
 export function setPrimaryDevice(deviceId) {
     pushKineticUndo();
     for (const d of kinetic.devices) d.isPrimary = (d.id === deviceId);
+}
+
+export function deviceLayerPosition(deviceId) {
+    const indexById = new Map(kinetic.devices.map((device, index) => [device.id, index]));
+    const ordered = [...kinetic.devices].sort((a, b) =>
+        (Number.isFinite(a.layer) ? a.layer : indexById.get(a.id)) - (Number.isFinite(b.layer) ? b.layer : indexById.get(b.id))
+        || indexById.get(a.id) - indexById.get(b.id));
+    return ordered.findIndex(device => device.id === deviceId);
+}
+
+export function reorderDeviceLayer(deviceId, action) {
+    const ordered = kinetic.devices.map((device, index) => ({
+        device,
+        index,
+        layer: Number.isFinite(device.layer) ? device.layer : index,
+    })).sort((a, b) => a.layer - b.layer || a.index - b.index);
+    const from = ordered.findIndex(entry => entry.device.id === deviceId);
+    if (from < 0) return;
+    const [entry] = ordered.splice(from, 1);
+    const to = action === 'front' ? ordered.length
+        : action === 'back' ? 0
+        : action === 'forward' ? Math.min(ordered.length, from + 1)
+        : action === 'backward' ? Math.max(0, from - 1)
+        : from;
+    if (to === from) return;
+    ordered.splice(to, 0, entry);
+    pushKineticUndo();
+    ordered.forEach((item, layer) => { item.device.layer = layer; });
+    markKineticDirty();
 }
 
 export function updateDevice(deviceId, patch) {
@@ -1274,4 +1339,17 @@ export function bakeSelection(instanceIds, label = 'Composite', engineContext = 
     const grouped = groupSelectionIntoComposite(instanceIds, label);
     if (!grouped.ok) return grouped;
     return rebakeComposite(grouped.composite.instanceId, engineContext, bakeOpts);
+}
+
+// note node ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+
+export function setNotePattern(instanceId, pattern) {
+    const v = validatePattern(pattern);
+    if (!v.ok) return { ok: false, reason: v.errors[0]?.reason ?? 'invalid pattern' };
+    const node = currentInstances().find(n => n.instanceId === instanceId);
+    if (!node || node.nodeId !== 'noteNode') return { ok: false, reason: 'not a Note node' };
+    pushKineticUndo();
+    invalidateBakesAlongPath();
+    node.params.pattern = v.pattern;
+    return { ok: true };
 }
