@@ -196,3 +196,20 @@ export function addNotes(pattern, specs) {
     }
     return ids.length ? { ok: true, pattern: p, ids, skipped } : fail(reason ?? 'nothing to add');
 }
+
+// legato helpers
+
+export function setHoldUntilNext(pattern, ids, value) {
+    const set = new Set(ids);
+    return { ok: true, pattern: withNotes(pattern, pattern.notes.map(n => (set.has(n.id) ? { ...n, holdUntilNext: !!value } : n))) };
+}
+
+export function setLegatoBlend(pattern, ids, { blendTicks, blendMode } = {}) {
+    const set = new Set(ids);
+    return {
+        ok: true,
+        pattern: withNotes(pattern, pattern.notes.map(n => set.has(n.id)
+            ? { ...n, ...(blendTicks != null ? { blendTicks } : {}), ...(blendMode != null ? { blendMode } : {}) }
+            : n)),
+    };
+}

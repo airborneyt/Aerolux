@@ -21,7 +21,7 @@
 import { onMount, onDestroy } from 'svelte';
 import { kinetic, deviceLabel } from '../../stores/kinetic.svelte.js';
 import { kineticPreview } from '../../stores/kineticPreview.svelte.js';
-import { DEVICE_FOOTPRINT } from '../../lib/aerolux/kinetic/devicePlacement.js';
+import { DEVICE_FOOTPRINT, rotatedFootprint } from '../../lib/aerolux/kinetic/devicePlacement.js';
 import VirtualLP from '../shared/VirtualLP.svelte';
 
 const PADDING_PX = 28;  // breathing room so a device isn't flush against the panel edge
@@ -33,8 +33,7 @@ const MAX_SCALE  = 72;  // px per canvas unit; ceiling, so one lone device doesn
     DEVICE_FOOTPRINT is a fixed 10x10 square for every model and rotation
     (devicePlacement.js); rotating a square never changes its bounding
     size, only what's drawn inside it, so no rotation-dependent swap is
-    needed here. this will need to be changed to support diagonal rotations
-    in the future
+    needed here
  
 @param {Array<{position:{x:number,y:number}}>} devices
 @returns {{minX:number, minY:number, width:number, height:number}}
@@ -45,10 +44,13 @@ export function computeBounds(devices) {
     }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const d of devices) {
-        minX = Math.min(minX, d.position.x);
-        minY = Math.min(minY, d.position.y);
-        maxX = Math.max(maxX, d.position.x + DEVICE_FOOTPRINT.width);
-        maxY = Math.max(maxY, d.position.y + DEVICE_FOOTPRINT.height);
+        const fp = rotatedFootprint(d.rotation, DEVICE_FOOTPRINT);
+        const offsetX = (DEVICE_FOOTPRINT.width - fp.width) / 2;   // rotation pivots on the footprint's own centre
+        const offsetY = (DEVICE_FOOTPRINT.height - fp.height) / 2;
+        minX = Math.min(minX, d.position.x + offsetX);
+        minY = Math.min(minY, d.position.y + offsetY);
+        maxX = Math.max(maxX, d.position.x + offsetX + fp.width);
+        maxY = Math.max(maxY, d.position.y + offsetY + fp.height);
     }
     return { minX, minY, width: maxX - minX, height: maxY - minY };
 }

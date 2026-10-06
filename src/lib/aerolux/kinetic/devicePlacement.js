@@ -13,7 +13,7 @@
 export const DEVICE_FOOTPRINT = { width: 10, height: 10 };
 export const DEVICE_GAP = 0;
 
-function rotatedFootprint(rotation, footprint) {
+export function rotatedFootprint(rotation, footprint) {
     const rad = (Number(rotation) || 0) * Math.PI / 180;
     const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
     return { width: footprint.width * c + footprint.height * s, height: footprint.width * s + footprint.height * c };

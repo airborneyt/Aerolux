@@ -40,6 +40,9 @@ export function validateNote(n, length) {
     if (n.startTick + n.durationTicks > length) return 'note extends beyond pattern length';
     if (!isNum(n.velocity) || n.velocity < 0 || n.velocity > 1) return 'velocity must be within 0..1';
     if (n.colour != null) { const r = validateColour(n.colour); if (r) return `colour: ${r}`; }
+    if (n.holdUntilNext != null && typeof n.holdUntilNext !== 'boolean') return 'holdUntilNext must be a boolean';
+    if (n.blendTicks != null && !(isNum(n.blendTicks) && n.blendTicks >= 0)) return 'blendTicks must be >= 0';
+    if (n.blendMode != null && !['normal', 'add', 'subtract', 'multiply', 'divide', 'max'].includes(n.blendMode)) return 'invalid blendMode';
     return null;
 }
 

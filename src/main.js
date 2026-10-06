@@ -5,6 +5,7 @@ import './app.css';
 import './lib/aerolux/aerolux-init.svelte.js'
 import { loadSettings, settings } from './stores/settings.svelte.js';
 import { initHaptics } from './lib/aerolux/haptics.js';
+import { initTouchBar } from './lib/aerolux/touchbar.svelte';
 import { audio } from './lib/aerolux/audio/index.js';
 import './lib/aerolux/audio/sfx/catalog.js';
 import './lib/aerolux/audio/ost/catalog.js'
@@ -22,6 +23,7 @@ await loadSettings();
 setDiscordContext('home');
 await initialiseDiscordActivity(settings.activity.enabled);
 await initHaptics();
+initTouchBar();
 applyTheme();
 applyMotion();
 audio.init();

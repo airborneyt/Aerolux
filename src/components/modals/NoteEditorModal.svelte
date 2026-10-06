@@ -18,6 +18,12 @@ import { sampleDeviceFrame, getDeviceGrid, localToCanvas } from '../../lib/aerol
 import { kineticPreview } from '../../stores/kineticPreview.svelte.js';
 import NoteMirror from '../studio/NoteMirror.svelte';
 import PowerToolsPanel from '../studio/PowerToolsPanel.svelte';
+import { convertBakeToNote } from '../../stores/kinetic.svelte.js';
+import { bakeCacheToPattern } from '../../lib/aerolux/kinetic/bake.js';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { readFile } from '@tauri-apps/plugin-fs';
+import { parseClipFile } from '../../lib/aerolux/kinetic/clipImport.js';
+import { midiToPattern } from '../../lib/aerolux/kinetic/noteImport.js';
 
 const LABEL_W = 100, RULER_H = 20, EXTRA_PX = 160, EDGE_PX = 6, DRAG_PX = 3;
 
@@ -49,10 +55,19 @@ let solo = $state(new Set());
 const rec = createRecorder();
 const recPads = new Map();
 
-const instance = $derived(
-    noteEditor.open ? currentInstances().find(n => n.instanceId === noteEditor.instanceId) ?? null : null
+const instance = $derived.by(() => {
+    if (!noteEditor.open) return null;
+    const n = currentInstances().find(n => n.instanceId === noteEditor.instanceId) ?? null;
+    if (!n) return null;
+    if (n.nodeId === 'composite') return n.baked && n.bakedCache ? n : null;
+    return n;
+});
+const bakeMode = $derived(instance?.nodeId === 'composite');
+const bakeConversion = $derived(bakeMode ? bakeCacheToPattern(instance.bakedCache, editor.palette) : null);
+const validated = $derived(
+    bakeMode ? validatePattern(bakeConversion.pattern)
+    : instance ? validatePattern(instance.params.pattern) : null
 );
-const validated = $derived(instance ? validatePattern(instance.params.pattern) : null);
 const pattern = $derived(validated?.pattern ?? defaultNotePattern());
 const rejected = $derived(validated?.errors.length ?? 0);
 const view = $derived(draft?.pattern ?? pattern);
@@ -248,6 +263,17 @@ $effect(() => {
 // commit –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 function commit(res) {
     if (!res.ok) { showToast(`Can't do that: ${res.reason}`, 'info', 1800); return false; }
+    if (bakeMode) {
+        const ok = window.confirm(
+            'Editing a bake will discard the bake and convert it into a Note node.\n' +
+            'Any inputs wired into the original composite will be disconnected.\n\nContinue?'
+        );
+        if (!ok) return false;
+        const out = convertBakeToNote(instance.instanceId, res.pattern);
+        if (!out.ok) { showToast(`Convert failed: ${out.reason}`, 'error'); return false; }
+        showToast('Bake converted to a Note node', 'success', 2500);
+        return true;
+    }
     setNotePattern(instance.instanceId, res.pattern);
     return true;
 }
@@ -336,14 +362,6 @@ function onDragUp(e) {
         if (res.ok) draft = { pattern: res.pattern, ids: [res.note.id] };
     }
 
-    // a plain click that didn't move is just a select — onNoteDown already
-    // applied the right selection synchronously (narrow to this note, or
-    // keep the existing multi-selection if this note was already part of
-    // it, exactly like every other multi-select+drag surface in the app).
-    // The colour popover is opened separately, by double-click or
-    // right-click — see openNoteMenu — so a plain click never surprises
-    // you with a colour picker when all you wanted was to select a note.
-
     if (draft) {
         const ids = draft.ids;
         if (commit({ ok: true, pattern: draft.pattern }) && ids) selected = new Set(ids);
@@ -354,6 +372,7 @@ function onDragUp(e) {
 function onNoteDown(e, note) {
     e.stopPropagation();
     if (e.button !== 0) return;
+    if (e.detail > 1) return;
     if (e.shiftKey || e.metaKey || e.ctrlKey) { toggleSel(note.id); return; }
     const p = point(e);
     const w = note.durationTicks * pxPerTick;
@@ -550,10 +569,90 @@ $effect(() => {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
 });
+
+// panel resizing
+let mirrorHeightPct = $state(34);
+let toolsWidth = $state(260);
+
+function startResizeMirror(e) {
+    e.preventDefault();
+    const startY = e.clientY, startPct = mirrorHeightPct;
+    const modalH = e.currentTarget.closest('.ne-modal')?.clientHeight ?? 800;
+    const move = ev => { mirrorHeightPct = Math.max(15, Math.min(60, startPct + ((ev.clientY - startY) / modalH) * 100)); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+}
+function startResizeTools(e) {
+    e.preventDefault();
+    const startX = e.clientX, startW = toolsWidth;
+    const move = ev => { toolsWidth = Math.max(200, Math.min(420, startW - (ev.clientX - startX))); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+}
+
+// note holds and legatos
+function applyHoldUntilNext(value) {
+    if (pop?.target?.type !== 'note') return;
+    commit(E.setHoldUntilNext(pattern, pop.target.ids, value));
+}
+
+const popCurrentHold = $derived.by(() => {
+    if (!pop || pop.target.type !== 'note') return false;
+    return !!pattern.notes.find(n => n.id === pop.target.ids[0])?.holdUntilNext;
+});
+
+const legatoSpans = $derived.by(() => {
+    const byLane = new Map();
+    for (const n of view.notes) {
+        const key = `${n.x},${n.y}`;
+        (byLane.get(key) ?? byLane.set(key, []).get(key)).push(n);
+    }
+    const spans = [];
+    for (const lane of byLane.values()) {
+        lane.sort((a, b) => a.startTick - b.startTick);
+        for (let i = 0; i < lane.length; i++) {
+            const n = lane[i];
+            if (!n.holdUntilNext) continue;
+            const start = n.startTick + n.durationTicks;
+            const end = i + 1 < lane.length ? lane[i + 1].startTick : view.length;
+            if (end > start) spans.push({ note: n, start, end });
+        }
+    }
+    return spans;
+});
+
+// imports
+async function importMidi() {
+    const path = await openDialog({ multiple: false, filters: [{ name: 'MIDI', extensions: ['mid', 'midi'] }] });
+    if (!path) return;
+    try {
+        const clip = parseClipFile(await readFile(path));
+        const { pattern: imported, dropped } = midiToPattern(clip, { timeDiv: kinetic.transport.timeDiv });
+        if (!imported.notes.length) { showToast('No importable notes in that file', 'info', 2500); return; }
+
+        let res;
+        if (!pattern.notes.length) {
+            res = { ok: true, pattern: imported, ids: imported.notes.map(n => n.id) };
+        } else { // merge into the existing pattern at tick 0; clashes are skipped
+            const grown = E.setLength(pattern, Math.max(pattern.length, imported.length));
+            res = grown.ok ? E.addNotes(grown.pattern, imported.notes) : grown;
+        }
+        if (!commit(res)) return;
+        selected = new Set(res.ids ?? []);
+        fitRoll();
+        const skipped = (res.skipped ?? 0) + dropped;
+        showToast(`Imported ${imported.notes.length - (res.skipped ?? 0)} notes${skipped ? `, ${skipped} skipped` : ''}`, 'success', 3000);
+    } catch (err) {
+        showToast('Import failed: ' + err.message, 'error');
+    }
+}
+
 </script>
 
 {#if noteEditor.open && instance}
-<div class="ne-overlay" onclick={closeNoteEditor}>
+<div class="ne-overlay">
     <div class="ne-modal" onclick={e => e.stopPropagation()}>
         <div class="ne-header">
             <h2 class="ne-title">♪ {instance.label || 'Note'}</h2>
@@ -562,7 +661,14 @@ $effect(() => {
             <button class="al-icon-btn" style="margin-left:auto" onclick={closeNoteEditor}>✕</button>
         </div>
 
-        <div class="ne-mirror">
+        {#if bakeMode}
+            <div class="ne-bake-banner">
+                Viewing a bake (read-only). Your first edit discards it and converts this to a Note node.
+                {#if bakeConversion?.truncated}<strong>Only the first 5000 notes are shown.</strong>{/if}
+            </div>
+        {/if}
+
+        <div class="ne-mirror" style="flex-basis:{mirrorHeightPct}%">
             <NoteMirror frames={mirrorFrames} {pressed} activeDeviceId={activeFilter} onPress={onPadPress} onRelease={onPadRelease} onCancel={onPadCancel} />
             <div class="ne-mirror-bar">
                 <button class="al-btn al-btn-sm {viewSource === 'graph' ? 'al-btn-blue' : ''}" onclick={() => (viewSource = 'graph')}>Full graph</button>
@@ -573,6 +679,7 @@ $effect(() => {
                 <button class="al-btn al-btn-sm {recordArmed ? 'al-btn-danger' : ''}" onclick={() => (recordArmed = !recordArmed)} title="Record pads while the transport plays (Space)">● Rec</button>
                 <span class="al-dim" style="font-size:10px">{kinetic.transport.playing ? (recordArmed ? 'Recording: hold pads' : 'Arm ● to record, or pause to step-input') : recordArmed ? 'Armed: press Space to play' : 'Hold pads (or ⇧-click to latch) for a chord'}</span>
             </div>
+            <div class="ne-resize-handle ne-resize-h" onpointerdown={startResizeMirror}></div>
         </div>
 
         <div class="ne-toolbar">
@@ -590,6 +697,7 @@ $effect(() => {
                 <span class="al-dim" style="font-size:10px">Draw notes on the note roll, or press pads on the Virtual Launchpad(s).</span>
             {/if}
             <button class="al-btn al-btn-sm" onclick={fitRoll}>⤢ Fit</button>
+            <button class="al-btn al-btn-sm" onclick={importMidi}>⬆ Import .mid</button>
             <button class="al-btn al-btn-sm {toolsOpen ? 'al-btn-blue' : ''}" onclick={() => (toolsOpen = !toolsOpen)}>Power Tools</button>
             {#if enabledDevices.length > 1}
                 <span class="ne-pills">
@@ -639,6 +747,14 @@ $effect(() => {
                         <rect x="0" y={i * rowH} width={totalW} height={rowH}
                             class="ne-row {i % 2 ? 'alt' : ''} {entry.type === 'header' ? 'group' : ''} {entry.type === 'row' && entry.row.orphan ? 'orphan' : ''}" />
                     {/each}
+                    {#each legatoSpans as sp}
+                        {@const i = rowIndex.get(`${sp.note.x},${sp.note.y}`)}
+                        {#if i != null}
+                            <rect class="ne-legato" x={(sp.start - originTick) * pxPerTick} y={i * rowH + 4}
+                                width={Math.max(1, (sp.end - sp.start) * pxPerTick)} height={rowH - 8} rx="1"
+                                fill={colourFor(sp.note)} />
+                        {/if}
+                    {/each}
                     <rect x={(view.length - originTick) * pxPerTick} y="0" width={EXTRA_PX} height={bodyH} class="ne-past" />
                     {#each gridLines as g}
                         <line x1={(g.t - originTick) * pxPerTick} x2={(g.t - originTick) * pxPerTick} y1="0" y2={bodyH} class="ne-grid {g.tier}" />
@@ -649,7 +765,9 @@ $effect(() => {
                             <rect class="ne-note {liveSel.has(note.id) ? 'selected' : ''}" x={(note.startTick - originTick) * pxPerTick} y={i * rowH + 1}
                                 width={Math.max(2, note.durationTicks * pxPerTick - 1)} height={rowH - 2} rx="2"
                                 fill={colourFor(note)} opacity={(0.25 + 0.75 * note.velocity) * (audible(`${note.x},${note.y}`) ? 1 : 0.2)}
-                                onpointerdown={e => onNoteDown(e, note)} />
+                                onpointerdown={e => onNoteDown(e, note)}
+                                ondblclick={e => openNoteMenu(e, note)}
+                                oncontextmenu={e => openNoteMenu(e, note)} />
                         {/if}
                     {/each}
                     {#each recView as n}
@@ -688,7 +806,8 @@ $effect(() => {
             {/if}
         </div>
         {#if toolsOpen}
-            <div class="ne-tools">
+            <div class="ne-resize-handle ne-resize-v" onpointerdown={startResizeTools}></div>
+            <div class="ne-tools" style="width:{toolsWidth}px">
                 <PowerToolsPanel pattern={view} selectedIds={[...liveSel]} apply={onToolResult} />
             </div>
         {/if}
@@ -711,6 +830,30 @@ $effect(() => {
             {pop.target.type === 'row' ? 'Clear row default' : 'Use row default'}
         </button>
     </div>
+    {#if pop.target.type === 'note'}
+        {@const n0 = pattern.notes.find(n => n.id === pop.target.ids[0])}
+        <label class="al-checkbox-label" style="margin-top:8px">
+            <input type="checkbox" checked={!!n0?.holdUntilNext} onchange={e => applyHoldUntilNext(e.target.checked)} />
+            Hold until next note (legato)
+        </label>
+        {#if n0?.holdUntilNext}
+            <p class="al-label" style="margin-top:6px">Crossfade into next</p>
+            <div class="pt-row">
+                <input type="number" class="al-num-input" value={n0.blendTicks ?? 0} min="0" style="width:56px"
+                    onchange={e => commit(E.setLegatoBlend(pattern, pop.target.ids, { blendTicks: Math.max(0, parseFloat(e.target.value)) }))} />
+                <span class="al-dim" style="font-size:10px">ticks</span>
+            </div>
+            <select class="al-select" style="margin-top:4px" value={n0.blendMode ?? 'normal'}
+                onchange={e => commit(E.setLegatoBlend(pattern, pop.target.ids, { blendMode: e.target.value }))}>
+                <option value="normal">Normal</option>
+                <option value="add">Add</option>
+                <option value="subtract">Subtract</option>
+                <option value="multiply">Multiply</option>
+                <option value="divide">Divide</option>
+                <option value="max">Max (brightest)</option>
+            </select>
+        {/if}
+    {/if}
 {/if}
 {/if}
 
@@ -726,12 +869,12 @@ $effect(() => {
 }
 .ne-header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--color-border); flex-shrink: 0; }
 .ne-title { font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); }
-.ne-mirror { position: relative; flex: 0 0 34%; display: flex; min-height: 0; border-bottom: 1px solid var(--color-border); }
+.ne-mirror { flex: 0 0 auto; position: relative; display: flex; min-height: 0; border-bottom: 1px solid var(--color-border); }
 .ne-mirror-bar { position: absolute; top: 8px; left: 12px; display: flex; align-items: center; gap: 6px; z-index: 5; }
 .ne-toolbar { display: flex; align-items: center; gap: 10px; padding: 4px 12px; height: 32px; flex-shrink: 0; border-bottom: 1px solid var(--color-border); }
 .ne-body { flex: 1; display: flex; min-height: 0; min-width: 0; position: relative; }
 .ne-roll { flex: 1; display: flex; overflow: auto; min-height: 0; min-width: 0; position: relative; }
-.ne-tools { width: 260px; flex-shrink: 0; border-left: 1px solid var(--color-border); overflow: hidden; }
+.ne-tools  { flex-shrink: 0; overflow: hidden; }
 .ne-labels { position: sticky; left: 0; z-index: 3; flex-shrink: 0; background: var(--color-bg-solid); border-right: 1px solid var(--color-border); }
 .ne-corner { position: sticky; top: 0; z-index: 4; background: var(--color-bg-solid); }
 .ne-label { display: flex; align-items: center; gap: 4px; padding: 0 8px; font: 10px 'Geist Mono', monospace; color: var(--color-text-secondary); }
@@ -761,6 +904,7 @@ svg { display: block; cursor: crosshair; }
 .ne-grid.bar { stroke: var(--color-border-bright); }
 .ne-note { stroke: rgba(0,0,0,0.4); cursor: grab; }
 .ne-note.selected { stroke: #fff; stroke-width: 2; }
+.ne-legato { opacity: 0.28; stroke: rgba(255,255,255,0.3); stroke-width: 1; stroke-dasharray: 3 2; pointer-events: none; }
 .ne-box { fill: var(--color-accent-subtle); stroke: var(--color-accent); stroke-dasharray: 4 3; pointer-events: none; }
 .ne-playhead { stroke: var(--color-accent); pointer-events: none; }
 .ne-length { stroke: var(--color-warning); stroke-width: 2; stroke-dasharray: 4 3; pointer-events: none; }
@@ -781,4 +925,9 @@ svg { display: block; cursor: crosshair; }
 .ne-swatch:hover:not(:disabled) { box-shadow: 0 0 0 1.5px rgba(255,255,255,0.7); position: relative; z-index: 1; }
 .ne-swatch.current { box-shadow: 0 0 0 2px #fff; position: relative; z-index: 2; }
 .ne-swatch:disabled { opacity: 0.15; cursor: not-allowed; }
+.ne-resize-handle { flex-shrink: 0; background: transparent; position: relative; z-index: 6; transition: background var(--duration-fast) var(--ease-smooth); }
+.ne-resize-h { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: ns-resize; }
+.ne-resize-v { width: 6px; cursor: ew-resize; margin-left: -3px; }
+.ne-resize-handle:hover, .ne-resize-handle:active { background: var(--color-accent-subtle); }
+.ne-bake-banner { padding:4px 16px; font-size:11px; color:var(--color-warning); background:var(--color-warning-subtle); border-bottom:1px solid var(--color-warning-border); flex-shrink:0; }
 </style>

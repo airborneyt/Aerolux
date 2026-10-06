@@ -10,6 +10,7 @@ mod llama_server;
 mod bridge_server;
 
 mod haptics;
+mod touchbar;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -278,6 +279,9 @@ pub fn run() {
             bridge_server::bridge_send,
             haptics::haptic_fire,
             haptics::haptics_available,
+            touchbar::touchbar_set,
+            touchbar::touchbar_update,
+            touchbar::touchbar_available,
             send_gradient,
         ])
         .build(tauri::generate_context!())

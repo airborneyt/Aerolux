@@ -16,7 +16,7 @@ export function createRainfallField(params, context) {
     const {
         fallSpeed = 6,
         dropLength = 1.5,
-        density = 1,
+        density = 0.3,
         directionDeg = 90,
         loopLength = 20,
         seed = 0,

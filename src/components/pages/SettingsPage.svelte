@@ -584,7 +584,7 @@ async function resetAllSettings() {
                         <div>
                             <div class="al-setting-label">Version</div>
                         </div>
-                        <span class="al-mono">2.0.0-alpha.6</span>
+                        <span class="al-mono">2.0.0-alpha.7</span>
                     </div>
                     <div class="al-setting-row">
                         <div>
@@ -606,7 +606,7 @@ async function resetAllSettings() {
                         <div>
                             <div class="al-setting-label">Thank you, beta testers!</div>
                         </div>
-                        <span class="al-dim">Dasherwithalpha, UltraAurora, CrystalSlime, Merlin, <br>
+                        <span class="al-dim">Dasherwithalpha, UltraAurora, CrystalSlime, Merlin, Rama619 <br>
                             and members of Airborne's Discord Server!</span>
                     </div>
                 </div>

@@ -47,7 +47,7 @@ const eggs = [
     'attic',
     'on the lights, sure, on the song HELL NO.',
     'The world hasn\'t ended yet.',
-    'Keep making great stuff.',
+    'Keep making great things.',
     'Brought to you by TheRealAirborneOfficial',
 ]
 const egg = eggs[Math.floor(Math.random() * eggs.length)];
@@ -55,6 +55,22 @@ const egg = eggs[Math.floor(Math.random() * eggs.length)];
 const KONAMI = ['ArrowUp','ArrowUp','ArrowDown','ArrowDown','ArrowLeft','ArrowRight','ArrowLeft','ArrowRight','b','a'];
 let konamiIndex = 0;
 let showEgg = $state(false);
+
+const taglines = [
+    'Welcome to Aerolux!', 'Simply luminous', 'Let there be light!', 'Luminous, intangible.',
+    'Bring your Launchpad to life.', 'Beyond the grid', 'Big Bang.', 'The ultimate gradient editor.',
+    'It starts with one.', 'Everything is connected.', 'There is more here.', 'More than meets the eye.', 'They remember...',
+    'Ideas in motion.', 'Light takes shape.', 'Lights, colour, motion!', 'Look beyond the surface.', 'Beauty in motion.',
+    'Hello, light.', 'Hello, colours.', 'Begin.', 'Create.', 'Illuminate.', 'Design.', 'Animate.', 'Inspire.', 'Explore.', 'Imagine.', 'Again.', 'Further.', 'Beyond.', 'Keep going.', 'Restless.',
+    'Make something beautiful.', 'Make something unexpected.', 'Create beyond the obvious.', 'Take it somewhere new.', 'Create something worth seeing.', 'Build something unforgettable.', 'Leave your mark.', 'Keep making great things.',
+    'Light between moments.', 'Moment without weight.', 'Colour without sound.', 'Light without form.', 'A language of light.', 'A study in motion.', 'An atmosphere in pixels.', 'Patterns from the dark.', 'Colour in motion.', 'Light in layers.', 'Miniature motion.',
+    'she velocity on my aerolux till i kinetic', 'she light on my launchpad till i effect', 'she node on my graph till i generate',
+    'bro baked the cache 💀', 'bro forgot to save the project', 'bro how do i get output',
+    'chat he opened aerolux', 'chat we are so back', 'chat it actually works',
+    'absolute launchpad', 'absolute aerolux',
+    'we got game of life in aerolux before gta6', 'aerolux? in this economy?', 'one simply does not stop the grind', 'let him cook'
+]
+const tagline = taglines[Math.floor(Math.random() * taglines.length)];
 
 onMount(() => {
     setDiscordContext('home');
@@ -153,7 +169,7 @@ function handleOpenProject() {
                 </g>
             </svg>
         </div>
-        <p class="al-home-tagline">Launchpad Light Effect Design Suite</p>
+        <p class="al-home-tagline">{tagline}</p>
     </div>
 
     <!-- easter egg -->
@@ -197,7 +213,7 @@ function handleOpenProject() {
 
     <!-- version stamp -->
     <p class="al-dim" style="text-align:center;padding-top:var(--space-4)">
-        Aerolux 2.0.0-alpha.6 · by Airborne
+        Aerolux 2.0.0-alpha.7 · by Airborne
     </p>
 
     <NewProjectModal bind:open={newProjectModalOpen} />

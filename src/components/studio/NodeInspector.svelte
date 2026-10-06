@@ -36,7 +36,9 @@ import SelectControl from './controls/SelectControl.svelte';
 import TextControl from './controls/TextControl.svelte';
 import ColourOrGradientControl from './controls/ColourOrGradientControl.svelte';
 import ClipImportControl from './controls/ClipImportControl.svelte';
-import { openNoteEditor } from '../../stores/kineticUiSignals.svelte.js';
+import { openNoteEditor, openSplineEditor } from '../../stores/kineticUiSignals.svelte.js';
+import { convertClipToNote } from '../../stores/kinetic.svelte.js';
+import { showToast } from '../../lib/aerolux/toast.js';
 
 const instance = $derived(
     currentInstances().find(n => n.instanceId === kinetic.selectedInstanceId) ?? null
@@ -186,6 +188,17 @@ function setKeyInterpolation(key, tick, interp) {
     updateAutoPoint(instance.instanceId, key, tick, { interp });
 }
 function formatTick(tick) { return Math.round(tick).toString().padStart(4, '0'); }
+
+// note node
+
+function handleConvertClip() {
+    const r = convertClipToNote(instance.instanceId);
+    if (!r.ok) { showToast(r.reason, 'error'); return; }
+    if (r.hadAutomation) showToast('Speed/Transpose automation could not be converted and was dropped.', 'warning', 5000);
+    else if (r.dropped) showToast(`${r.dropped} event(s) had no addressable pad`, 'info', 4000);
+    openNoteEditor(instance.instanceId);
+}
+
 </script>
 
 {#if instance && def}
@@ -232,6 +245,9 @@ function formatTick(tick) { return Math.round(tick).toString().padStart(4, '0');
                     {instance.baked ? 'Baked' : 'Not baked'}
                 </span>
                 {#if instance.baked}
+                    <button class="al-btn" style="width:100%" onclick={() => openNoteEditor(instance.instanceId)}>
+                        ♪ Open bake in Note editor
+                    </button>
                     <button class="al-btn al-btn-sm" onclick={handleRebake}>↻ Re-bake</button>
                     <button class="al-btn al-btn-sm al-btn-ghost" onclick={handleUnbake}>Un-bake</button>
                 {:else}
@@ -240,6 +256,11 @@ function formatTick(tick) { return Math.round(tick).toString().padStart(4, '0');
             </div>
         </div>
         <div class="al-divider"></div>
+    {/if}
+    {#if instance.nodeId === 'clipImport'}
+        <button class="al-btn al-btn-blue" style="width:100%;margin-bottom:14px" onclick={handleConvertClip}>
+            ♪ Convert to Note node
+        </button>
     {/if}
 
     <div class="insp-params">
@@ -319,6 +340,14 @@ function formatTick(tick) { return Math.round(tick).toString().padStart(4, '0');
                     {:else if instance.nodeId === 'noteNode'}
                         <div>
                             <button class="al-btn al-btn-blue" style="min-width:100%" onclick={() => openNoteEditor(instance.instanceId)}>♪ Open Note Roll</button>
+                        </div>
+                    {:else if p.type === 'splinePoints'}
+                        <div class="insp-spline-summary">
+                            <p class="al-label">{p.label}</p>
+                            <p class="al-hint-text">{value?.points?.length ?? 0} points · {value?.curveType ?? 'linear'}</p>
+                            <button class="al-btn al-btn-blue al-btn-sm" onclick={() => openSplineEditor(instance.instanceId)}>
+                                ✎ Open editor
+                            </button>
                         </div>
                     {/if}
                 </div>

@@ -30,6 +30,8 @@ let cycleMode = $state('synced');
 let cycleTicks = $state(96);
 let flatIndex = $state(8);
 let rowTarget = $state('touched');
+let blendTicks = $state(12);
+let blendMode = $state('normal');
 
 const swatchGrid = $derived.by(() => {
     const grid = [];
@@ -45,6 +47,7 @@ function doAssignGradient() { run('Assign gradient', T.assignGradient(pattern, h
 function doAssignFlat(idx) { flatIndex = idx; run('Assign flat colour', T.assignFlatColour(pattern, hasSel ? selectedIds : null, idx)); }
 function doRowDefault(idx) { run('Set row default', T.setRowDefaults(pattern, hasSel ? selectedIds : null, null, { mode: 'palette', index: idx })); }
 function doClearRowDefault() { run('Clear row default', T.setRowDefaults(pattern, hasSel ? selectedIds : null, null, null)); }
+function doLegatoBlend() { run('Legato crossfade', T.setLegatoBlend(pattern, hasSel ? selectedIds : null, { blendTicks, blendMode })); }
 
 // transforms –––––––––––––––––––––––––––––––––––––––––––––––––––––––
 let hueDeg = $state(30);
@@ -55,12 +58,18 @@ let scalePivotMode = $state('selection');
 let shiftDx = $state(0);
 let shiftDy = $state(0);
 let transposeRows = $state(1);
+let mirrorAxis = $state('horizontal');
+let mirrorPivotMode = $state('selection');
+let lengthTicks = $state(24);
 
 function doHue() { run('Hue Shift', T.hueShift(pattern, hasSel ? selectedIds : null, hueDeg, editor.palette)); }
 function doRotate() { run('Rotate', T.rotateNotes(pattern, hasSel ? selectedIds : null, { degrees: rotDeg, pivotMode: rotPivotMode })); }
+function doMirror() { run('Mirror', T.mirrorNotes(pattern, hasSel ? selectedIds : null, { axis: mirrorAxis, pivotMode: mirrorPivotMode })); }
 function doScale() { run('Scale', T.scaleNotes(pattern, hasSel ? selectedIds : null, { scale: scaleAmt, pivotMode: scalePivotMode })); }
 function doShift() { run('Shift', T.shiftNotes(pattern, hasSel ? selectedIds : null, { dx: shiftDx, dy: shiftDy })); }
 function doTranspose() { run('Transpose', T.transpose(pattern, hasSel ? selectedIds : null, transposeRows)); }
+function doSetLength() { run('Set length', T.setNoteLength(pattern, hasSel ? selectedIds : null, lengthTicks)); }
+function doLegato() { run('Legato', T.legato(pattern, hasSel ? selectedIds : null)); }
 
 // temporal ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 let clockFactor = $state(2);
@@ -118,6 +127,23 @@ function doReverse() { run('Reverse in time', T.reverseInTime(pattern, hasSel ? 
                     {/each}
                 </div>
                 <button class="al-btn al-btn-sm al-btn-ghost" style="width:100%;margin-top:4px" onclick={doClearRowDefault}>Clear row default</button>
+
+                <div class="pt-tool">
+                    <p class="al-label">Legato crossfade</p>
+                    <p class="al-hint-text">Only affects notes already set to hold until the next note.</p>
+                    <div class="pt-row">
+                        <input type="number" class="al-num-input" bind:value={blendTicks} min="0" placeholder="ticks" />
+                        <select class="al-select" bind:value={blendMode}>
+                            <option value="normal">Normal</option>
+                            <option value="add">Add</option>
+                            <option value="subtract">Subtract</option>
+                            <option value="multiply">Multiply</option>
+                            <option value="divide">Divide</option>
+                            <option value="max">Max</option>
+                        </select>
+                    </div>
+                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doLegatoBlend}>Apply</button>
+                </div>
             </div>
         {/if}
     </div>
@@ -137,6 +163,18 @@ function doReverse() { run('Reverse in time', T.reverseInTime(pattern, hasSel ? 
                     <div class="pt-row"><input type="range" min="-180" max="180" bind:value={rotDeg} /><span class="al-val">{rotDeg}°</span></div>
                     <select class="al-select" bind:value={rotPivotMode}><option value="selection">Selection centre</option><option value="pattern">Pattern centre</option></select>
                     <button class="al-btn al-btn-sm" style="width:100%" onclick={doRotate}>Apply</button>
+                </div>
+                <div class="pt-tool">
+                    <p class="al-label">Mirror</p>
+                    <div class="pt-row">
+                        <button class="al-btn al-btn-sm {mirrorAxis === 'horizontal' ? 'al-btn-blue' : ''}" onclick={() => (mirrorAxis = 'horizontal')}>↔ Horizontal</button>
+                        <button class="al-btn al-btn-sm {mirrorAxis === 'vertical' ? 'al-btn-blue' : ''}" onclick={() => (mirrorAxis = 'vertical')}>↕ Vertical</button>
+                    </div>
+                    <select class="al-select" bind:value={mirrorPivotMode}>
+                        <option value="selection">Selection centre</option>
+                        <option value="pattern">Pattern centre</option>
+                    </select>
+                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doMirror}>Apply</button>
                 </div>
                 <div class="pt-tool">
                     <p class="al-label">Scale</p>
@@ -165,6 +203,14 @@ function doReverse() { run('Reverse in time', T.reverseInTime(pattern, hasSel ? 
         <button class="pt-header" onclick={() => toggle('temporal')}>{open.temporal ? '▾' : '▸'} Temporal transforms</button>
         {#if open.temporal}
             <div class="pt-body">
+                <div class="pt-tool">
+                    <p class="al-label">Length</p>
+                    <div class="pt-row">
+                        <input type="number" class="al-num-input" bind:value={lengthTicks} min="1" placeholder="ticks" />
+                        <button class="al-btn al-btn-sm" onclick={doSetLength}>Set length</button>
+                    </div>
+                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doLegato}>Legato (extend to next note)</button>
+                </div>
                 <div class="pt-tool">
                     <p class="al-label">Clock Scale</p>
                     <div class="pt-row"><input type="number" class="al-num-input" bind:value={clockFactor} min="0.01" step="0.1" /></div>

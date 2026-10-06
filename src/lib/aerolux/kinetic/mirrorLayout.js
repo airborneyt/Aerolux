@@ -1,6 +1,6 @@
 // src/lib/aerolux/kinetic/mirrorLayout.js
-// layout math shared by MultiDevicePreview and NoteMirror
-import { DEVICE_FOOTPRINT } from './devicePlacement.js';
+// layout math shared by MultiDevicePreview, NoteMirror and SplineMirror
+import { DEVICE_FOOTPRINT, rotatedFootprint } from './devicePlacement.js';
 
 export const PADDING_PX = 28;
 export const MIN_SCALE = 8;
@@ -12,10 +12,13 @@ export function computeBounds(devices) {
     }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const d of devices) {
-        minX = Math.min(minX, d.position.x);
-        minY = Math.min(minY, d.position.y);
-        maxX = Math.max(maxX, d.position.x + DEVICE_FOOTPRINT.width);
-        maxY = Math.max(maxY, d.position.y + DEVICE_FOOTPRINT.height);
+        const fp = rotatedFootprint(d.rotation, DEVICE_FOOTPRINT);
+        const offsetX = (DEVICE_FOOTPRINT.width - fp.width) / 2;   // rotation pivots on the footprint's own centre
+        const offsetY = (DEVICE_FOOTPRINT.height - fp.height) / 2;
+        minX = Math.min(minX, d.position.x + offsetX);
+        minY = Math.min(minY, d.position.y + offsetY);
+        maxX = Math.max(maxX, d.position.x + offsetX + fp.width);
+        maxY = Math.max(maxY, d.position.y + offsetY + fp.height);
     }
     return { minX, minY, width: maxX - minX, height: maxY - minY };
 }

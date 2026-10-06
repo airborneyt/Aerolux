@@ -40,6 +40,8 @@ import { createTextField }              from './nodes/generators/text.js';
 
 import { createNoteField }              from './nodes/generators/noteNode.js';
 import { defaultNotePattern }           from './nodes/generators/notePattern.js';
+import { createSplineField }            from './nodes/generators/spline.js';
+import { defaultSpline }                from './nodes/generators/splinePattern.js';
 
     // shapes
 
@@ -461,7 +463,7 @@ export const NODE_DEFS = {
         params: {
             fallSpeed: { type: 'float', label: 'Fall speed', default: 6, min: 0.1, max: 40, decimals: 2, unit: 'units/s' },
             dropLength: { type: 'float', label: 'Drop length', default: 1.5, min: 0.1, max: 15, decimals: 2 },
-            density: { type: 'float', label: 'Density', default: 1, min: 0, max: 1, decimals: 2, hint: 'Fraction of lanes with an active drop.' },
+            density: { type: 'float', label: 'Density', default: 0.3, min: 0, max: 1, decimals: 2, hint: 'Fraction of lanes with an active drop.' },
             directionDeg: { type: 'knob', label: 'Direction', default: 90, min: -180, max: 180, unit: '°', wrap: true, decimals: 0, hint: '90° = straight down.' },
             loopLength: { type: 'float', label: 'Loop distance', default: 20, min: 2, max: 100, decimals: 1, hint: 'How far a drop travels before looping back to its start.' },
             seed: { type: 'int', label: 'Seed', default: 0, min: 0, max: 9999 },
@@ -495,6 +497,54 @@ export const NODE_DEFS = {
             defaultColour: { type: 'colourOrGradient', label: 'Default colour', default: { mode: 'palette', index: 8 } },
         },
         createField: createNoteField,
+    },
+
+    spline: {
+        id: 'spline', label: 'Spline', icon: '⟿', color: CATEGORY_COLOURS.generator,
+        category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
+        hasInput: false, isMultiInput: false,
+        hint: 'A curved line through authored control points.',
+        params: {
+            spline: { type: 'splinePoints', label: 'Curve', default: defaultSpline() },
+            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            colourMode: {
+                type: 'select', label: 'Colour mode', default: 'flat',
+                options: [{ value: 'flat', label: 'Flat / per-point' }, { value: 'alongPath', label: 'Gradient along path' }],
+            },
+            widthMultiplier: {
+                type: 'float', label: 'Width ×', default: 1, min: 0.05, max: 8, decimals: 2, animatable: true,
+            },
+            dashLength: { type: 'float', label: 'Dash length', default: 0, min: 0, max: 20, decimals: 2, hint: '0 = solid line.' },
+            gapLength:  { type: 'float', label: 'Gap length', default: 0, min: 0, max: 20, decimals: 2 },
+            dashPhase:  { type: 'float', label: 'Dash phase', default: 0, min: -100, max: 100, decimals: 2, animatable: true },
+            direction: {
+                type: 'select', label: 'Direction', default: 'forward',
+                options: [{ value: 'forward', label: 'Start → End' }, { value: 'reverse', label: 'End → Start' }],
+            },
+            progressMode: {
+                type: 'select', label: 'Reveal mode', default: 'manual',
+                options: [
+                    { value: 'manual', label: 'Manual progress' },
+                    { value: 'autoReveal', label: 'Auto-reveal at speed' },
+                    { value: 'sequential', label: 'Sequential (points spawn, gradient plays per-point)' },
+                ],
+            },
+            spawnInterval: {
+                type: 'float', label: 'Spawn interval', default: 24, min: 1, max: 480, decimals: 0, unit: 'ticks',
+                hint: 'Ticks between one point spawning and the next.', showWhen: { key: 'progressMode', equals: 'sequential' },
+            },
+            progress: { type: 'float', label: 'Progress', default: 1, min: 0, max: 1, decimals: 2, animatable: true, hint: 'Only used in Manual mode.' },
+            revealSpeed: {
+                type: 'float', label: 'Reveal speed', default: 1, min: 0.01, max: 20, decimals: 2,
+                animatable: true, hint: 'Canvas units of arc length per tick.', showWhen: { key: 'progressMode', equals: 'autoReveal' },
+            },
+            clumpSize: {
+                type: 'int', label: 'Clumping', default: 1, min: 1, max: 32, showWhen: { key: 'progressMode', equals: 'sequential' },
+                hint: 'Points revealed together per spawn step. 1 = least clumped (one point at a time).',
+            },
+            tension: { type: 'float', label: 'Tension', default: 0, min: -1, max: 1, decimals: 2, animatable: true, hint: 'Cardinal curve type only.' },
+        },
+        createField: createSplineField,
     },
 
     // shapes –––––––––––––––––––––––––––––––––––
@@ -903,10 +953,12 @@ export const NODE_DEFS = {
             mode: {
                 type: 'select', label: 'Blend mode', default: 'normal',
                 options: [
-                    { value: 'normal',   label: 'Normal' },
-                    { value: 'add',      label: 'Add' },
+                    { value: 'normal', label: 'Normal' },
+                    { value: 'add', label: 'Add' },
+                    { value: 'subtract', label: 'Subtract' },
                     { value: 'multiply', label: 'Multiply' },
-                    { value: 'max',      label: 'Max (brightest)' },
+                    { value: 'divide', label: 'Divide' },
+                    { value: 'max', label: 'Max (brightest)' },
                 ],
             },
             opacity: { type: 'float', label: 'Opacity', default: 1, min: 0, max: 1, decimals: 2 },

@@ -8,12 +8,14 @@ import { onMount, onDestroy } from 'svelte';
 import { getCachedGrid } from '../../lib/aerolux/midi-layout.js';
 import { subscribeFrame } from '../../lib/aerolux/frameTicker.js';
 import { unrotatePoint } from '../../lib/aerolux/kinetic/mirrorLayout.js';
+import { GAP, FRAME_RATIO } from '../../lib/aerolux/vlpMetrics.js';
 
 // ── Props ─────────────────────────────────────────────────────────
 let {
     sysexColors   = new Map(),   // Map<sysexPad, [r6,g6,b6]>
     size          = 300,
     interactive   = true,
+    progmenu      = true,
     pressedPads   = new Set(),
     onPadPress    = (/** @type {number} */ _sx) => {},
     onPadRelease  = (/** @type {number} */ _sx) => {},
@@ -21,10 +23,6 @@ let {
     rotation      = 0,           // CSS rotation applied by the parent, for hit-testing
     brightness    = 0.55,        // 0.0–1.0 off-pad level; active LED colours stay unchanged
 } = $props();
-
-// ── Layout constants ──────────────────────────────────────────────
-const GAP        = 2.5;   // px between pads
-const FRAME_RATIO = 0.055;
 
 // ── Layout math ───────────────────────────────────────────────────
 // The display grid is 10 columns × 10 rows (x=0..9, y=0..9, top-left origin
@@ -436,9 +434,23 @@ function draw() {
 
 // ── Hit testing ───────────────────────────────────────────────────
 function hitTest(cx, cy) {
-    const rect  = canvas.getBoundingClientRect();
-    const scale = size / rect.width;
-    const { x: lx, y: ly } = unrotatePoint((cx - rect.left) * scale, (cy - rect.top) * scale, size, rotation);
+    const rect = canvas.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const layoutSize = canvas.clientWidth || size;
+    const scale = size / layoutSize;
+
+    const relX = (cx - centerX) * scale;
+    const relY = (cy - centerY) * scale;
+
+    const rad = (Number(rotation) || 0) * Math.PI / 180;
+    const cosR = Math.cos(rad), sinR = Math.sin(rad);
+    const localX = relX * cosR + relY * sinR;   // R(rad)^T == R(-rad) for a rotation matrix
+    const localY = -relX * sinR + relY * cosR;
+
+    const lx = localX + size / 2;
+    const ly = localY + size / 2;
+
     for (const { cell, px, py, pw, ph } of padEntries) {
         if (lx >= px && lx <= px + pw && ly >= py && ly <= py + ph) {
             const bevel = centerBevelFor(cell);
@@ -499,8 +511,14 @@ function onPointerUp(e) {
 }
 
 // ── Programmer menu (Alt key) ─────────────────────────────────────
-function onKeyDown(e) { if (e.key === 'Alt') { e.preventDefault(); progMenuOpen = true;  } }
-function onKeyUp(e)   { if (e.key === 'Alt') progMenuOpen = false; if (e.key === 'Shift') releaseLatched(); }
+function onKeyDown(e) { 
+    if (!progmenu) return;
+    if (e.key === 'Alt') { 
+        e.preventDefault(); 
+        progMenuOpen = !progMenuOpen;  
+    } 
+}
+function onKeyUp(e)   { if (e.key === 'Shift') releaseLatched(); }
 
 // ── Lifecycle ─────────────────────────────────────────────────────
 onMount(() => {
@@ -622,7 +640,7 @@ $effect(() => {
                 <span class="vlp-prog-val">{Math.round(brightness * 100)}%</span>
             </label>
 
-            <p class="vlp-prog-hint">Hold Alt to keep open · release to close</p>
+            <p class="vlp-prog-hint">Press Alt to toggle</p>
         </div>
     {/if}
 
@@ -682,6 +700,7 @@ $effect(() => {
     position:        absolute;
     top:             8px;
     left:            8px;
+    width:           90%;
     background:      var(--color-glass-modal, rgba(10,10,18,0.92));
     border:          1px solid var(--color-border-bright, rgba(255,255,255,0.12));
     border-radius:   var(--radius-lg, 13px);

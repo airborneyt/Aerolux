@@ -14,6 +14,7 @@ import { editor } from './velocity.svelte.js';
 import { settings } from './settings.svelte.js';
 import { validatePattern } from '../lib/aerolux/kinetic/nodes/generators/notePattern.js';
 import { showToast } from '../lib/aerolux/toast.js';
+import { midiToPattern } from '../lib/aerolux/kinetic/noteImport.js';
 
 // id helpers –––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
@@ -1352,4 +1353,69 @@ export function setNotePattern(instanceId, pattern) {
     invalidateBakesAlongPath();
     node.params.pattern = v.pattern;
     return { ok: true };
+}
+
+import { NODE_DEFS } from '../lib/aerolux/kinetic/nodeRegistry.js';
+
+// finds an instance plus the instances/wires arrays of the level that owns it
+function findOwnerLevel(instanceId, instances = kinetic.rootInstances, wires = kinetic.rootWires) {
+    for (const n of instances) {
+        if (n.instanceId === instanceId) return { instance: n, instances, wires };
+        if (n.subgraph) {
+            const f = findOwnerLevel(instanceId, n.subgraph.nodeInstances, n.subgraph.wires);
+            if (f) return f;
+        }
+    }
+    return null;
+}
+
+// turns an instance into a noteNode IN PLACE: instanceId, label, position,
+// timeRange and outgoing wires survive. incoming wires are dropped (Note is
+// a generator).
+function becomeNoteNode(level, pattern) {
+    const { instance, wires } = level;
+    const params = {};
+    for (const [k, p] of Object.entries(NODE_DEFS.noteNode?.params ?? {})) params[k] = p.default;
+    params.pattern = pattern;
+
+    replaceContents(wires, wires.filter(w => w.toId !== instance.instanceId));
+    Object.assign(instance, {
+        nodeId: 'noteNode', params, automation: {}, subgraph: null,
+        baked: false, bakedCache: null, hasInput: undefined, isMultiInput: undefined,
+    });
+    const pathIdx = kinetic.graphPath.indexOf(instance.instanceId);
+    if (pathIdx !== -1) kinetic.graphPath = kinetic.graphPath.slice(0, pathIdx);
+    kinetic.selectedInstanceId = instance.instanceId;
+}
+
+/** a baked composite -> Note node holding `pattern` (the user's edited pattern). one undo step. */
+export function convertBakeToNote(instanceId, pattern) {
+    const level = findOwnerLevel(instanceId);
+    if (!level || level.instance.nodeId !== 'composite') return { ok: false, reason: 'Not a composite.' };
+    const v = validatePattern(pattern);
+    if (!v.pattern) return { ok: false, reason: v.errors[0]?.reason ?? 'invalid pattern' };
+    pushKineticUndo();
+    invalidateBakesAlongPath();
+    becomeNoteNode(level, v.pattern);
+    return { ok: true };
+}
+
+/** legacy clipImport node -> Note node. keeps legacy 1:1 tick timing; bakes in Speed/Transpose. */
+export function convertClipToNote(instanceId) {
+    const level = findOwnerLevel(instanceId);
+    const inst = level?.instance;
+    if (!inst || inst.nodeId !== 'clipImport') return { ok: false, reason: 'Not a Clip Import node.' };
+    const clip = inst.params.clipData;
+    if (!clip?.noteOns?.length) return { ok: false, reason: 'No clip loaded.' };
+
+    const { pattern, dropped } = midiToPattern(clip, {
+        timeDiv: clip.timeDiv, // ratio 1: identical timing to the old node
+        timeStretch: inst.params.timeStretch ?? 1,
+        transpose: inst.params.transpose ?? 0,
+    });
+    const hadAutomation = !!(inst.automation?.timeStretch?.length || inst.automation?.transpose?.length);
+    pushKineticUndo();
+    invalidateBakesAlongPath();
+    becomeNoteNode(level, pattern);
+    return { ok: true, dropped, hadAutomation };
 }

@@ -21,7 +21,7 @@ import { NODE_DEFS } from '../../lib/aerolux/kinetic/nodeRegistry.js';
 import { reachableInstanceIds } from '../../lib/aerolux/kinetic/compileGraph.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { hapticSnap, hapticTick } from '../../lib/aerolux/haptics.js';
-import { registerDropHandler, unregisterDropHandler, requestRename } from '../../stores/kineticUiSignals.svelte.js';
+import { registerDropHandler, unregisterDropHandler, requestRename, openNoteEditor, openSplineEditor } from '../../stores/kineticUiSignals.svelte.js';
 import GraphBreadcrumb from './GraphBreadcrumb.svelte';
 import { focusKineticSurface, registerKineticKeyboardActions } from '../../stores/kineticKeyboard.svelte.js';
 
@@ -474,9 +474,9 @@ function onNodeRightClick(e, instanceId) {
 }
 function onNodeDblClick(e, instance) {
     e.stopPropagation();
-    if (instance.nodeId === 'composite') {
-        openComposite(instance.instanceId); // multi-select clearing handled by the graphPath $effect above
-    }
+    if (instance.nodeId === 'composite') openComposite(instance.instanceId);
+    else if (instance.nodeId === 'noteNode') openNoteEditor(instance.instanceId);
+    else if (instance.nodeId === 'spline') openSplineEditor(instance.instanceId);
 }
 
 // ports / wires ––––––––––––––––––––––––––––––––––––––––––––––––––––

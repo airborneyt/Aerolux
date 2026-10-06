@@ -34,10 +34,10 @@ definePack({
     name: 'Aerolux Default',
     schedule: [
         // index = local hour, 0-23
-        'track_00', 'track_01', 'track_02', 'track_03',
+        'track_00', 'default_1am', 'track_02', 'track_03',
         'track_04', 'track_05', 'track_06', 'default_7am',
         'track_08', 'track_09', 'track_10', 'track_11',
-        'track_12', 'track_13', 'track_14', 'track_15',
+        'track_12', 'default_1pm', 'track_14', 'track_15',
         'track_16', 'track_17', 'track_18', 'default_7pm',
         'track_20', 'track_21', 'track_22', 'track_23',
     ],

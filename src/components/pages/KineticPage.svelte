@@ -31,7 +31,7 @@ import { nodeDragGhost } from '../../stores/kineticUiSignals.svelte.js';
 import { kineticPreview, tickPreview } from '../../stores/kineticPreview.svelte.js';
 import { compileGraph } from '../../lib/aerolux/kinetic/compileGraph.js';
 import { resolveField } from '../../lib/aerolux/kinetic/nodeRegistry.js';
-import { exportDeviceToMidi } from '../../lib/aerolux/kinetic/midiExport.js';
+import { exportDeviceToMidi, exportAllDevicesToMidi } from '../../lib/aerolux/kinetic/midiExport.js';
 import { getDeviceGrid } from '../../lib/aerolux/kinetic/sampleDevice.js';
 import { startLivePushDriver, stopLivePushDriver } from '../../lib/aerolux/kinetic/livePush.js';
 import { editor } from '../../stores/velocity.svelte.js';
@@ -47,6 +47,7 @@ import StageModal from '../modals/StageModal.svelte';
 import { setActiveEditor } from '../../stores/projects.svelte.js';
 import { focusKineticSurface, registerKineticKeyboardActions } from '../../stores/kineticKeyboard.svelte.js';
 import NoteEditorModal from '../modals/NoteEditorModal.svelte';
+import SplineEditorModal from '../modals/SplineEditorModal.svelte';
 
 let stageOpen = $state(false);
 let exporting = $state(false);
@@ -134,30 +135,58 @@ async function handleBakeClick() {
 async function handleExport() {
     exporting = true;
     try {
-        const context = { palette: editor.palette, devices: kinetic.devices, gradients: availableGradients.map };
-        const compiled = compileGraph(currentInstances(), currentWires(), context, resolveField);
+        const context = {
+            palette: editor.palette,
+            devices: kinetic.devices,
+            gradients: availableGradients.map,
+        };
+        const compiled = compileGraph(
+            currentInstances(),
+            currentWires(),
+            context,
+            resolveField
+        );
         const enabledDevices = kinetic.devices.filter(d => d.enabled);
- 
+        const gridsByDeviceId = new Map();
+
+        for (const device of enabledDevices) {
+            gridsByDeviceId.set(device.id, getDeviceGrid(device));
+        }
+        const files = exportAllDevicesToMidi(
+            enabledDevices,
+            gridsByDeviceId,
+            compiled.outputs,
+            {
+                totalDuration: kinetic.transport.totalDuration,
+                tickStep: 4,
+                palette: editor.palette,
+                timeDiv: kinetic.transport.timeDiv,
+                bpm: kinetic.transport.bpm,
+            }
+        );
+
         let exportedCount = 0;
         for (const device of enabledDevices) {
-            const grid = getDeviceGrid();
-            const bytes = exportDeviceToMidi(device, grid, compiled.outputs, {
-                totalDuration: kinetic.transport.totalDuration, tickStep: 4, palette: editor.palette,
-                timeDiv: kinetic.transport.timeDiv, bpm: kinetic.transport.bpm,
-            });
- 
+            const bytes = files.get(device.id);
+            if (!bytes) continue;
             const path = await save({
-                defaultPath: `${device.instanceNo.toLowerCase().replace(/\s+/g, '_')}_${device.id.slice(-6)}.mid`,
+                defaultPath: `${device.instanceNo
+                    .toLowerCase()
+                    .replace(/\s+/g, '_')}_${device.id.slice(-6)}.mid`,
                 filters: [{ name: 'MIDI', extensions: ['mid'] }],
             });
-            if (!path) continue; // user cancelled this device's dialog = skip
- 
+            if (!path) continue;
             await writeFile(path, bytes);
             exportedCount++;
         }
- 
-        if (exportedCount > 0) showToast(`Exported ${exportedCount} device file(s)`, 'success');
-        else showToast('Export cancelled', 'info');
+        if (exportedCount > 0) {
+            showToast(
+                `Exported ${exportedCount} device file(s)`,
+                'success'
+            );
+        } else {
+            showToast('Export cancelled', 'info');
+        }
     } catch (err) {
         showToast(`Export failed: ${err.message}`, 'error');
     } finally {
@@ -399,6 +428,7 @@ function toggleNodeMenu() {
  
 <StageModal bind:open={stageOpen} />
 <NoteEditorModal />
+<SplineEditorModal />
  
 <style>
 .kp-shell {

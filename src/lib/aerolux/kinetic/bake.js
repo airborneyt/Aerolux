@@ -30,11 +30,12 @@
 // ============================================================================
 
 import { compileGraph } from './compileGraph.js';
+import { kinetic } from '../../../stores/kinetic.svelte.js';
 
-const DEFAULT_RESOLUTION       = 9;   // matches simulation node defaults
+const DEFAULT_RESOLUTION       = 40;   // matches simulation node defaults
 const DEFAULT_TICK_STEP        = 4;   // matches midiExport.js's default
-const DEFAULT_TOTAL_DURATION   = 768; // matches KineticTimeline.svelte's default authoring window
-const DEFAULT_TICKS_PER_SECOND = 96;  // matches kinetic.svelte.js's transport ticks
+const DEFAULT_TOTAL_DURATION   = kinetic.transport.totalDuration; // matches KineticTimeline.svelte's default authoring window
+const DEFAULT_TICKS_PER_SECOND = kinetic.transport.timeDiv;  // matches kinetic.svelte.js's transport ticks
 
 /**
     precomputes a composite instance's own subgraph output across
@@ -120,4 +121,58 @@ export function bakedFieldFromCache(cache) {
             return frame.get(`${Math.round(x)},${Math.round(y)}`) ?? null;
         },
     };
+}
+
+import { findNearestPaletteIndex } from './paletteSnap.js';
+import { newNoteId } from './noteEdit.js';
+import { NOTE_PATTERN_VERSION } from './nodes/generators/notePattern.js';
+
+/**
+ * run-length encodes a bake cache into a note pattern: one note per
+ * contiguous stretch of one palette index in one cell. brightness is carried
+ * by the snapped palette colour (export snaps anyway), so velocity stays 1.
+ * @returns {{pattern:object, truncated:boolean}}
+ */
+export function bakeCacheToPattern(cache, palette, { maxNotes = 5000 } = {}) {
+    const ticks = cache?.frames ? [...cache.frames.keys()].sort((a, b) => a - b) : [];
+    const length = Math.max(1, (ticks.length ? ticks[ticks.length - 1] : 0) + (cache?.tickStep ?? 1));
+    const notes = [];
+    const open = new Map(); // "x,y" -> {start, idx}
+    const snapCache = new Map();
+    let truncated = false;
+
+    const snap = rgb => {
+        const k = (rgb[0] << 12) | (rgb[1] << 6) | rgb[2];
+        let v = snapCache.get(k);
+        if (v === undefined) { v = findNearestPaletteIndex(rgb, palette); snapCache.set(k, v); }
+        return v;
+    };
+    const flush = (key, end) => {
+        const o = open.get(key);
+        open.delete(key);
+        if (!o || o.idx === 0 || end <= o.start) return;
+        if (notes.length >= maxNotes) { truncated = true; return; }
+        const [x, y] = key.split(',').map(Number);
+        notes.push({
+            id: newNoteId(), x, y, startTick: o.start, durationTicks: end - o.start,
+            colour: { mode: 'palette', index: o.idx }, velocity: 1,
+        });
+    };
+
+    for (const t of ticks) {
+        const lit = new Set();
+        for (const [key, rgb] of cache.frames.get(t)) {
+            if (!(rgb[0] | rgb[1] | rgb[2])) continue; // black = unlit
+            lit.add(key);
+            const idx = snap(rgb);
+            const cur = open.get(key);
+            if (cur?.idx === idx) continue;
+            if (cur) flush(key, t);
+            open.set(key, { start: t, idx });
+        }
+        for (const key of [...open.keys()]) if (!lit.has(key)) flush(key, t);
+    }
+    for (const key of [...open.keys()]) flush(key, length);
+
+    return { pattern: { version: NOTE_PATTERN_VERSION, length, loop: false, rowDefaults: {}, notes }, truncated };
 }

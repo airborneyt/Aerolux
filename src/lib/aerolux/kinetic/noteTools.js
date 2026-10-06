@@ -170,6 +170,15 @@ export function rotateNotes(pattern, ids, { degrees, pivotMode = 'selection', pi
     });
 }
 
+export function mirrorNotes(pattern, ids, { axis = 'horizontal', pivotMode = 'selection', pivot: customPivot } = {}) {
+    const notes = pattern.notes.filter(n => targetIds(pattern, ids).includes(n.id));
+    if (!notes.length) return fail('nothing to affect');
+    const pivot = resolvePivot(pivotMode, notes, pattern, customPivot);
+    return applyBulk(pattern, ids, n =>
+        axis === 'vertical' ? { y: 2 * pivot.y - n.y } : { x: 2 * pivot.x - n.x }
+    );
+}
+
 export function scaleNotes(pattern, ids, { scale, pivotMode = 'selection', pivot: customPivot } = {}) {
     if (scale === 0) return fail('scale cannot be 0');
     const notes = pattern.notes.filter(n => targetIds(pattern, ids).includes(n.id));
@@ -186,6 +195,45 @@ export function shiftNotes(pattern, ids, { dx = 0, dy = 0 } = {}) {
 
 export function transpose(pattern, ids, rows) {
     return shiftNotes(pattern, ids, { dx: 0, dy: rows });
+}
+
+export function setNoteLength(pattern, ids, durationTicks) {
+    if (!(durationTicks > 0)) return fail('duration must be > 0');
+    return applyBulk(pattern, ids, () => ({ durationTicks }));
+}
+
+export function nudgeLength(pattern, ids, deltaTicks) {
+    return applyBulk(pattern, ids, n => ({ durationTicks: Math.max(1, n.durationTicks + deltaTicks) }));
+}
+
+// extends each targeted note to meet the next note in its own lane (or pattern end)
+export function legato(pattern, ids) {
+    const targets = new Set(targetIds(pattern, ids));
+    const byLane = new Map();
+    for (const n of pattern.notes) {
+        const key = `${n.x},${n.y}`;
+        (byLane.get(key) ?? byLane.set(key, []).get(key)).push(n);
+    }
+    for (const lane of byLane.values()) lane.sort((a, b) => a.startTick - b.startTick);
+
+    return applyBulk(pattern, ids, n => {
+        if (!targets.has(n.id)) return 'skip';
+        const lane = byLane.get(`${n.x},${n.y}`) ?? [];
+        const next = lane.find(o => o.startTick > n.startTick);
+        const end = next ? next.startTick : pattern.length;
+        return end > n.startTick ? { durationTicks: end - n.startTick } : 'skip';
+    });
+}
+
+export function setHoldUntilNext(pattern, ids, value) {
+    return applyBulk(pattern, ids, () => ({ holdUntilNext: !!value }));
+}
+
+export function setLegatoBlend(pattern, ids, opts) {
+    return applyBulk(pattern, ids, () => ({
+        ...(opts.blendTicks != null ? { blendTicks: opts.blendTicks } : {}),
+        ...(opts.blendMode != null ? { blendMode: opts.blendMode } : {}),
+    }));
 }
 
 function clockAnchor(mode, notes) {

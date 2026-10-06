@@ -31,6 +31,7 @@ const tileSize = $derived(DEVICE_FOOTPRINT.width * scale);
                             rotation={device.rotation}
                             size={tileSize}
                             interactive={true}
+                            progmenu={false}
                             onPadPress={sx => onPress(device, sx)}
                             onPadRelease={sx => onRelease(device, sx)}
                             onPadCancel={sx => onCancel(device, sx)}

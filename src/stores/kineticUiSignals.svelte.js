@@ -109,3 +109,8 @@ export function requestCurveReveal(instanceId, paramKey) {
 export const noteEditor = $state({ open: false, instanceId: null });
 export function openNoteEditor(instanceId) { noteEditor.instanceId = instanceId; noteEditor.open = true; }
 export function closeNoteEditor() { noteEditor.open = false; noteEditor.instanceId = null; }
+
+// spline node helpers ––––––––––––––––––––––––––––––––––––––––––––––
+export const splineEditor = $state({ open: false, instanceId: null });
+export function openSplineEditor(instanceId) { splineEditor.open = true; splineEditor.instanceId = instanceId; }
+export function closeSplineEditor() { splineEditor.open = false; splineEditor.instanceId = null; }
