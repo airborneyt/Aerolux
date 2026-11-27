@@ -121,6 +121,7 @@ $effect(() => {
             {#each ['red','orange','yellow','green','blue','purple','pink'] as hue}
                 <button class="al-btn al-btn-sm swpick-quick-btn"
                     data-type="hue" data-value={hue}
+                    onclick={() => palettePanel?.quickSelect('hue', hue)}
                 >{hue.charAt(0).toUpperCase()+hue.slice(1)}</button>
             {/each}
         </div>
@@ -131,6 +132,7 @@ $effect(() => {
             {#each ['bright','muted','dim','dark'] as b}
                 <button class="al-btn al-btn-sm swpick-quick-btn"
                     data-type="brightness" data-value={b}
+                    onclick={() => palettePanel?.quickSelect('brightness', b)}
                 >{b.charAt(0).toUpperCase()+b.slice(1)}</button>
             {/each}
         </div>
@@ -139,9 +141,9 @@ $effect(() => {
         <!-- needs to be reworked to calculate actual regions to support custom palettes -->
         <p class="al-label" style="margin-bottom:5px">Region</p>
         <div style="display:flex;flex-wrap:wrap;gap:4px">
-            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="deep">Deep (8–67)</button>
-            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="pastel">Pastel (68–127)</button>
-            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="grey">Grey (1–7)</button>
+            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="deep" onclick={() => palettePanel?.quickSelect('region', 'deep')}>Deep (8–67)</button>
+            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="pastel" onclick={() => palettePanel?.quickSelect('region', 'pastel')}>Pastel (68–127)</button>
+            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="grey" onclick={() => palettePanel?.quickSelect('region', 'grey')}>Grey (1–7)</button>
         </div>
 
         <!-- selected colours strip -->
