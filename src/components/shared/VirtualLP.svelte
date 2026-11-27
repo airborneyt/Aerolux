@@ -215,8 +215,7 @@ function initGL() {
     applyCanvasSize(size);
     gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: true, depth: false, stencil: false });
     if (!gl) {
-        // Browsers cap the number of WebGL contexts. Later previews retain
-        // the same colour and pad layout through Canvas 2D instead.
+        // circumvent browser webgl limit cap through a 2d fallback
         fallback2d = true;
         ctx2d = canvas.getContext('2d');
         if (!ctx2d) return false;
