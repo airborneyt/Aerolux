@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "airbot-window",
+  "description": "Permissions for the detached Airbot window",
+  "windows": [
+    "airbot"
+  ],
+  "permissions": [
+    "core:event:allow-emit",
+    "core:event:allow-listen",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "store:allow-get",
+    "store:allow-load",
+    "store:allow-set",
+    "store:allow-save",
+    "notification:default",
+    "core:window:allow-set-min-size",
+    "core:window:allow-set-size",
+    "core:window:allow-set-decorations",
+    "core:window:allow-set-resizable",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-inner-size",
+    "core:window:allow-scale-factor",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-shadow"
+  ]
+}

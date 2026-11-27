@@ -110,4 +110,12 @@ export async function initLlamaServerStore() {
     await listen('llama:server-crashed', () => {
         llamaServer.status = 'failed';
     });
+
+    await listen('llama:server-starting', () => {
+        llamaServer.status = 'starting';
+    });
+ 
+    await listen('llama:server-stopped', () => {
+        llamaServer.status = 'stopped';
+    });
 }

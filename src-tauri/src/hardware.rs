@@ -28,6 +28,8 @@ pub struct HardwareInfo {
     pub gpu_vram_mb: Option<u64>, // None when genuinely undetectable
     pub is_unified_memory: bool, // true for Apple Silicon
     pub system_ram_mb: u64,
+    pub system_available_ram_mb: u64, // free right now, not total (spec 3.6)
+    pub disk_available_mb: Option<u64>, // free space on the roomiest disk (spec 3.6)
     pub cpu_threads: u32,
     pub acceleration_available: bool, // can llama.cpp actually use a GPU backend here
     pub acceleration_backend: String, // "metal" | "cuda" | "vulkan" | "none"
@@ -42,6 +44,8 @@ pub fn get_hardware_info() -> HardwareInfo {
     sys.refresh_all();
 
     let system_ram_mb = sys.total_memory() / 1024 / 1024; // sysinfo reports bytes
+    let system_available_ram_mb = sys.available_memory() / 1024 / 1024;
+    let disk_available_mb = crate::airbot_disk::disk_available_mb();
     let cpu_threads = sys.cpus().len() as u32;
 
     HardwareInfo {
@@ -50,6 +54,8 @@ pub fn get_hardware_info() -> HardwareInfo {
         gpu_vram_mb,
         is_unified_memory,
         system_ram_mb,
+        system_available_ram_mb,
+        disk_available_mb,
         cpu_threads,
         acceleration_available,
         acceleration_backend,

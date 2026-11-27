@@ -1,6 +1,5 @@
 // src-tauri/src/airbot_forward.rs
-// forwards one OpenAI-style chat body to the local llama-server and returns the raw JSON.
-// no Tauri types here, so it compiles and tests standalone.
+// forwards one OpenAI-style chat body to the local llama-server and returns the raw JSON
 
 use std::time::Duration;
 

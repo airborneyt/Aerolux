@@ -38,6 +38,11 @@
     "opener:default",
     "opener:allow-open-url",
     "opener:allow-default-urls",
-    "updater:default"
+    "updater:default",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-set-focus",
+    "core:window:allow-close",
+    "core:event:allow-emit",
+    "core:event:allow-listen"
   ]
 }

@@ -1,4 +1,5 @@
-// free disk space on the disk with the most room, in MB. feeds the Airbot eligibility
+// src-tauri/src/airbot_disk.rs
+// free disk space on the disk with the most room in mb for airbot eligibility
 
 use sysinfo::Disks;
 

@@ -1,7 +1,7 @@
 // src-tauri/src/airbot_external.rs
 // forwards Airbot requests to the user's OpenAI-compatible endpoint
-// only the two OpenAI routes are accepted, and only the content-type and authorization
-// headers are forwarded. the key is never logged, stored, or echoed in an error.
+// only the two OpenAI routes are accepted and only the content-type and authorization
+// headers are forwarded
 
 use std::collections::HashMap;
 use std::time::Duration;
