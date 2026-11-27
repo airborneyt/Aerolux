@@ -383,3 +383,22 @@ pub async fn download_llama_model<R: Runtime>(
         mmproj_dest.to_string_lossy().to_string(),
     ))
 }
+
+// delete –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+
+#[tauri::command]
+pub fn delete_llama_model<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    app.state::<std::sync::Mutex<crate::llama_server::LlamaServerState>>()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .stop();
+    let dir = models_dir(&app)?;
+    for name in [MODEL_FILENAME, MMPROJ_FILENAME] {
+        let path = dir.join(name);
+        if path.exists() {
+            fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+    }
+    let _ = app.emit("llama:server-stopped", ());
+    Ok(())
+}

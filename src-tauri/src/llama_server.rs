@@ -242,8 +242,10 @@ pub fn llama_start_server<R: Runtime>(
     ctx_size: Option<u32>,
     enable_thinking: Option<bool>,
     reasoning_budget: Option<u32>,
+    provider: Option<String>,
 ) -> Result<(), String> {
     let enable_thinking = enable_thinking.unwrap_or(false);
+    refuse_external(provider.as_deref())?;
     {
         let guard = state.lock().unwrap();
         if guard.status == ServerStatus::Starting || guard.status == ServerStatus::Ready {
@@ -280,6 +282,7 @@ pub fn llama_start_server<R: Runtime>(
         // any visible output for short prompts. User can toggle this on
         // explicitly via settings (requires server restart since this is
         // a startup-time flag, not a per-request one).
+        .arg("--jinja")
         .arg("--reasoning")
         .arg(if enable_thinking { "on" } else { "off" })
         // Hard cap on reasoning tokens when thinking is enabled — prevents
@@ -339,6 +342,7 @@ pub fn llama_start_server<R: Runtime>(
         pipe_stream(app.clone(), err, log_path, "stderr");
     }
 
+    let _ = app.emit("llama:server-starting", ());
     watch_health(app.clone(), port, 30);
     watch_crash_polling(app);
 
@@ -386,9 +390,14 @@ where
 }
 
 #[tauri::command]
-pub fn llama_stop_server(state: tauri::State<Mutex<LlamaServerState>>) -> Result<(), String> {
+pub fn llama_stop_server<R: Runtime>(
+    app: AppHandle<R>,
+    state: tauri::State<Mutex<LlamaServerState>>,
+) -> Result<(), String> {
     let mut guard = state.lock().unwrap();
     guard.stop();
+    drop(guard);
+    let _ = app.emit("llama:server-stopped", ());
     Ok(())
 }
 
@@ -412,5 +421,32 @@ impl LlamaServerState {
 
     pub fn is_ready(&self) -> bool {
         self.status == ServerStatus::Ready
+    }
+
+    pub fn has_child(&self) -> bool {
+        self.child.is_some()
+    }
+}
+
+pub fn refuse_external(provider: Option<&str>) -> Result<(), String> {
+    match provider {
+        Some("external") => Err("The external provider is selected. The local Airbot server is not started.".into()),
+        _ => Ok(()),
+    }
+}
+ 
+#[cfg(test)]
+mod external_guard_tests {
+    use super::refuse_external;
+ 
+    #[test]
+    fn external_is_refused() {
+        assert!(refuse_external(Some("external")).is_err());
+    }
+ 
+    #[test]
+    fn local_and_absent_are_allowed() {
+        assert!(refuse_external(Some("local")).is_ok());
+        assert!(refuse_external(None).is_ok());
     }
 }
