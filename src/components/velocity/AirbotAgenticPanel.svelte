@@ -4,10 +4,8 @@
     reads live editor state and applies ai generated action sets
     directly via window.Aerolux.* api calls
 
-    server lifecycle lives exclusively in AirbotPanel.svelte
-    this panel subscribes to the shared llamaServer store, so when
-    AirbotPanel starts the server, this panel activates immediately
-    without any polling
+    readiness comes from aiRuntime: the local server (started in AirbotPanel)
+    or the external endpoint. external calls take no grammar and stream nothing
 
     two modes:
       single: prompt → one action set → applied to editor right away
@@ -19,7 +17,7 @@ import { invoke }             from '@tauri-apps/api/core';
 import { listen }             from '@tauri-apps/api/event';
 
 import { editor }             from '../../stores/velocity.svelte.js';
-import { llamaServer }        from '../../stores/llama-server.svelte.js';
+import { aiRuntime, runtimeReady, runtimeBusy, externalGenerate } from '../../stores/aiRuntime.svelte.js';
 
 import { toHex }              from '../../lib/aerolux/palette.js';
 import { showToast }          from '../../lib/aerolux/toast.js';
@@ -31,8 +29,9 @@ import { AGENTIC_GRAMMAR, AGENTIC_BATCH_GRAMMAR }
 
 // derived readiness ─────────────────────────────────────────────────
 
-const serverReady  = $derived(llamaServer.ready);
-const serverBusy   = $derived(llamaServer.busy);
+const external     = $derived(aiRuntime.provider === 'external');
+const serverReady  = $derived(runtimeReady());
+const serverBusy   = $derived(runtimeBusy());
 
 // generation state ──────────────────────────────────────────────────
 
@@ -41,6 +40,7 @@ let isBatch      = $state(false);
 let batchCount   = $state(5);
 let generating   = $state(false);
 let generationId = null;
+let externalAbort = null;
 
 let streamText   = $state('');
 let tps          = $state('—');
@@ -143,7 +143,7 @@ Actions available:
 - {"action":"setAlgorithm","value":"rgb|lab|hsl|vivid|stepped"}
 - {"action":"setHslDir","value":"shortest|longest"}
 - {"action":"setEasing","value":"linear|easeIn|easeOut|sCurve|cubicIn|cubicOut|sineIn|sineOut|sineBoth|expoIn|expoOut|bounce|elastic"}
-- {"action":"setSteps","value":2-32}
+- {"action":"setSteps","value":2-16}
 - {"action":"setTint","paletteIdx":1,"strength":50}
 - {"action":"clearTint"}
 
@@ -163,7 +163,7 @@ Output ONLY: {"variations":[{"name":"string","actions":[...]}],"string"}
 
 Actions: setStops (2–32 stops, pos 0–1, paletteIdx 1–127), setAlgorithm (rgb|lab|hsl|vivid|stepped),
 setHslDir (shortest|longest), setEasing (linear|easeIn|easeOut|sCurve|cubicIn|cubicOut|sineIn|
-sineOut|sineBoth|expoIn|expoOut|bounce|elastic), setSteps (2–32), setTint (paletteIdx 1–127,
+sineOut|sineBoth|expoIn|expoOut|bounce|elastic), setSteps (2–16), setTint (paletteIdx 1–127,
 strength 0–100), clearTint.
 
 palette: 128 entries. Index 0 invalid. 1–7 grey. 8–67 deep colours. 68–127 pastels.
@@ -419,7 +419,10 @@ function finishGenerating() {
 // run ───────────────────────────────────────────────────────────────
 
 async function run() {
-    if (!serverReady) { showToast('Start Airbot from the Airbot panel first', 'warning'); return; }
+    if (!serverReady) {
+        showToast(external ? 'The external endpoint is not reachable' : 'Start Airbot from the Airbot panel first', 'warning');
+        return;
+    }
     if (!prompt.trim()) { showToast('Describe what you want first', 'warning'); return; }
     if (generating) return;
 
@@ -430,12 +433,17 @@ async function run() {
     statusMsg    = isBatch ? `Generating ${batchCount} variations…` : 'Thinking…';
     resetStream();
 
-    generationId = String(Date.now());
-    await subscribeEvents();
-
     const sysPrompt = isBatch
         ? buildBatchPrompt(currentState, batchCount)
         : buildSinglePrompt(currentState);
+
+    if (external) {
+        await runExternal(sysPrompt);
+        return;
+    }
+
+    generationId = String(Date.now());
+    await subscribeEvents();
 
     try {
         await invoke('llama_generate', {
@@ -458,7 +466,34 @@ async function run() {
 
 // abort ─────────────────────────────────────────────────────────────
 
+async function runExternal(sysPrompt) {
+    generationId = String(Date.now());
+    externalAbort = new AbortController();
+    try {
+        const text = await externalGenerate(
+            [{ role: 'user', content: sysPrompt + '\n\nUser request: ' + prompt.trim() }],
+            { signal: externalAbort.signal },
+        );
+        streamText = text;
+        handleDone(text);
+    } catch (err) {
+        if (err?.name === 'AbortError') return;
+        finishGenerating();
+        statusMsg = 'Error: ' + (err.message ?? err);
+        showToast('Airbot generation failed', 'error', 4000);
+    } finally {
+        externalAbort = null;
+    }
+}
+
 async function abort() {
+    if (external) {
+        externalAbort?.abort();
+        finishGenerating();
+        statusMsg = 'Stopped';
+        showToast('Stopped', 'warning', 1200);
+        return;
+    }
     if (!generationId) return;
     try { await invoke('llama_abort_generation', { generationId }); } catch {}
     finishGenerating();
@@ -515,10 +550,12 @@ async function bulkExport() {
         <span class="ag-banner-icon">{serverBusy ? '⏳' : '🤖'}</span>
         <div class="ag-banner-copy">
             <p class="ag-banner-title">
-                {serverBusy ? 'Airbot is starting up…' : 'Airbot isn\'t running yet'}
+                {external ? 'External endpoint not reachable' : serverBusy ? 'Airbot is starting up…' : 'Airbot isn\'t running yet'}
             </p>
             <p class="ag-banner-desc">
-                {#if serverBusy}
+                {#if external}
+                    Check the endpoint under Settings → AI Model.
+                {:else if serverBusy}
                     This panel will activate automatically once the server is ready.
                 {:else}
                     Load the model from the <strong>Airbot</strong> panel at the bottom of
@@ -734,6 +771,6 @@ async function bulkExport() {
     font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold);
     flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ag-card-meta { font-size: var(--font-size-2xs); color: var(--color-text-dim); font-family: 'Geist Mono', monospace; flex-shrink: 0; }
+.ag-card-meta { font-size: var(--font-size-2xs); color: var(--color-text-dim); font-family: 'Syne', monospace; flex-shrink: 0; }
 .ag-card-footer { display: flex; align-items: center; gap: 6px; padding: 4px 12px 8px; }
 </style>
