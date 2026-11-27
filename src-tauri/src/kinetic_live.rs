@@ -24,7 +24,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use midir::{MidiOutput, MidiOutputConnection};
+use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use tauri::{AppHandle, Emitter, Manager};
 
 const SYSEX_HEADER: [u8; 7] = [0xF0, 0x00, 0x20, 0x29, 0x02, 0x10, 0x0B];
@@ -381,4 +381,73 @@ pub fn spawn_port_poll(app: AppHandle) {
             }
         }
     });
+}
+
+// input ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+pub struct KineticInputState {
+    connections: HashMap<String, MidiInputConnection<()>>,
+}
+
+impl KineticInputState {
+    pub fn new() -> Self {
+        Self { connections: HashMap::new() }
+    }
+}
+
+#[tauri::command]
+pub fn midi_list_inputs() -> Vec<String> {
+    let Ok(input) = MidiInput::new("aerolux-input-enum") else {
+        return Vec::new();
+    };
+    input
+        .ports()
+        .iter()
+        .filter_map(|p| input.port_name(p).ok())
+        .collect()
+}
+
+#[tauri::command]
+pub fn kinetic_input_connect(
+    app: AppHandle,
+    state: tauri::State<Mutex<KineticInputState>>,
+    key: String,
+    port_name: String,
+) -> Result<(), String> {
+    let input = MidiInput::new("aerolux-kinetic-in").map_err(|e| e.to_string())?;
+    let port = input
+        .ports()
+        .into_iter()
+        .find(|p| input.port_name(p).unwrap_or_default() == port_name)
+        .ok_or("Input port not found")?;
+
+    let emit_key = key.clone();
+    let conn = input
+        .connect(
+            &port,
+            "aerolux-kinetic-in",
+            move |_, msg, _| {
+                if msg.len() < 3 {
+                    return;
+                }
+                let pressed = match msg[0] & 0xF0 {
+                    0x90 => msg[2] > 0,
+                    0x80 => false,
+                    _ => return,
+                };
+                let _ = app.emit(
+                    "kinetic:pad-input",
+                    serde_json::json!({ "key": emit_key, "pad": msg[1], "pressed": pressed }),
+                );
+            },
+            (),
+        )
+        .map_err(|e| e.to_string())?;
+
+    state.lock().unwrap().connections.insert(key, conn);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn kinetic_input_disconnect(state: tauri::State<Mutex<KineticInputState>>, key: String) {
+    state.lock().unwrap().connections.remove(&key);
 }
