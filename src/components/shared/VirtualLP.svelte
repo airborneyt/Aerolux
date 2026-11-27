@@ -87,6 +87,9 @@ let dpr     = 1;
 let dirty   = true;
 let unsubscribeFrame = null;
 let pressedData = new Float32Array(0);
+let fallback2d = false;
+let ctx2d = null;
+let hasGLContext = false;
 
 // Uniform locations
 let uRes, uOffBrightness, uColTex;
@@ -210,25 +213,29 @@ function applyCanvasSize(sz) {
 // ── WebGL init ────────────────────────────────────────────────────
 function initGL() {
     applyCanvasSize(size);
-
     gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: true, depth: false, stencil: false });
-    if (!gl) { console.warn('VirtualLP: WebGL2 unavailable'); return false; }
-    // Shader compile
-    function compile(type, src) {
-        const s = gl.createShader(type);
-        gl.shaderSource(s, src);
-        gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
-            console.error('VirtualLP shader error:', gl.getShaderInfoLog(s));
-        return s;
+    if (!gl) {
+        // Browsers cap the number of WebGL contexts. Later previews retain
+        // the same colour and pad layout through Canvas 2D instead.
+        fallback2d = true;
+        ctx2d = canvas.getContext('2d');
+        if (!ctx2d) return false;
+        buildInstanceBuffers(size);
+        return true;
     }
-
+    hasGLContext = true;
+    function compile(type, src) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, src);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) console.error('VirtualLP shader error:', gl.getShaderInfoLog(shader));
+        return shader;
+    }
     prog = gl.createProgram();
     gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
     gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS))
-        console.error('VirtualLP link error:', gl.getProgramInfoLog(prog));
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) console.error('VirtualLP link error:', gl.getProgramInfoLog(prog));
 
     // Uniform locations
     uRes        = gl.getUniformLocation(prog, 'uRes');
@@ -274,7 +281,7 @@ let centerBevelBuf = null;
 let padEntries     = []; // { cell, px, py, pw, ph } — for hit testing
 
 function buildInstanceBuffers(sz) {
-    if (!gl) return;
+    if (!gl && !fallback2d) return;
 
     const cells = getCachedGrid();
     padEntries  = [];
@@ -300,6 +307,7 @@ function buildInstanceBuffers(sz) {
     instanceCount = padEntries.length;
     pressedData = new Float32Array(instanceCount);
 
+    if (fallback2d) { dirty = true; draw2d(); return; }
     gl.bindVertexArray(vao);
 
     // Rect buffer — vec4, per instance
@@ -408,10 +416,12 @@ function uploadPressed(now = performance.now()) {
 
 // ── Draw ──────────────────────────────────────────────────────────
 function draw() {
+    if (fallback2d) return draw2d();
     if (!gl || !prog || !vao) return;
 
     const W = canvas.width;
     const H = canvas.height;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, W, H);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -430,6 +440,33 @@ function draw() {
     gl.bindVertexArray(null);
 
     dirty = false;
+}
+
+function draw2d() {
+    if (!ctx2d) return;
+    const ctx = ctx2d;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save(); ctx.scale(dpr, dpr);
+    const map = sysexColors instanceof Map ? sysexColors : new Map();
+    for (const { cell, px, py, pw, ph } of padEntries) {
+        const rgb = cell.sysexPad == null ? null : map.get(cell.sysexPad);
+        const pressed = cell.sysexPad != null && pressedPads.has(cell.sysexPad);
+        ctx.fillStyle = pressed ? '#fff' : rgb && (rgb[0] || rgb[1] || rgb[2])
+            ? `rgb(${Math.round(rgb[0] * 255 / 63)},${Math.round(rgb[1] * 255 / 63)},${Math.round(rgb[2] * 255 / 63)})`
+            : `rgb(${Math.round(148 * brightness)},${Math.round(148 * brightness)},${Math.round(148 * brightness)})`;
+        const bevel = centerBevelFor(cell);
+        if (bevel) {
+            const cut = pw * 0.19;
+            ctx.beginPath();
+            if (bevel === 1) { ctx.moveTo(px + cut, py); ctx.lineTo(px + pw, py); ctx.lineTo(px + pw, py + ph); ctx.lineTo(px, py + ph); ctx.lineTo(px, py + cut); }
+            else if (bevel === 2) { ctx.moveTo(px, py); ctx.lineTo(px + pw - cut, py); ctx.lineTo(px + pw, py + cut); ctx.lineTo(px + pw, py + ph); ctx.lineTo(px, py + ph); }
+            else if (bevel === 3) { ctx.moveTo(px, py); ctx.lineTo(px + pw, py); ctx.lineTo(px + pw, py + ph - cut); ctx.lineTo(px + pw - cut, py + ph); ctx.lineTo(px, py + ph); }
+            else { ctx.moveTo(px, py); ctx.lineTo(px + pw, py); ctx.lineTo(px + pw, py + ph); ctx.lineTo(px + cut, py + ph); ctx.lineTo(px, py + ph - cut); }
+            ctx.closePath(); ctx.fill();
+        } else ctx.fillRect(px, py, pw, ph);
+        ctx.strokeStyle = 'rgba(0,0,0,.28)'; ctx.lineWidth = Math.max(0.5, pw * 0.035); ctx.strokeRect(px, py, pw, ph);
+    }
+    ctx.restore(); dirty = false;
 }
 
 // ── Hit testing ───────────────────────────────────────────────────
@@ -523,11 +560,10 @@ function onKeyUp(e)   { if (e.key === 'Shift') releaseLatched(); }
 // ── Lifecycle ─────────────────────────────────────────────────────
 onMount(() => {
     if (initGL()) {
-        uploadColours();
-        unsubscribeFrame = subscribeFrame(() => {
-            // keep recomputing the decay curve every frame while any pad is
-            // still fading out; self-stops the instant the last one settles.
-            if (pressFade.size) uploadPressed();
+        if (!fallback2d) uploadColours();
+        else draw2d();
+        unsubscribeFrame = subscribeFrame(now => {
+            if (pressFade.size && !fallback2d) uploadPressed(now);
             if (dirty) draw();
         });
     }
@@ -541,8 +577,7 @@ onDestroy(() => {
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup',   onKeyUp);
     window.removeEventListener('blur',    releaseLatched);
-    // Clean up GL resources
-    if (gl) {
+    if (gl && hasGLContext) {
         gl.deleteProgram(prog);
         gl.deleteTexture(colTex);
         gl.deleteBuffer(rectBuf);
@@ -558,10 +593,11 @@ onDestroy(() => {
 // Size change → full rebuild.
 $effect(() => {
     void size;
-    if (gl) {
+    if (gl || fallback2d) {
         applyCanvasSize(size);
         buildInstanceBuffers(size);
-        uploadColours();
+        if (!fallback2d) uploadColours();
+        else draw2d();
     }
 });
 
@@ -572,7 +608,8 @@ $effect(() => {
     // Track both reference change and Map size change
     const sig = ref ? ref.size : 0;
     void sig;
-    if (gl && (ref !== _prevColRef || sig !== _prevColRef?.size)) {
+    if (fallback2d) { draw2d(); }
+    else if (gl && (ref !== _prevColRef || sig !== _prevColRef?.size)) {
         _prevColRef = ref;
         uploadColours();
     }
@@ -584,13 +621,15 @@ $effect(() => {
 $effect(() => {
     const key = [...pressedPads].sort((a, b) => a - b).join(',');
     void key;
-    if (gl) uploadPressed();
+    if (fallback2d) draw2d();
+    else if (gl) uploadPressed();
 });
 
 // Brightness change → just mark dirty, uniform is set each draw
 $effect(() => {
     void brightness;
     dirty = true;
+    if (fallback2d) draw2d();
 });
 </script>
 
@@ -769,7 +808,7 @@ $effect(() => {
     min-width:   28px;
     text-align:  right;
     color:       var(--color-text-dim, rgba(255,255,255,0.5));
-    font-family: 'Geist Mono', monospace;
+    font-family: 'Syne', monospace;
 }
 
 .vlp-prog-hint {
