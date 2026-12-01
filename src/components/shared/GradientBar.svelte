@@ -1,5 +1,5 @@
 <script>
-import { toHex } from '../../lib/aerolux/palette.js';
+import { toHex } from '../../lib/aerolux/velocity/palette.js';
 let { gradResult, palette, height = '28px' } = $props();
 </script>
 

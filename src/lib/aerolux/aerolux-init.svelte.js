@@ -4,8 +4,8 @@
 import { editor, gradResult } from '../../stores/velocity.svelte.js'
 import { pushUndo, undo, redo, undoState } from '../../stores/velocityActions.svelte.js'
 import { gradToText, safeFilename, downloadText } from './utils.js'
-import { toHSL, hslToRgb63 } from './palette.js'
-import { findNearest } from './gradient.js'
+import { toHSL, hslToRgb63 } from './velocity/palette.js'
+import { findNearest } from './velocity/gradient.js'
 import { createEventEmitter, createAeroluxAPI } from './api.js'
 
 const emitter = createEventEmitter()

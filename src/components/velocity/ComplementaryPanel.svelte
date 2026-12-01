@@ -1,8 +1,8 @@
 <script>
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { pushUndo } from '../../stores/velocityActions.svelte.js';
-import { buildGradient } from '../../lib/aerolux/gradient.js';
-import { toHex, rgbToLab } from '../../lib/aerolux/palette.js';
+import { buildGradient } from '../../lib/aerolux/velocity/gradient.js';
+import { toHex, rgbToLab } from '../../lib/aerolux/velocity/palette.js';
 import {
     ASSOCIATIONS, ROLES, analyseGradient, describeProfile, buildCandidates, fitAssociation,
 } from '../../lib/aerolux/velocity/complementary.js';

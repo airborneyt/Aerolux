@@ -16,14 +16,14 @@ import { pushUndo }           from '../../stores/velocityActions.svelte.js';
 import { llamaServer, setLlamaStatus, initLlamaServerStore } from '../../stores/llama-server.svelte.js';
 import { aiRuntime, refreshAiRuntime, runtimeReady, externalGenerate } from '../../stores/aiRuntime.svelte.js';
 
-import { toHex }              from '../../lib/aerolux/palette.js';
+import { toHex }              from '../../lib/aerolux/velocity/palette.js';
 import { showToast }          from '../../lib/aerolux/toast.js';
 import { playSound }          from '../../lib/aerolux/sound.js';
 import { runCompatCheck, isAccelerationAvailable } from '../../lib/aerolux/compat.js';
-import { colorToNearestPalette } from '../../lib/aerolux/airbot.js';
-import { buildGradient }      from '../../lib/aerolux/gradient.js';
+import { colorToNearestPalette } from '../../lib/aerolux/velocity/airbot.js';
+import { buildGradient }      from '../../lib/aerolux/velocity/gradient.js';
 import { gradToText, safeFilename, downloadText } from '../../lib/aerolux/utils.js';
-import { GENERATIVE_GRAMMAR } from '../../lib/aerolux/airbot-grammars.js';
+import { GENERATIVE_GRAMMAR } from '../../lib/aerolux/velocity/airbot-grammars.js';
 import StatusPill             from '../shared/StatusPill.svelte';
 
 const external = $derived(aiRuntime.provider === 'external');

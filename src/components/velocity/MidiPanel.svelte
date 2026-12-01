@@ -10,8 +10,8 @@ import {
     parseMidiFile, detectGradient, injectGradient,
     buildAnimFrame, playLightshow, CONNECT_LIGHTSHOW,
     NOTE_TO_CELL, CELL_TO_NOTE, noteName,
-} from '../../lib/aerolux/midi.js';
-import { toHex } from '../../lib/aerolux/palette.js';
+} from '../../lib/aerolux/velocity/midi.js';
+import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { playSound } from '../../lib/aerolux/sound.js';
 import StatusPill from '../shared/StatusPill.svelte';

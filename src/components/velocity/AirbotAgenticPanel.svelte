@@ -19,13 +19,13 @@ import { listen }             from '@tauri-apps/api/event';
 import { editor }             from '../../stores/velocity.svelte.js';
 import { aiRuntime, runtimeReady, runtimeBusy, externalGenerate } from '../../stores/aiRuntime.svelte.js';
 
-import { toHex }              from '../../lib/aerolux/palette.js';
+import { toHex }              from '../../lib/aerolux/velocity/palette.js';
 import { showToast }          from '../../lib/aerolux/toast.js';
 import { playSound }          from '../../lib/aerolux/sound.js';
-import { buildGradient }      from '../../lib/aerolux/gradient.js';
+import { buildGradient }      from '../../lib/aerolux/velocity/gradient.js';
 import { gradToText, downloadText } from '../../lib/aerolux/utils.js';
 import { AGENTIC_GRAMMAR, AGENTIC_BATCH_GRAMMAR }
-    from '../../lib/aerolux/airbot-grammars.js';
+    from '../../lib/aerolux/velocity/airbot-grammars.js';
 
 // derived readiness ─────────────────────────────────────────────────
 

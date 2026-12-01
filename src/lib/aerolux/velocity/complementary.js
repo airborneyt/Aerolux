@@ -1,4 +1,4 @@
-import { toHSL, rgbToLab, labDist } from '../palette.js';
+import { toHSL, rgbToLab, labDist } from './palette.js';
 
 const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 const arcDelta = (a, b) => ((b - a + 540) % 360) - 180;

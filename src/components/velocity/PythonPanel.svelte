@@ -6,8 +6,8 @@
 <script>
 import { onMount } from 'svelte';
 import { editor } from '../../stores/velocity.svelte.js';
-import { initPythonPanel } from '../../lib/aerolux/python-panel.js';
-import { toHex } from '../../lib/aerolux/palette.js';
+import { initPythonPanel } from '../../lib/aerolux/velocity/python-panel.js';
+import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { playSound } from '../../lib/aerolux/sound.js';
 

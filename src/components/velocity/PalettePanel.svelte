@@ -7,8 +7,8 @@
 import { onMount } from 'svelte';
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { pushUndo, undoState } from '../../stores/velocityActions.svelte.js';
-import { initPalettePanel } from '../../lib/aerolux/palette-panel.js';
-import { toHex } from '../../lib/aerolux/palette.js';
+import { initPalettePanel } from '../../lib/aerolux/velocity/palette-panel.js';
+import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 
 let palettePanel = $state(null);

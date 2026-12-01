@@ -3,7 +3,7 @@
 import { onMount } from 'svelte';
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { pushUndo } from '../../stores/velocityActions.svelte.js';
-import { toHex } from '../../lib/aerolux/palette.js';
+import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { playSound } from '../../lib/aerolux/sound.js';
 import { gradToText, downloadText } from '../../lib/aerolux/utils.js';
@@ -17,7 +17,7 @@ import {
     COLOUR_TAGS, MODIFIER_TAGS, ALGORITHM_TAGS,
     EASING_TAGS, DIRECTION_TAGS, ENVELOPE_TAGS,
     DELETED_EXPIRY_DAYS,
-} from '../../lib/aerolux/presets.js';
+} from '../../lib/aerolux/velocity/presets.js';
 
 // props ─────────────────────────────────────────────────────────────
 let {
@@ -720,7 +720,7 @@ const TAG_GROUPS = [
 .al-pm-col-count {
     font-size:   var(--font-size-xs);
     color:       var(--color-text-dim);
-    font-family: 'Geist Mono', monospace;
+    font-family: 'Syne', monospace;
 }
 
 .al-pm-list {
@@ -777,7 +777,7 @@ const TAG_GROUPS = [
     border-radius: var(--radius-xs);
     border:        1px solid var(--color-border);
     color:         var(--color-text-dim);
-    font-family:   'Geist Mono', monospace;
+    font-family:   'Syne', monospace;
 }
 
 .al-pm-tag-group { display: flex; flex-wrap: wrap; gap: 3px; }
@@ -803,7 +803,7 @@ const TAG_GROUPS = [
 .al-pm-card-source {
     font-size:    var(--font-size-2xs);
     color:        var(--color-text-dim);
-    font-family:  'Geist Mono', monospace;
+    font-family:  'Syne', monospace;
     margin-right: auto;
 }
 

@@ -8,11 +8,11 @@
 import { onMount, onDestroy } from 'svelte';
 import { editor, gradResult, repeatSteps, sortStopsInPlace } from '../../stores/velocity.svelte.js';
 import { pushUndo, undoState } from '../../stores/velocityActions.svelte.js';
-import { initRepeatPanel } from '../../lib/aerolux/repeat-panel.js';
-import { findNearest, lerpRgb } from '../../lib/aerolux/gradient.js';
-import { toHex, toHSL, hslToRgb63 } from '../../lib/aerolux/palette.js';
+import { initRepeatPanel } from '../../lib/aerolux/velocity/repeat-panel.js';
+import { findNearest, lerpRgb } from '../../lib/aerolux/velocity/gradient.js';
+import { toHex, toHSL, hslToRgb63 } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
-import { rgbToLab } from '../../lib/aerolux/palette.js';
+import { rgbToLab } from '../../lib/aerolux/velocity/palette.js';
 import { hapticSnap } from '../../lib/aerolux/haptics.js';
 
 // canUndo/canRedo come from the store directly

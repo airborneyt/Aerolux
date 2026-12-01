@@ -7,12 +7,12 @@
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { invoke } from '@tauri-apps/api/core';
 import { pushHistory } from '../../stores/velocityActions.svelte.js';
-import { toHex } from '../../lib/aerolux/palette.js';
+import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { gradToText, downloadText } from '../../lib/aerolux/utils.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { playSound } from '../../lib/aerolux/sound.js';
 import GradientBar from '../shared/GradientBar.svelte';
-import { encodeState, buildShareUrl } from '../../lib/aerolux/share.js';
+import { encodeState, buildShareUrl } from '../../lib/aerolux/velocity/share.js';
 import { onMount } from 'svelte';
 
 let { onOpenPresets, saveGradient = null } = $props();

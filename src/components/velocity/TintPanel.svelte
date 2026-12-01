@@ -2,7 +2,7 @@
 <!-- handles tint swatch picking, tint slider and tint fade -->
 <script>
 import { editor } from '../../stores/velocity.svelte.js';
-import { toHex } from '../../lib/aerolux/palette.js';
+import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 
 const tintColour = $derived(
