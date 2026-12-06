@@ -2,9 +2,11 @@ name: 'Aerolux 2.0.0-alpha.7'
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+  # push:
+    # branches:
+      # - main
+
+# uncomment to build
 
 jobs:
   publish-tauri:
