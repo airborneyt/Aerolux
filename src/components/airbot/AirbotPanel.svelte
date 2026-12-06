@@ -1,14 +1,14 @@
+<!-- src/components/airbot/AirbotPanel.svelte -->
 <script>
 import { onMount } from 'svelte';
-import { airbotView, airbot, airbotReady, connectLocal, measureSpeed, autoConnectExternal } from '../../stores/airbot.svelte.js';
+import { airbotView, airbot, airbotReady, connectLocal, measureSpeed, autoConnectExternal } from '../../stores/airbot/airbot.svelte.js';
 import { statusPill, primaryAction, clampPanelHeight, clampLimit, overrideWarning, clampPillPosition } from '../../lib/aerolux/airbot/airbotViewModel.js';
+import { hasResultFor } from '../../lib/aerolux/airbot/layoutPlan.js';
 import { orbStatusFor } from '../../lib/aerolux/airbot/airbotOrbStatus.js';
 import { currentInstances } from '../../stores/kinetic.svelte.js';
 import AirbotOrb from './AirbotOrb.svelte';
 import AirbotServerControls from './AirbotServerControls.svelte';
-import AirbotCandidateRow from './AirbotCandidateRow.svelte';
-import AirbotResultView from './AirbotResultView.svelte';
-import { detachAirbot, redockAirbot, closeAirbotWindow, airbotWindow, dismissAwayBar } from '../../stores/airbotWindow.svelte.js';
+import { detachAirbot, redockAirbot, closeAirbotWindow, airbotWindow, dismissAwayBar } from '../../stores/airbot/airbotWindow.svelte.js';
 import AirbotSplitView from './AirbotSplitView.svelte';
 
 let { mode = 'dock' } = $props();
@@ -24,6 +24,8 @@ const PLACEHOLDERS = {
 let goal = $state('');
 let count = $state(3);
 let height = $state(300);
+let userResized = false;
+let autoExpanded = false;
 
 let dockEl = $state(null);
 let pillPos = $state(null);
@@ -69,19 +71,16 @@ let doneFlash = $state(false);
 let limits = $state({ maxTurns: 12, maxBranchesPerFork: 3, maxTotalEvaluations: 24, noProgressPatience: 2 });
 let explore = $state(true);
 let showAdvanced = $state(false);
-let replayPaused = $state(false);
 
 const v = $derived(airbotView.value);
+const gatedOptions = $derived(v?.effortOptions?.filter(o => !o.enabled && o.canOverride) ?? []);
 
-// Shown under the effort row whenever Fix or Autonomous is gated (spec 3.6, 21).
 const effortHint = $derived.by(() => {
-    const gated = v.effortOptions.filter(o => !o.enabled && o.canOverride);
-    if (!gated.length) return null;
-    if (!airbotReady()) return 'Fix and Autonomous check this machine when the Airbot model connects.';
-    return gated.map(o => `${o.label}: ${o.reason}`).join(' ');
+    if (!gatedOptions.length) return null;
+    if (!airbotReady()) return 'Fix checks this machine when the Airbot model connects.';
+    return gatedOptions.map(o => `${o.label}: ${o.reason}`).join(' ');
 });
 
-// The override is a deliberate, warned choice. The checkbox reverts if the warning is declined.
 function onOverride(o, e) {
     const on = e.currentTarget.checked;
     if (on && !window.confirm(overrideWarning(o.effort))) {
@@ -116,6 +115,17 @@ $effect(() => {
     }
 });
 
+$effect(() => {
+    const result = hasResultFor(v);
+    if (!userResized && result && !autoExpanded) {
+        height = clampPanelHeight(Math.min(440, Math.max(360, Math.round(window.innerHeight * 0.58))));
+        autoExpanded = true;
+    } else if (!userResized && !result && autoExpanded) {
+        height = 300;
+        autoExpanded = false;
+    }
+});
+
 onMount(() => {
     autoConnectExternal();
     const sync = () => { isLight = document.body.classList.contains('light'); };
@@ -135,11 +145,18 @@ async function run() {
 }
 
 function startResize(e) {
+    userResized = true;
     const startY = e.clientY, startH = height;
     const move = ev => { height = clampPanelHeight(startH - (ev.clientY - startY)); };
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+}
+function nudgeHeight(e) {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    userResized = true;
+    height = clampPanelHeight(height + (e.key === 'ArrowUp' ? 16 : -16));
 }
 </script>
 
@@ -157,64 +174,91 @@ function startResize(e) {
     {#if v.collapsed && mode === 'dock'}
         <button class="ap-pill" onclick={expandPill} aria-label="Expand Airbot">
             <AirbotOrb status={orbShown} size={56} {waiting} {impulses} light={isLight} />
-            <span class="ap-pill-text">Airbot · {headline}</span>
-            <span class="ap-chevron" aria-hidden="true">▴</span>
+            <span class="ap-pill-text"><strong>Airbot</strong><span class="ap-pill-state">· {headline}</span></span>
+            <span class="ap-chevron" aria-hidden="true">▲</span>
         </button>
     {:else}
         <header class="ap-head">
-            <AirbotOrb status={orbShown} size={32} {waiting} {impulses} light={isLight} />
-            <span class="ap-title">Airbot</span>
-            <div class="ap-efforts" role="radiogroup" aria-label="Effort">
+            <div class="ap-ident">
+                <AirbotOrb status={orbShown} size={32} {waiting} {impulses} light={isLight} />
+                <div class="ap-ident-text">
+                    <span class="ap-title">Airbot</span>
+                    <span class="ap-status" role="status">
+                        <span class="ap-dot tone-{pill.tone}" aria-hidden="true"></span>
+                        <span class="ap-status-text">{headline}</span>
+                    </span>
+                </div>
+            </div>
+
+            <div class="ap-modes" role="radiogroup" aria-label="Effort">
                 {#each v.effortOptions as o (o.effort)}
-                    <button class="ap-effort" class:on={v.mode === o.effort} role="radio" aria-checked={v.mode === o.effort}
+                    <button class="ap-mode" class:on={v.mode === o.effort} role="radio" aria-checked={v.mode === o.effort}
                         disabled={!o.enabled} title={o.reason ?? o.label} onclick={() => airbot().setMode(o.effort)}>{o.label}</button>
-                    {#if o.canOverride && !o.enabled}
-                        <label class="ap-override"><input type="checkbox" onchange={e => onOverride(o, e)} /> Override</label>
-                    {/if}
                 {/each}
             </div>
-            <span class="ap-status tone-{pill.tone}" role="status">{headline}</span>
-            {#if mode === 'dock'}
-              <button class="ap-icon" onclick={detachAirbot} aria-label="Open in its own window" title="Open in its own window">⧉</button>
-              <button class="ap-icon" onclick={() => airbot().setCollapsed(true)} aria-label="Collapse">▾</button>
-            {/if}
-            <button class="ap-icon" onclick={mode === 'window' ? closeAirbotWindow : () => airbot().close()} aria-label={mode === 'window' ? 'Close window' : 'Close'}>✕</button>
+
+            <div class="ap-head-actions">
+                {#if mode === 'dock'}
+                    <button class="al-icon-btn ap-icon" onclick={detachAirbot} aria-label="Open in its own window" title="Open in its own window">⧉</button>
+                    <button class="al-icon-btn ap-icon" onclick={() => airbot().setCollapsed(true)} aria-label="Collapse" title="Collapse">▼</button>
+                {/if}
+                <button class="al-icon-btn ap-icon" onclick={mode === 'window' ? closeAirbotWindow : () => airbot().close()} aria-label={mode === 'window' ? 'Close window' : 'Close'} title={mode === 'window' ? 'Close window' : 'Close'}>✕</button>
+            </div>
         </header>
-        <AirbotServerControls compact />
 
-        <div class="ap-prompt">
-            <input class="ap-input" bind:value={goal} placeholder={PLACEHOLDERS[v.mode]} aria-label="Goal" />
-            {#if v.mode === 'ideate'}
-                <input class="ap-count" type="number" min="1" max="8" bind:value={count} aria-label="Candidates" />
-            {/if}
-            <button class="ap-go {action.kind === 'stop' ? 'stop' : ''}" disabled={!action.enabled} onclick={run}>{action.label}</button>
-        </div>
+        <div class="ap-body">
+            <AirbotServerControls compact />
 
-        {#if v.mode === 'autonomous'}
-            <div class="ap-limits">
-                <label>Turns <input class="ap-count" type="number" min="1" max="24" bind:value={limits.maxTurns} /></label>
-                <label>Branches <input class="ap-count" type="number" min="1" max="3" bind:value={limits.maxBranchesPerFork} /></label>
-                <label>Evaluations <input class="ap-count" type="number" min="1" max="48" bind:value={limits.maxTotalEvaluations} /></label>
-                <label class="ap-check"><input type="checkbox" bind:checked={explore} /> Explored alternatives</label>
-                <button class="ap-link" onclick={() => (showAdvanced = !showAdvanced)}>{showAdvanced ? 'Hide advanced' : 'Advanced'}</button>
-                {#if showAdvanced}
-                    <label>No-progress patience <input class="ap-count" type="number" min="1" max="5" bind:value={limits.noProgressPatience} /></label>
+            <div class="ap-compose">
+                <div class="ap-prompt">
+                    <input class="ap-input" bind:value={goal} placeholder={PLACEHOLDERS[v.mode]} aria-label="Goal" />
+                    {#if v.mode === 'ideate'}
+                        <label class="ap-count-field">
+                            <span class="ap-count-label">Candidates</span>
+                            <input class="ap-count" type="number" min="1" max="8" bind:value={count} aria-label="Number of candidates" />
+                        </label>
+                    {/if}
+                    <button class="ap-go {action.kind === 'stop' ? 'stop' : ''}" disabled={!action.enabled} onclick={run}>{action.label}</button>
+                </div>
+
+                {#if v.mode === 'autonomous'}
+                    <div class="ap-limits">
+                        <label class="ap-limit"><span>Turns</span><input class="al-num-input ap-num" type="number" min="1" max="24" bind:value={limits.maxTurns} aria-label="Maximum turns" /></label>
+                        <label class="ap-limit"><span>Branches</span><input class="al-num-input ap-num" type="number" min="1" max="3" bind:value={limits.maxBranchesPerFork} aria-label="Maximum branches per fork" /></label>
+                        <label class="ap-limit"><span>Evaluations</span><input class="al-num-input ap-num" type="number" min="1" max="48" bind:value={limits.maxTotalEvaluations} aria-label="Maximum total evaluations" /></label>
+                        <label class="al-checkbox-label ap-check"><input type="checkbox" bind:checked={explore} /> Explore alternatives</label>
+                        <button class="ap-link" onclick={() => (showAdvanced = !showAdvanced)}>{showAdvanced ? 'Hide advanced' : 'Advanced'}</button>
+                        {#if showAdvanced}
+                            <label class="ap-limit"><span>No-progress patience</span><input class="al-num-input ap-num" type="number" min="1" max="5" bind:value={limits.noProgressPatience} aria-label="No-progress patience" /></label>
+                        {/if}
+                    </div>
+                {/if}
+
+                {#if v.message || effortHint || v.warning}
+                    <div class="ap-notices">
+                        {#if v.message}<p class="ap-msg" role="status">{v.message}</p>{/if}
+                        {#if effortHint}
+                            <p class="ap-hint">
+                                <span>{effortHint}</span>
+                                {#if airbotReady() && mode === 'dock'}<button class="ap-link" onclick={speedCheck}>Check speed</button>{/if}
+                                {#each gatedOptions as o (o.effort)}
+                                    <label class="ap-override"><input type="checkbox" onchange={e => onOverride(o, e)} /> Override</label>
+                                {/each}
+                            </p>
+                        {/if}
+                        {#if v.warning}<p class="ap-warn">{v.warning}</p>{/if}
+                    </div>
                 {/if}
             </div>
+
+            <div class="ap-work"><AirbotSplitView /></div>
+        </div>
+
+        {#if mode === 'dock'}
+            <div class="ap-resize" role="separator" aria-orientation="horizontal" aria-label="Resize Airbot panel"
+                aria-valuenow={height} aria-valuemin={160} aria-valuemax={520} tabindex="0"
+                onpointerdown={startResize} onkeydown={nudgeHeight}><span></span></div>
         {/if}
-
-        {#if v.message}<p class="ap-msg" role="status">{v.message}</p>{/if}
-        {#if effortHint}
-            <p class="ap-hint">
-                {effortHint}
-                {#if airbotReady() && mode === 'dock'}<button class="ap-link" onclick={speedCheck}>Check speed</button>{/if}
-            </p>
-        {/if}
-        {#if v.warning}<p class="ap-warn">{v.warning}</p>{/if}
-
-        <AirbotSplitView />
-
-        <div class="ap-resize" role="separator" aria-orientation="horizontal" onpointerdown={startResize}></div>
     {/if}
 </section>
 {/if}
@@ -228,8 +272,7 @@ function startResize(e) {
     z-index: 30;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px 16px 12px;
+    padding: 12px 14px;
     border-radius: var(--radius-xl);
     background: var(--color-glass-modal);
     border: 1px solid var(--color-border-bright);
@@ -249,17 +292,41 @@ function startResize(e) {
 .ap-dock > * { position: relative; }
 .ap-dock.ap-collapsed {
     left: auto;
-    padding: 4px 16px 4px 4px;
+    padding: 4px 12px 4px 4px;
     border-radius: var(--radius-full);
 }
 .ap-dock.ap-collapsed { cursor: grab; touch-action: none; }
 .ap-dock.ap-collapsed:active { cursor: grabbing; }
 .ap-dock.ap-window { position: fixed; inset: 0; height: auto; border-radius: 0; border: 0; box-shadow: none; }
-.ap-away { position: absolute; right: 16px; bottom: 16px; z-index: 20; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 4px 0 10px; border: 1px solid var(--color-border-bright); border-radius: var(--radius-full); background: var(--color-glass-header); backdrop-filter: blur(8px); font-size: 11px; color: var(--color-text-secondary); }
-.ap-away-x { width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--color-text-dim); font-size: 10px; cursor: pointer; }
+
+.ap-away {
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 28px;
+    padding: 0 5px 0 12px;
+    border: 1px solid var(--color-border-bright);
+    border-radius: var(--radius-full);
+    background: var(--color-glass-header);
+    backdrop-filter: blur(8px);
+    font-size: 11px;
+    color: var(--color-text-secondary);
+}
+.ap-away-x {
+    width: 20px; height: 20px;
+    display: flex; align-items: center; justify-content: center;
+    border: 0; border-radius: var(--radius-full);
+    background: transparent; color: var(--color-text-secondary);
+    font-size: 10px; cursor: pointer;
+}
 .ap-away-x:hover { background: var(--color-surface-2); color: var(--color-text); }
 :global(body.no-transparency) .ap-dock { background: var(--color-bg-solid); backdrop-filter: none; -webkit-backdrop-filter: none; }
 
+/* collapsed pill */
 .ap-pill {
     display: flex;
     align-items: center;
@@ -270,47 +337,90 @@ function startResize(e) {
     font: inherit;
     cursor: pointer;
     padding: 0;
+    min-width: 0;
 }
-.ap-pill-text { font-size: 13px; font-weight: 600; white-space: nowrap; }
-.ap-chevron { color: var(--color-text-dim); font-size: 11px; }
-
-.ap-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ap-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-.ap-efforts { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
-.ap-effort {
-    padding: 4px 12px;
-    border-radius: var(--radius-full);
-    border: 1px solid var(--color-border-bright);
-    background: var(--color-surface-1);
-    color: var(--color-text-secondary);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-    transition: background var(--duration-fast) var(--ease-smooth), border-color var(--duration-fast) var(--ease-smooth);
-}
-.ap-effort:hover:not(:disabled) { background: var(--color-surface-2); color: var(--color-text); }
-.ap-effort.on { background: var(--color-accent-subtle); border-color: var(--color-accent-border); color: var(--color-accent-text); }
-.ap-effort:disabled { opacity: 0.4; cursor: not-allowed; }
-.ap-override { font-size: 11px; color: var(--color-warning); }
-.ap-status { margin-left: auto; font-size: 12px; color: var(--color-text-secondary); }
-
-.ap-icon {
-    width: 28px; height: 28px;
+.ap-pill-text { display: flex; align-items: baseline; gap: 5px; font-size: 13px; min-width: 0; }
+.ap-pill-text strong { font-weight: 600; white-space: nowrap; }
+.ap-pill-state { color: var(--color-text-secondary); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-chevron {
     display: inline-flex; align-items: center; justify-content: center;
-    border-radius: var(--radius-sm);
+    width: 24px; height: 24px; flex: none;
+    border-radius: var(--radius-full);
+    color: var(--color-text-secondary);
+    font-size: 10px;
+    transition: background var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth);
+}
+.ap-pill:hover .ap-chevron { background: var(--color-surface-2); color: var(--color-text); }
+
+/* header */
+.ap-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    min-height: 34px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--color-border);
+}
+.ap-ident { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.ap-ident-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ap-title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; }
+.ap-status { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11px; line-height: 1.2; color: var(--color-text-secondary); }
+.ap-status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30ch; }
+.ap-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--color-text-dim); }
+.ap-dot.tone-ok { background: var(--color-success); }
+.ap-dot.tone-warn { background: var(--color-warning); }
+.ap-dot.tone-error { background: var(--color-danger); }
+.ap-dot.tone-busy { background: var(--color-accent); }
+.ap-dot.tone-idle { background: var(--color-text-dim); }
+
+.ap-modes {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius-full);
+    background: var(--color-surface-0);
     border: 1px solid var(--color-border);
-    background: var(--color-surface-1);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+.ap-mode {
+    height: 24px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-full);
+    background: transparent;
     color: var(--color-text-secondary);
     font: inherit;
+    font-size: 11px;
+    font-weight: 500;
     cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--duration-fast) var(--ease-smooth), border-color var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth);
 }
-.ap-icon:hover { background: var(--color-surface-2); color: var(--color-text); }
+.ap-mode:hover:not(:disabled):not(.on) { background: var(--color-surface-1); color: var(--color-text); }
+.ap-mode.on {
+    background: var(--color-surface-2);
+    border-color: var(--color-border-bright);
+    color: var(--color-text);
+    font-weight: 600;
+    box-shadow: var(--shadow-btn);
+}
+.ap-mode:disabled { opacity: 0.35; cursor: not-allowed; }
 
-.ap-prompt { display: flex; gap: 8px; align-items: center; }
+.ap-head-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.ap-icon { font-size: 12px; line-height: 1; }
+
+/* body */
+.ap-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
+.ap-compose { flex: none; display: flex; flex-direction: column; gap: 8px; }
+
+.ap-prompt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ap-input {
-    flex: 1;
-    height: 36px;
-    padding: 0 12px;
+    flex: 1 1 240px;
+    min-width: 0;
+    height: 34px;
+    padding: 0 14px;
     border-radius: var(--radius-full);
     border: 1px solid var(--color-border-input);
     background: var(--color-surface-0);
@@ -319,20 +429,41 @@ function startResize(e) {
     font-size: 13px;
     box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.15);
 }
-.ap-count {
-    width: 56px;
-    height: 36px;
-    padding: 0 8px;
+.ap-input::placeholder { color: var(--color-text-secondary); }
+.ap-input:focus {
+    border-color: var(--color-accent);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.15), 0 0 0 3px var(--color-accent-glow);
+    outline: none;
+}
+
+.ap-count-field {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 12px;
     border-radius: var(--radius-full);
     border: 1px solid var(--color-border-input);
     background: var(--color-surface-0);
+}
+.ap-count-field:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-glow); }
+.ap-count-label { font-size: 11px; color: var(--color-text-secondary); white-space: nowrap; }
+.ap-count {
+    width: 32px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: var(--color-text);
     font: inherit;
     font-family: 'Syne', monospace;
+    font-size: 12px;
     text-align: center;
+    outline: none;
 }
+
 .ap-go {
-    height: 36px;
+    height: 34px;
     padding: 0 18px;
     border-radius: var(--radius-full);
     border: 1px solid var(--color-accent-border);
@@ -342,59 +473,70 @@ function startResize(e) {
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    transition: box-shadow var(--duration-fast) var(--ease-smooth);
+    transition: box-shadow var(--duration-fast) var(--ease-smooth), transform var(--duration-fast) var(--ease-smooth);
 }
 .ap-go:hover:not(:disabled) { box-shadow: var(--glow-accent); }
+.ap-go:active:not(:disabled) { transform: scale(0.98); }
 .ap-go.stop { background: var(--color-danger-subtle); border-color: var(--color-danger-border); color: var(--color-danger); }
 .ap-go:disabled { opacity: 0.4; cursor: not-allowed; }
 
+.ap-limits { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.ap-limit { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--color-text-secondary); }
+.ap-num { width: 50px; height: 28px; }
+.ap-check { font-size: 11px; gap: 6px; }
+.ap-check input[type="checkbox"] { width: 13px; height: 13px; }
+
+.ap-link {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    font-size: 11px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.ap-link:hover { color: var(--color-text); }
+
+.ap-notices { display: flex; flex-direction: column; gap: 5px; }
+.ap-msg, .ap-hint, .ap-warn { margin: 0; font-size: 11px; line-height: 1.5; }
+.ap-msg, .ap-hint { color: var(--color-text-secondary); }
+.ap-hint { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ap-warn { color: var(--color-warning); }
+.ap-override { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--color-warning); cursor: pointer; }
+.ap-override input[type="checkbox"] { width: 13px; height: 13px; accent-color: var(--color-warning); }
+
+.ap-work { flex: 1; min-height: 0; display: flex; }
+.ap-work > :global(*) { flex: 1; min-height: 0; }
+
 .ap-input:focus-visible, .ap-count:focus-visible, .ap-go:focus-visible,
-.ap-effort:focus-visible, .ap-icon:focus-visible, .ap-pill:focus-visible, .ap-log summary:focus-visible {
+.ap-mode:focus-visible, .ap-pill:focus-visible, .ap-link:focus-visible, .ap-override:focus-within {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
 }
-.ap-input:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-glow); outline: none; }
 
-.ap-limits { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--color-text-secondary); }
-.ap-limits label { display: inline-flex; align-items: center; gap: 6px; }
-.ap-check { cursor: pointer; }
-.ap-link { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; color: var(--color-accent-text); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.ap-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.ap-msg { font-size: 12px; color: var(--color-text-secondary); margin: 0; }
-.ap-hint { font-size: 12px; color: var(--color-text-secondary); margin: 0; }
-.ap-link { font: inherit; font-size: 12px; color: var(--color-accent-text); background: none; border: none; padding: 0 0 0 6px; cursor: pointer; text-decoration: underline; }
-.ap-link:focus-visible { outline: 2px solid var(--color-accent-border); outline-offset: 2px; border-radius: 2px; }
-.ap-warn { font-size: 12px; color: var(--color-warning); margin: 0; }
-.ap-body { flex: 1; min-height: 0; overflow: auto; }
-
-.ap-log { font-size: 11px; color: var(--color-text-dim); }
-.ap-count-pill {
-    font-family: 'Syne', monospace;
-    font-size: 10px;
-    padding: 1px 6px;
+/* resize grip */
+.ap-resize {
+    position: absolute;
+    left: 0; right: 0; top: 0;
+    height: 8px;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 3px;
+    cursor: ns-resize;
+    z-index: 2;
+}
+.ap-resize span {
+    width: 34px;
+    height: 3px;
     border-radius: var(--radius-full);
-    background: var(--color-surface-2);
+    background: var(--color-border-bright);
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-smooth), background var(--duration-fast) var(--ease-smooth);
 }
-.ap-time { font-family: 'Syne', monospace; }
-.ap-dot { font-size: 8px; }
-.ap-text {
-    width: 100%;
-    white-space: pre-wrap;
-    font-family: inherit;
-    font-size: 11px;
-    color: var(--color-text-secondary);
-    margin: 4px 0 6px;
-    padding: 8px 10px;
-    border-radius: var(--radius-md);
-    background: var(--color-surface-0);
-    border: 1px solid var(--color-border);
-}
-
-.tone-ok { color: var(--color-success); }
-.tone-warn { color: var(--color-warning); }
-.tone-error { color: var(--color-danger); }
-.tone-busy { color: var(--color-accent-text); }
-.tone-idle { color: var(--color-text-dim); }
-
-.ap-resize { position: absolute; left: 0; right: 0; top: 0; height: 6px; cursor: ns-resize; }
+.ap-dock:hover .ap-resize span, .ap-resize:focus-visible span { opacity: 1; }
+.ap-resize:hover span { background: var(--color-accent-border); opacity: 1; }
+.ap-resize:focus-visible { outline: none; }
 </style>

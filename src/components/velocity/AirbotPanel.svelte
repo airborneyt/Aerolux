@@ -14,7 +14,7 @@ import { readFile }           from '@tauri-apps/plugin-fs';
 import { editor }             from '../../stores/velocity.svelte.js';
 import { pushUndo }           from '../../stores/velocityActions.svelte.js';
 import { llamaServer, setLlamaStatus, initLlamaServerStore } from '../../stores/llama-server.svelte.js';
-import { aiRuntime, refreshAiRuntime, runtimeReady, externalGenerate } from '../../stores/aiRuntime.svelte.js';
+import { aiRuntime, refreshAiRuntime, runtimeReady, externalGenerate } from '../../stores/airbot/aiRuntime.svelte.js';
 
 import { toHex }              from '../../lib/aerolux/velocity/palette.js';
 import { showToast }          from '../../lib/aerolux/toast.js';

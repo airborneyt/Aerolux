@@ -1,13 +1,12 @@
 <!-- src/components/airbot/AirbotServerControls.svelte -->
-<!-- Set up, start, stop and delete the local Airbot server and model. Shown only for the local provider. -->
 <script>
 import { onMount } from 'svelte';
 import { llamaServer } from '../../stores/llama-server.svelte.js';
-import { aiRuntime } from '../../stores/aiRuntime.svelte.js';
+import { aiRuntime } from '../../stores/airbot/aiRuntime.svelte.js';
 import {
     airbotServer, initAirbotServer, refreshAirbotInstall, setupAirbotModel,
     startAirbotServer, stopAirbotServer, deleteAirbotModel,
-} from '../../stores/airbotServer.svelte.js';
+} from '../../stores/airbot/airbotServer.svelte.js';
 
 let { compact = false } = $props();
 
@@ -36,13 +35,13 @@ const tone = $derived(
 );
 
 function onDelete() {
-    if (!window.confirm('Delete the Airbot model files? You will need to download them again.')) return;
+    if (!window.confirm('Are you sure you want to delete the Airbot model files? You will need to download them again.')) return;
     deleteAirbotModel();
 }
 </script>
 
 {#if aiRuntime.provider === 'local'}
-<div class="asc" class:compact>
+<div class="asc" class:compact aria-label="Local Airbot model">
     <span class="asc-status"><span class="al-status-dot {tone}"></span>{label}</span>
     <div class="asc-actions">
         {#if !airbotServer.installed}
@@ -60,8 +59,25 @@ function onDelete() {
 {/if}
 
 <style>
-.asc { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 0; }
-.asc.compact { padding: 4px 0; }
-.asc-status { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-text-secondary); }
-.asc-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.asc {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    flex-wrap: wrap;
+    padding: 5px 8px 5px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-0);
+}
+.asc.compact { padding: 4px 6px 4px 9px; }
+.asc-status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--color-text-secondary);
+}
+.asc-actions { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
 </style>

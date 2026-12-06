@@ -1,5 +1,6 @@
+<!-- src/components/airbot/AirbotSplitView.svelte -->
 <script>
-import { airbotView, airbot } from '../../stores/airbot.svelte.js';
+import { airbotView, airbot } from '../../stores/airbot/airbot.svelte.js';
 import { splitRatioFor, clampSplit, activityCollapsedFor, hasResultFor } from '../../lib/aerolux/airbot/layoutPlan.js';
 import AirbotCandidateRow from './AirbotCandidateRow.svelte';
 import AirbotResultView from './AirbotResultView.svelte';
@@ -16,12 +17,26 @@ let replayPaused = $state(false);
 const ratio = $derived(clampSplit(userRatio ?? splitRatioFor(v)));
 const collapsed = $derived(activityCollapsedFor(v, reopened));
 const hasResult = $derived(hasResultFor(v));
-const hasSummary = $derived((v.summaries?.length ?? 0) > 0);
+const hasSummary = $derived((v?.summaries?.length ?? 0) > 0);
+const hasActivity = $derived(!!v && (v.running || (v.activity?.length ?? 0) > 0 || !!v.liveThinking));
+const hasWork = $derived(hasActivity || hasResult);
+const leftStyle = $derived(collapsed ? 'flex: 1 1 0' : `flex: 0 0 ${ratio * 100}%`);
+
+const EMPTY = {
+    advise: { title: 'Ask about this graph', hint: 'Advise reads the graph and answers. It never changes anything.' },
+    ideate: { title: 'Explore a look', hint: 'Describe a look above, then generate a set of candidates to compare here.' },
+    fix: { title: 'Check the graph', hint: 'Run Fix to find problems and propose repairs, or describe one above.' },
+    autonomous: { title: 'Set a goal', hint: 'Autonomous works on a copy. You load the result when it is done.' },
+};
+const empty = $derived(EMPTY[v?.mode] ?? EMPTY.advise);
+const leftTitle = $derived(v?.mode === 'ideate' ? 'Candidates' : v?.mode === 'fix' ? 'Fix' : v?.mode === 'autonomous' ? 'Run' : 'Answer');
+const leftMeta = $derived(v?.mode === 'ideate' ? `${v.candidates?.length ?? 0}` : '');
+const activeTab = $derived(tab === 'summary' && hasSummary ? 'summary' : 'activity');
 
 // A run starting or finishing returns the splitter to its default and reopens the activity log.
-$effect(() => { void v.running; userRatio = null; });
-$effect(() => { if (v.running) reopened = false; });
-$effect(() => { void v.activity?.length; void v.liveThinking; if (logEl) logEl.scrollTop = logEl.scrollHeight; });
+$effect(() => { void v?.running; userRatio = null; });
+$effect(() => { if (v?.running) reopened = false; });
+$effect(() => { void v?.activity?.length; void v?.liveThinking; if (logEl) logEl.scrollTop = logEl.scrollHeight; });
 
 function startSplit(e) {
     if (!root) return;
@@ -35,39 +50,64 @@ function startSplit(e) {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
 }
+function nudgeSplit(e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const step = e.shiftKey ? 0.1 : 0.04;
+    userRatio = clampSplit((userRatio ?? ratio) + (e.key === 'ArrowRight' ? step : -step));
+}
 </script>
 
-<div class="sv" bind:this={root}>
-    <div class="sv-left" style="flex: {collapsed ? 1 : ratio} 1 0">
-        {#if v.mode === 'ideate'}
-            {#if v.candidates.length}
-                <div class="sv-bar"><button class="sv-link" onclick={() => (replayPaused = !replayPaused)}>{replayPaused ? 'Play previews' : 'Pause previews'}</button></div>
-            {/if}
-            <AirbotCandidateRow paused={replayPaused} />
-        {:else}
-            <AirbotResultView />
-        {/if}
+{#if !hasWork}
+    <div class="sv-empty">
+        <h4>{empty.title}</h4>
+        <p>{empty.hint}</p>
     </div>
+{:else}
+<div class="sv" bind:this={root}>
+    <section class="sv-pane sv-left" style={leftStyle} aria-label={leftTitle}>
+        <header class="sv-head">
+            <span class="sv-title">{leftTitle}</span>
+            {#if v.mode === 'ideate'}
+                {#if v.candidates.length}<span class="sv-count">{leftMeta}</span>{/if}
+                {#if v.candidates.length}
+                    <button class="sv-action" onclick={() => (replayPaused = !replayPaused)}>{replayPaused ? 'Play previews' : 'Pause previews'}</button>
+                {/if}
+            {/if}
+        </header>
+        <div class="sv-body">
+            {#if v.mode === 'ideate'}
+                <AirbotCandidateRow paused={replayPaused} compact />
+            {:else}
+                <AirbotResultView />
+            {/if}
+        </div>
+    </section>
 
-    {#if !collapsed}
-        <div class="sv-split" role="separator" aria-orientation="vertical" onpointerdown={startSplit}></div>
-    {/if}
+    {#if collapsed}
+        <aside class="sv-strip">
+            <button class="sv-reopen" onclick={() => (reopened = true)} aria-label="Show the activity log">Activity ▶</button>
+        </aside>
+    {:else}
+        <div class="sv-split" role="separator" aria-orientation="vertical" aria-label="Resize result and activity"
+            aria-valuenow={Math.round(ratio * 100)} aria-valuemin={25} aria-valuemax={75} tabindex="0"
+            onpointerdown={startSplit} onkeydown={nudgeSplit}></div>
 
-    <aside class="sv-right" class:sv-strip={collapsed}>
-        {#if collapsed}
-            <button class="sv-reopen" onclick={() => (reopened = true)} aria-label="Show the activity log">Activity ▸</button>
-        {:else}
-            <div class="sv-tabs" role="tablist">
-                <button class="sv-tab {tab === 'activity' ? 'on' : ''}" role="tab" onclick={() => (tab = 'activity')}>
-                    Activity <span class="sv-count">{v.activity.length}</span>
-                </button>
-                <button class="sv-tab {tab === 'summary' ? 'on' : ''}" role="tab" disabled={!hasSummary} onclick={() => (tab = 'summary')}>Summary</button>
+        <aside class="sv-right" aria-label="Activity and summary">
+            <div class="sv-head sv-head-tabs">
+                <div class="sv-tabs" role="tablist" aria-label="Run details">
+                    <button class="sv-tab {activeTab === 'activity' ? 'on' : ''}" role="tab" aria-selected={activeTab === 'activity'} onclick={() => (tab = 'activity')}>
+                        Activity <span class="sv-count">{v.activity.length}</span>
+                    </button>
+                    <button class="sv-tab {activeTab === 'summary' ? 'on' : ''}" role="tab" aria-selected={activeTab === 'summary'}
+                        disabled={!hasSummary} title={hasSummary ? 'What this run changes' : 'No changes yet'} onclick={() => (tab = 'summary')}>Summary</button>
+                </div>
                 {#if !v.running && hasResult}
-                    <button class="sv-collapse" onclick={() => (reopened = false)} aria-label="Collapse the activity log">▾</button>
+                    <button class="sv-collapse" onclick={() => (reopened = false)} aria-label="Hide the activity log" title="Hide activity">›</button>
                 {/if}
             </div>
 
-            {#if tab === 'activity' || !hasSummary}
+            {#if activeTab === 'activity'}
                 <div class="sv-log" bind:this={logEl}>
                     {#if v.liveThinking}
                         <div class="sv-think">
@@ -75,54 +115,221 @@ function startSplit(e) {
                             <pre>{v.liveThinking}</pre>
                         </div>
                     {/if}
-                    <ol>
-                        {#each v.activity as a (a.id)}
-                            <li>
-                                <span class="sv-dot tone-{a.tone}" aria-hidden="true">●</span>
-                                <span class="sv-time">{a.time}</span>
-                                <span>{a.label}</span>
-                                {#if a.detail}<em>{a.detail}</em>{/if}
-                                {#if a.text}<pre class="sv-text">{a.text}</pre>{/if}
-                            </li>
-                        {/each}
-                    </ol>
+                    {#if v.activity.length}
+                        <ol>
+                            {#each v.activity as a (a.id)}
+                                <li>
+                                    <span class="sv-dot tone-{a.tone}" aria-hidden="true">●</span>
+                                    <span class="sv-time">{a.time}</span>
+                                    <span>{a.label}</span>
+                                    {#if a.detail}<em>{a.detail}</em>{/if}
+                                    {#if a.text}<pre class="sv-text">{a.text}</pre>{/if}
+                                </li>
+                            {/each}
+                        </ol>
+                    {:else if !v.liveThinking}
+                        <p class="sv-empty-line">No activity yet. Airbot's steps will appear here as it works.</p>
+                    {/if}
                 </div>
             {:else}
                 <div class="sv-summary"><AirbotChangeSummary summaries={v.summaries} /></div>
             {/if}
-        {/if}
-    </aside>
+        </aside>
+    {/if}
 </div>
+{/if}
 
 <style>
+.sv-empty {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 20px;
+    text-align: center;
+}
+.sv-empty h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--color-text); letter-spacing: -0.005em; }
+.sv-empty p { margin: 0; max-width: 46ch; font-size: 11px; line-height: 1.55; color: var(--color-text-secondary); }
+
 .sv { display: flex; height: 100%; min-height: 0; min-width: 0; }
-.sv-left { min-width: 0; min-height: 0; overflow: auto; padding-right: 4px; }
-.sv-bar { margin-bottom: 4px; }
-.sv-link { background: none; border: 0; padding: 0; color: var(--color-text-dim); font: inherit; font-size: 11px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.sv-split { flex: 0 0 6px; margin: 0 4px; cursor: col-resize; position: relative; }
-.sv-split::after { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; border-radius: 2px; background: var(--color-border-bright); }
-.sv-split:hover::after { background: var(--color-accent-border); }
-.sv-right { flex: 0 0 42%; min-width: 180px; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--color-border); padding-left: 10px; }
-.sv-right.sv-strip { flex: 0 0 34px; min-width: 34px; padding: 0; border-left: 0; align-items: center; }
-.sv-reopen { writing-mode: vertical-rl; height: 100%; background: none; border: 0; color: var(--color-text-dim); font: inherit; font-size: 11px; cursor: pointer; }
-.sv-reopen:hover { color: var(--color-text); }
-.sv-tabs { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
-.sv-tab { height: 24px; padding: 0 10px; border-radius: var(--radius-full); border: 1px solid var(--color-border); background: var(--color-surface-1); color: var(--color-text-secondary); font: inherit; font-size: 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-.sv-tab.on { background: var(--color-accent-subtle); border-color: var(--color-accent-border); color: var(--color-accent-text); }
-.sv-tab:disabled { opacity: 0.4; cursor: default; }
-.sv-count { font-family: 'Syne', monospace; color: var(--color-text-dim); }
-.sv-collapse { margin-left: auto; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--color-border); background: transparent; color: var(--color-text-dim); cursor: pointer; }
-.sv-log, .sv-summary { flex: 1; min-height: 0; overflow: auto; font-size: 11px; color: var(--color-text-dim); }
-.sv-log ol { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
-.sv-log li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
-.sv-log em { color: var(--color-text-secondary); font-style: normal; }
-.sv-time { font-family: 'Syne', monospace; color: var(--color-text-dim); }
-.sv-dot { color: var(--color-text-dim); }
+.sv-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.sv-left { padding-right: 2px; }
+.sv-body { flex: 1; min-height: 0; overflow: auto; }
+
+.sv-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 30px;
+    padding: 0 2px 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--color-border);
+}
+.sv-title {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--color-text-secondary);
+}
+.sv-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: var(--radius-full);
+    background: var(--color-surface-2);
+    color: var(--color-text-secondary);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+}
+.sv-action {
+    margin-left: auto;
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    font-size: 10px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.sv-action:hover { color: var(--color-text); }
+
+.sv-split { flex: 0 0 9px; position: relative; cursor: col-resize; touch-action: none; }
+.sv-split::after {
+    content: '';
+    position: absolute;
+    top: 0; bottom: 0; left: 4px;
+    width: 1px;
+    background: var(--color-border-bright);
+    transition: background var(--duration-fast) var(--ease-smooth), box-shadow var(--duration-fast) var(--ease-smooth);
+}
+.sv-split:hover::after, .sv-split:focus-visible::after { background: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent-glow); }
+.sv-split:focus-visible { outline: none; }
+
+.sv-right { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.sv-head-tabs { gap: 6px; }
+.sv-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-full);
+    background: var(--color-surface-0);
+    border: 1px solid var(--color-border);
+}
+.sv-tab {
+    height: 22px;
+    padding: 0 9px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: var(--color-text-secondary);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background var(--duration-fast) var(--ease-smooth), border-color var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth);
+}
+.sv-tab:hover:not(:disabled):not(.on) { background: var(--color-surface-1); color: var(--color-text); }
+.sv-tab.on { background: var(--color-surface-2); border-color: var(--color-border-bright); color: var(--color-text); box-shadow: var(--shadow-btn); }
+.sv-tab:disabled { opacity: 0.35; cursor: default; }
+.sv-collapse {
+    margin-left: auto;
+    width: 24px; height: 24px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: var(--radius-full);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font: inherit;
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+}
+.sv-collapse:hover { background: var(--color-surface-2); border-color: var(--color-border); color: var(--color-text); }
+
+.sv-strip { flex: 0 0 30px; display: flex; align-items: stretch; justify-content: center; }
+.sv-reopen {
+    writing-mode: vertical-rl;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    padding: 8px 0;
+    border: 0;
+    border-left: 1px solid var(--color-border);
+    background: transparent;
+    color: var(--color-text-secondary);
+    font: inherit;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+}
+.sv-reopen:hover { background: var(--color-surface-1); color: var(--color-text); }
+
+.sv-log, .sv-summary { flex: 1; min-height: 0; overflow: auto; padding-right: 2px; }
+.sv-log { font-size: 11px; color: var(--color-text-secondary); }
+.sv-log ol { list-style: none; padding: 0; margin: 0; }
+.sv-log li {
+    display: grid;
+    grid-template-columns: 7px auto minmax(0, 1fr);
+    gap: 2px 7px;
+    align-items: baseline;
+    padding: 6px 0;
+    border-top: 1px solid var(--color-border);
+}
+.sv-log li:first-child { border-top: 0; padding-top: 0; }
+.sv-log em { grid-column: 3; color: var(--color-text-secondary); font-style: normal; }
+.sv-time { font-family: 'Syne', monospace; font-size: 10px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.sv-dot { font-size: 6px; color: var(--color-text-dim); }
 .sv-dot.tone-ok { color: var(--color-success); }
 .sv-dot.tone-warn { color: var(--color-warning); }
 .sv-dot.tone-error { color: var(--color-danger); }
-.sv-text { width: 100%; margin: 0; white-space: pre-wrap; color: var(--color-text-secondary); }
-.sv-think { margin-bottom: 8px; padding: 8px 10px; border-radius: var(--radius-md); border: 1px dashed var(--color-border-bright); background: var(--color-surface-0); }
-.sv-think-label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-dim); margin-bottom: 4px; }
-.sv-think pre { margin: 0; white-space: pre-wrap; font: 11px/1.5 'Syne', monospace; color: var(--color-text-secondary); max-height: 160px; overflow: auto; }
+.sv-text {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin: 4px 0 0;
+    padding: 7px 9px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-0);
+    color: var(--color-text-secondary);
+    font: 11px/1.5 'Syne', monospace;
+}
+.sv-empty-line { margin: 8px 0; font-size: 11px; line-height: 1.5; color: var(--color-text-secondary); }
+.sv-think {
+    margin-bottom: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    border: 1px dashed var(--color-border-bright);
+    background: var(--color-surface-0);
+}
+.sv-think-label {
+    display: block;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-text-secondary);
+    margin-bottom: 4px;
+}
+.sv-think pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 'Syne', monospace; color: var(--color-text-secondary); max-height: 160px; overflow: auto; }
+
+.sv-tab:focus-visible, .sv-action:focus-visible, .sv-collapse:focus-visible, .sv-reopen:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+}
 </style>

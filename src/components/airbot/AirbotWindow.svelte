@@ -1,8 +1,9 @@
+<!-- src/components/airbot/AirbotWindow.svelte -->
 <script>
 import AirbotChatWindow from './AirbotChatWindow.svelte';
 import AirbotOrb from './AirbotOrb.svelte';
-import { airbotView, airbotReady } from '../../stores/airbot.svelte.js';
-import { windowMode, restoreAirbotWindow, fitMinimisedWindow, dragAirbotWindow } from '../../stores/airbotWindow.svelte.js';
+import { airbotView, airbotReady } from '../../stores/airbot/airbot.svelte.js';
+import { windowMode, restoreAirbotWindow, fitMinimisedWindow, dragAirbotWindow } from '../../stores/airbot/airbotWindow.svelte.js';
 import { orbStatusFor } from '../../lib/aerolux/airbot/airbotOrbStatus.js';
 import { pillHeadline } from '../../lib/aerolux/airbot/airbotViewModel.js';
 
@@ -14,7 +15,6 @@ const waiting = $derived(v?.signal?.waiting ?? false);
 const impulses = $derived(v?.signal?.impulseCount ?? 0);
 let isLight = $state(false);
 
-// Drags from anywhere on the pill except the restore chevron.
 function startPillDrag(e) {
     if (e.button !== 0 || e.target.closest('.fp-chevron')) return;
     dragAirbotWindow();
@@ -29,7 +29,6 @@ $effect(() => {
     return () => observer.disconnect();
 });
 
-// The floating window hugs the pill, as the docked pill hugs its content.
 $effect(() => {
     if (!windowMode.minimised || !pillEl) return;
     const fit = () => fitMinimisedWindow(Math.ceil(pillEl.offsetWidth), Math.ceil(pillEl.offsetHeight));
@@ -45,8 +44,8 @@ $effect(() => {
         <div class="fp" onpointerdown={startPillDrag}>
             <div class="fp-pill" bind:this={pillEl}>
                 <AirbotOrb status={orb} size={56} {waiting} {impulses} light={isLight} />
-                <span class="fp-text">Airbot · {headline}</span>
-                <button class="fp-chevron" onclick={restoreAirbotWindow} aria-label="Restore Airbot">▴</button>
+                <span class="fp-text"><strong>Airbot</strong><span class="fp-state">· {headline}</span></span>
+                <button class="fp-chevron" onclick={restoreAirbotWindow} aria-label="Restore Airbot" title="Restore Airbot">▲</button>
             </div>
         </div>
     {:else}
@@ -74,8 +73,27 @@ $effect(() => {
 }
 .fp-pill::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 46%; background: var(--catchlight); pointer-events: none; }
 .fp-pill > * { position: relative; }
-.fp-text { font-size: 13px; font-weight: 600; white-space: nowrap; }
-.fp-chevron { background: none; border: 0; padding: 0; font: inherit; font-size: 11px; color: var(--color-text-dim); cursor: pointer; }
+.fp-text { display: flex; align-items: baseline; gap: 5px; font-size: 13px; min-width: 0; }
+.fp-text strong { font-weight: 600; white-space: nowrap; }
+.fp-state { color: var(--color-text-secondary); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fp-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    flex: none;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: transparent;
+    font: inherit;
+    font-size: 10px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth);
+}
+.fp-chevron:hover { background: var(--color-surface-2); color: var(--color-text); }
 .fp-chevron:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 /* The detached window must paint nothing behind the pill, so every page-level background is cleared. */
 :global(html.airbot-window),

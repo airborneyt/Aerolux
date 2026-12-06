@@ -1,3 +1,4 @@
+<!-- src/components/airbot/AirbotOrb.svelte -->
 <script module>
 const VERT = `#version 300 es
 in vec2 aPos;
@@ -20,15 +21,14 @@ uniform vec2 uEffectDir;
 uniform vec3 uEffectP;
 uniform sampler2D uStar;
 uniform sampler2D uChev;
-const float SHAPE_RANGE = 0.2;   // matches airbotOrbShapeTex.js
+const float SHAPE_RANGE = 0.2;
 out vec4 o;
 
 float layer(vec2 q, float t, float f, float ph, float warp) {
     return 0.5 + 0.5 * sin(q.x * f + t + sin(q.y * f * 0.8 - t * 0.6 + ph) * 1.4 * warp);
 }
 
-// Colour ramp for the working gradient: blue, violet, orange, yellow. Each stop is joined
-// with a quintic curve, so the colour changes continuously with no visible seam.
+// colour ramp for the working gradient
 vec3 ramp(float t) {
     vec3 C0 = vec3(0.227, 0.522, 1.0), C1 = vec3(0.557, 0.420, 1.0);
     vec3 C2 = vec3(1.0, 0.549, 0.259), C3 = vec3(1.0, 0.820, 0.400);
@@ -41,8 +41,7 @@ vec3 ramp(float t) {
     return mix(a, b, f);
 }
 
-// One smooth scalar field from three slow layers, mapped through the ramp. There are no
-// hard thresholds, so the colours blend into one another.
+// blended colours
 vec3 composite(vec2 q, float y, float warp) {
     float t = uTime;
     float a = layer(q, t * 0.9, 2.2, 0.0, warp);
@@ -52,8 +51,7 @@ vec3 composite(vec2 q, float y, float warp) {
     return ramp(smoothstep(0.1, 0.9, f));
 }
 
-// Ellipse distance (approximate SDF). It is smooth in the radii, so blinks and drop
-// stretch never switch which axis is the short one, and the edge never kinks.
+// eye ellipse distance
 float ellipseD(vec2 v, vec2 rad, float ang) {
     float c = cos(ang), s = sin(ang);
     vec2 l = vec2(c * v.x + s * v.y, -s * v.x + c * v.y);
@@ -76,7 +74,7 @@ float sdHeart(vec2 p) {
            * sign(p.x - p.y);
 }
 
-// Distance to a curve of radius R: an upward arc (sgn 1) or a downward arc (sgn -1).
+// distance to a curve of radius R: an upward arc (sgn 1) or a downward arc (sgn -1)
 float arcD(vec2 v, float R, float sgn) {
     vec2 w = vec2(v.x, sgn * v.y);
     vec2 c0 = vec2(0.0, -0.35 * R);
@@ -89,7 +87,7 @@ float arcD(vec2 v, float R, float sgn) {
     return mix(e, ring, step(0.0, proj.y));
 }
 
-// Fill distance: dot, capsule and heart blended by their weights.
+// fill distance
 float fillD(vec2 v, vec2 rad, float rot, vec4 w) {
     float fw = w.x + w.y + w.z;
     if (fw <= 1e-4) return 1.0;
@@ -100,7 +98,7 @@ float fillD(vec2 v, vec2 rad, float rot, vec4 w) {
     return (w.x * dDot + w.y * dCap + w.z * dHeart) / fw;
 }
 
-// Stroke distance: a ring, or a happy (up) or sad (down) curve. Zero on the line itself.
+// stroke distance
 float strokeD(vec2 v, vec2 rad, vec2 arcS) {
     float m = sqrt(rad.x * rad.y);
     float dRing = abs(length(v) - m * 0.9);
@@ -115,7 +113,7 @@ float smin(float a, float b, float k) {
     return mix(b, a, h) - k * h * (1.0 - h);
 }
 
-// A soft luminous body: resting dots and merged blobs. The glow falls off around it.
+// default orb body fill
 void addFill(float d, float b, vec3 gradHere, inout vec3 inner) {
     if (b <= 0.0) return;
     float soft = 0.085 + 0.10 * uOrb;
@@ -129,7 +127,7 @@ void addFill(float d, float b, vec3 gradHere, inout vec3 inner) {
     inner = mix(inner, eyeCol, body);
 }
 
-// A glowing line: happy and sad curves, and the spiral arms. The glow follows the line.
+// glowing line stroke
 void addStroke(float d, float b, vec3 gradHere, inout vec3 inner) {
     if (b <= 0.0) return;
     float ad = abs(d);
@@ -140,7 +138,7 @@ void addStroke(float d, float b, vec3 gradHere, inout vec3 inner) {
     inner = mix(inner, lineCol, line * b);
 }
 
-// Light seen in the glass: a dim room with a softbox and a horizon.
+// "room" reflection (false environment)
 vec3 studioEnv(vec3 d) {
     vec3 room = mix(vec3(0.035, 0.04, 0.09), vec3(0.20, 0.18, 0.32), smoothstep(-0.4, 0.9, d.y));
     vec2 b = d.xy - vec2(-0.55, 0.62);
@@ -149,7 +147,7 @@ vec3 studioEnv(vec3 d) {
     return room + vec3(1.0, 0.96, 0.90) * box * 0.85 + vec3(0.6, 0.7, 1.0) * horizon;
 }
 
-// What the glass shows through itself: the backdrop, refracted, with a warm caustic.
+// glass refraction
 vec3 backdrop(vec3 d) {
     vec3 c = mix(vec3(0.03, 0.03, 0.08), vec3(0.12, 0.10, 0.22), smoothstep(-0.6, 0.8, d.y));
     // the room's softbox seen from the far side of the marble, bright and inverted
@@ -160,7 +158,7 @@ vec3 backdrop(vec3 d) {
     return c;
 }
 
-// Travelling light from the eyes. Kinds 1 to 5 and 8 are light; shapes (6, 7) are below.
+// travelling lights from the eyes
 float effectField(vec2 p, vec2 origin) {
     if (uEffect < 0.5 || (uEffect > 5.5 && uEffect < 7.5)) return 0.0;
     float E = 0.0;
@@ -202,9 +200,7 @@ float effectField(vec2 p, vec2 origin) {
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
-// Shape morph. The eyes' circle and the traced shape are both distance fields, so blending
-// the two distances morphs one into the other. uEffectP.x is the morph, 0 (eyes) to 1 (shape).
-// The shape is scaled to sit well inside the orb.
+// shape morph
 const float STAR_SCALE = 0.62;
 const float CHEVRON_SCALE = 0.70;
 const float EYE_RADIUS = 0.2;
@@ -220,7 +216,6 @@ vec4 morphFx(vec2 p, sampler2D tex, float S, bool withOutline) {
     float d = mix(e, sSil, m);
     float fill = 1.0 - smoothstep(-0.006, 0.006, d);
     if (!withOutline) return vec4(vec3(0.70, 0.91, 1.0), fill);
-    // the chevron's black strokes: they appear once the morph is well under way
     float sOut = (t.g - 0.5) * 2.0 * SHAPE_RANGE * S;
     float line = (1.0 - smoothstep(-0.006, 0.006, sOut)) * clamp((m - 0.5) * 2.0, 0.0, 1.0);
     float a = max(fill * 0.45, line);
@@ -300,8 +295,8 @@ vec4 shade(vec2 frag) {
         vec4 sh = shapeFx(p);
         col = mix(col, sh.rgb, sh.a);
 
-        // the glass surface: Fresnel reflection of the room, a dark edge where light turns
-        // back inside, and one small sharp highlight
+        // the glass surface
+        // fresnel reflection of the room, a dark edge where light turns back inside and one small sharp highlight
         float F = 0.04 + 0.96 * pow(1.0 - z, 5.0);
         vec3 Rf = vec3(2.0 * z * p.x, 2.0 * z * p.y, 2.0 * z * z - 1.0);
         vec3 env = studioEnv(Rf);
@@ -359,7 +354,7 @@ let {
     waiting = false,
     impulses = 0,
     light = false,
-    sleepAfter = 60,   // seconds with no input before the orb falls asleep (while idle)
+    sleepAfter = 60,
 } = $props();
 
 const canvasPx = $derived(Math.round(size * 1.25));
@@ -398,8 +393,6 @@ const prefersStill = () =>
     document.body.classList.contains('motion-reduced') ||
     matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Sleep. With no input for sleepAfter seconds, and while idle, the orb falls asleep. Any
-// input, or any status other than idle, wakes it.
 let asleep = $state(false);
 let lastInput = performance.now();
 
@@ -430,7 +423,7 @@ function compile(type, src) {
     return sh;
 }
 
-// Shape textures: blank until the traced logos are built in the background.
+// shape textures
 let starTex = null, chevTex = null;
 
 function uploadShape(tex, size, data) {

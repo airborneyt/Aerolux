@@ -1,3 +1,4 @@
+<!-- src/components/airbot/AirbotChangeSummary.svelte -->
 <script>
 let { summaries = [] } = $props();
 let picked = $state(null);
@@ -8,9 +9,11 @@ const current = $derived(summaries.find(s => s.variationId === picked) ?? summar
 {#if !summaries.length}
     <p class="cs-empty">Generate candidates to see what each one changes.</p>
 {:else if current}
-    <div class="cs-tabs" role="tablist">
+    <div class="cs-tabs" role="tablist" aria-label="Candidate changes">
         {#each summaries as s (s.variationId)}
-            <button class="cs-tab {current.variationId === s.variationId ? 'on' : ''}" role="tab" onclick={() => (picked = s.variationId)}>{s.label}</button>
+            <button class="cs-tab {current.variationId === s.variationId ? 'on' : ''}" role="tab"
+                aria-selected={current.variationId === s.variationId}
+                onclick={() => (picked = s.variationId)}>{s.label}</button>
         {/each}
     </div>
 
@@ -50,19 +53,25 @@ const current = $derived(summaries.find(s => s.variationId === picked) ?? summar
 {/if}
 
 <style>
-.cs-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; min-width: 0; }
-.cs-tab { height: 26px; max-width: 100%; padding: 0 10px; border-radius: var(--radius-full); border: 1px solid var(--color-border); background: var(--color-surface-1); color: var(--color-text-secondary); font: inherit; font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cs-tab.on { background: var(--color-accent-subtle); border-color: var(--color-accent-border); color: var(--color-accent-text); }
-.cs-h { margin: 10px 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-dim); }
-.cs-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--color-text-secondary); }
-.cs-rows { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.cs-row { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; font: 11px/1.4 'Syne', monospace; color: var(--color-text-secondary); }
-.cs-node, .cs-key { color: var(--color-text-dim); overflow-wrap: anywhere; min-width: 0; }
+.cs-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; min-width: 0; }
+.cs-tab { height: 24px; max-width: 100%; padding: 0 10px; border-radius: var(--radius-full); border: 1px solid var(--color-border); background: var(--color-surface-0); color: var(--color-text-secondary); font: inherit; font-size: 11px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--duration-fast) var(--ease-smooth), border-color var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth); }
+.cs-tab:hover:not(.on) { background: var(--color-surface-1); color: var(--color-text); }
+.cs-tab.on { background: var(--color-surface-2); border-color: var(--color-border-bright); color: var(--color-text); box-shadow: var(--shadow-btn); }
+.cs-h { margin: 12px 0 6px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-text-secondary); }
+.cs-list { margin: 0; padding-left: 17px; font-size: 12px; line-height: 1.55; color: var(--color-text-secondary); }
+.cs-rows { border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-0); overflow: hidden; }
+.cs-row { display: flex; flex-wrap: wrap; gap: 2px 9px; align-items: baseline; min-width: 0; padding: 6px 8px; font: 11px/1.4 'Syne', monospace; color: var(--color-text-secondary); }
+.cs-row + .cs-row { border-top: 1px solid var(--color-border); }
+.cs-node { color: var(--color-text); font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
+.cs-key { color: var(--color-text-secondary); overflow-wrap: anywhere; min-width: 0; }
 .cs-val { min-width: 0; overflow-wrap: anywhere; }
-.cs-from { color: var(--color-text-dim); }
+.cs-from { color: var(--color-text-secondary); }
 .cs-to { color: var(--color-accent-text); }
-.cs-block { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--color-border); font-size: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.cs-block-title { overflow-wrap: anywhere; }
-.cs-link { margin-top: 8px; background: none; border: 0; padding: 0; color: var(--color-text-dim); font: inherit; font-size: 11px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.cs-empty { margin: 0; font-size: 12px; color: var(--color-text-dim); }
+.cs-block { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--color-border); font-size: 11px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cs-block .cs-row { padding: 0; border: 0; }
+.cs-block-title { overflow-wrap: anywhere; font-size: 11px; color: var(--color-text); }
+.cs-link { margin-top: 10px; background: none; border: 0; padding: 0; color: var(--color-text-secondary); font: inherit; font-size: 11px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.cs-link:hover { color: var(--color-text); }
+.cs-empty { margin: 0; font-size: 11px; line-height: 1.5; color: var(--color-text-secondary); }
+.cs-tab:focus-visible, .cs-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 </style>

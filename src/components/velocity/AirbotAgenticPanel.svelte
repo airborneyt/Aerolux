@@ -17,7 +17,7 @@ import { invoke }             from '@tauri-apps/api/core';
 import { listen }             from '@tauri-apps/api/event';
 
 import { editor }             from '../../stores/velocity.svelte.js';
-import { aiRuntime, runtimeReady, runtimeBusy, externalGenerate } from '../../stores/aiRuntime.svelte.js';
+import { aiRuntime, runtimeReady, runtimeBusy, externalGenerate } from '../../stores/airbot/aiRuntime.svelte.js';
 
 import { toHex }              from '../../lib/aerolux/velocity/palette.js';
 import { showToast }          from '../../lib/aerolux/toast.js';
