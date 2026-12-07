@@ -1,5 +1,5 @@
 <!-- src/components/settings/AiSettingsSection.svelte -->
-<!-- The provider is global: it applies to both Velocity Airbot and Kinetic Airbot (spec §19). -->
+<!-- global velocity & kinetic airbot provider controls -->
 <script>
 import { onMount } from 'svelte';
 import { invoke } from '@tauri-apps/api/core';
@@ -12,20 +12,18 @@ import {
 import AirbotServerControls from '../airbot/AirbotServerControls.svelte';
 import { createExternalTransport } from '../../lib/aerolux/airbot/externalTransport.js';
 import { externalWarning } from '../../lib/aerolux/airbot/airbotViewModel.js';
-import { resetAirbotModel } from '../../stores/airbot.svelte.js';
-import { refreshAiRuntime } from '../../stores/aiRuntime.svelte.js';
+import { resetAirbotModel } from '../../stores/airbot/airbot.svelte.js';
+import { refreshAiRuntime } from '../../stores/airbot/aiRuntime.svelte.js';
 
 const PROVIDERS = [
     { id: 'local',    label: 'Local'    },
     { id: 'external', label: 'External' },
 ];
 
-// The two sampling controls most users will ever touch stay visible.
-// The rest sit behind a disclosure so the common path isn't a wall of sliders.
 const SAMPLING_FIELDS = [
-    { key: 'temperature', label: 'Temperature', step: 0.05, primary: true,  hint: 'Higher is more varied. 0 is near-deterministic.' },
+    { key: 'temperature', label: 'Temperature', step: 0.05, primary: true,  hint: 'Increase this value to have more varied responses.' },
     { key: 'top_p', label: 'Top P', step: 0.01, primary: true, hint: 'Keep the smallest set of tokens whose probabilities add up to this.' },
-    { key: 'top_k', label: 'Top K', step: 1, hint: 'Keep only the K most likely tokens. 0 turns this off.' },
+    { key: 'top_k', label: 'Top K', step: 1, hint: 'Keep only the K most likely tokens. (0 turns this off.)' },
     { key: 'min_p', label: 'Min P', step: 0.01, hint: 'Drop tokens below this fraction of the most likely token.' },
     { key: 'repeat_penalty', label: 'Repeat penalty', step: 0.01, hint: 'Above 1 discourages repeating recent text.' },
     { key: 'presence_penalty', label: 'Presence penalty', step: 0.05, hint: 'Above 0 encourages new topics.' },
@@ -45,15 +43,13 @@ onMount(async () => {
     ai = await loadAiSettings(settingsStore);
 });
 
-// sampling ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// sampling –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 async function saveSampling() {
     ai = await saveAiSettings(settingsStore, ai);
     await resetAirbotModel();
 }
 
-// Clamp a sampling value to its allowed range before saving. The number input
-// and the slider are bound to the same value, so both reflect the clamped result.
 async function commitSampling(key) {
     const [min, max] = LOCAL_SAMPLING_RANGES[key];
     const raw = Number(ai.local.sampling[key]);
@@ -113,7 +109,6 @@ async function testConnection() {
     }
 }
 
-// Arrow-key navigation for the provider radio group (roving tabindex).
 function radioNav(e, values, current, pick) {
     const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown';
     const backward = e.key === 'ArrowLeft' || e.key === 'ArrowUp';
@@ -233,7 +228,7 @@ function radioNav(e, values, current, pick) {
             <div class="al-setting-row">
                 <div>
                     <div class="al-setting-label" id="ext-key-label">API key</div>
-                    <div class="al-setting-desc" id="ext-key-desc">Optional. Kept in the app's settings and never shown in logs or prompts.</div>
+                    <div class="al-setting-desc" id="ext-key-desc">Optional.</div>
                 </div>
                 <div class="al-setting-control">
                     <input class="al-input al-input--w-md"
@@ -249,7 +244,6 @@ function radioNav(e, values, current, pick) {
             <div class="al-setting-row">
                 <div>
                     <div class="al-setting-label" id="ext-test-label">Connection</div>
-                    <!-- always rendered so screen readers announce the result when it arrives -->
                     <div class="al-setting-desc" role="status" aria-live="polite">{result}</div>
                 </div>
                 <button class="al-btn al-btn-sm al-btn-blue" onclick={testConnection}
