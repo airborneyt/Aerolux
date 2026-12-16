@@ -1,4 +1,6 @@
-# Aerolux documentation
+# The Library
+
+Welcome to the Library! This is where you will find all documentation and guides on how you can navigate and use Aerolux. The tutorials found here have been made to be easily understood; if you do have trouble with any feature in Aerolux, reach out to Airborne in his [Discord server](https://discord.gg/PfktWrR).
 
 Aerolux is a Launchpad lightshow production suite made by Airborne. Aerolux is built and tested around the Novation Launchpad Pro. Its internal canvas and MIDI design may suit other MIDI grid controllers in principle, but Aerolux currently produces Launchpad SysEx for hardware output and Launchpad note layouts for MIDI files, so other hardware may not work as intended.
 
