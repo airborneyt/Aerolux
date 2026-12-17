@@ -1,62 +1,41 @@
 <!-- src/components/studio/NodeMenu.svelte -->
-<!--
-    persistent, category-browsable node menu. complements NodeGraph.svelte's 
-    own double-click-to-search-add overlay: that one is for quick 
-    keyboard-driven adding at a specific canvas position; this one 
-    is the always-visible browsable list the mockup calls for. both 
-    call the same store addNode() underneath.
-
-    drag-to-canvas: items can be dragged onto NodeGraph.svelte's canvas 
-    to add them at the drop position. originally built on the native 
-    HTML5 Drag and Drop API (draggable="true" + dragstart/dragover/drop)
-    but that was completely non-functional, and might be for the reason 
-    documented in kineticUiSignals.svelte.js: Tauri's webview intercepts 
-    OS-level drag-and-drop at the window level, which commonly swallows drop 
-    events before they ever reach page JS. rebuilt on plain pointer events
-    (pointerdown/pointermove/pointerup) instead, coordinating with
-    NodeGraph.svelte via the shared nodeDragGhost signal.
-
-    clicking still works exactly as before though (handleAdd); 
-    a plain click is a pointerdown+pointerup with no
-    meaningful movement between them, so it never crosses DRAG_THRESHOLD_PX
-    and the drag path never activates for it.
-
-    internal:true registry entries (groupInput/groupInputB/composite) are
-    excluded; they're produced only by grouping, never added
-    manually. see nodeRegistry.js's own comment on each of those entries.
--->
+<!-- persistent, category-browsable node menu. complements NodeGraph.svelte's own double-click-to-search-add overlay: that one is for quick keyboard-driven adding at a specific canvas position; this one is the always-visible -->
 <script>
 import { addNode } from '../../stores/kinetic.svelte.js';
 import { NODE_DEFS } from '../../lib/aerolux/kinetic/nodeRegistry.js';
 import { nodeDragGhost, startNodeDrag, updateNodeDrag, endNodeDrag } from '../../stores/kineticUiSignals.svelte.js';
 import { hapticConfirm } from '../../lib/aerolux/haptics.js';
+import { t } from '../../stores/locale.svelte.js';
 
 const DRAG_THRESHOLD_PX = 4;
 
 const CATEGORY_STRUCTURE = [
     {
-        id: 'generator', label: 'Generators',
+        id: 'generator', labelKey: 'kinetic.category.generator',
         subcategories: [
-            { id: 'shape', label: 'Shapes' },
+            { id: 'shape', labelKey: 'kinetic.subcategory.shape' },
         ],
     },
     {   
-        id: 'transform', label: 'Transforms',
+        id: 'transform', labelKey: 'kinetic.category.transform',
     },
     {   
-        id: 'colour', label: 'Colour',
+        id: 'colour', labelKey: 'kinetic.category.colour',
     },
     {
-        id: 'temporal', label: 'Temporal',
+        id: 'temporal', labelKey: 'kinetic.category.temporal',
     },
     {
-        id: 'simulation', label: 'Simulations',
+        id: 'simulation', labelKey: 'kinetic.category.simulation',
     },
     {
-        id: 'modifier', label: 'Modifiers',
+        id: 'modifier', labelKey: 'kinetic.category.modifier',
     },
     {
-        id: 'utility', label: 'Utility'
+        id: 'utility', labelKey: 'kinetic.category.utility'
+    },
+    { 
+        id: 'airbot', label: 'Airbot' 
     },
 ]
 
@@ -72,11 +51,14 @@ let expandedSubcategories = $state(
     )
 );
 
+const defLabel = d => d?.labelKey ? t(d.labelKey) : d?.label ?? d?.id ?? '';
+const defHint = d => d?.hintKey ? t(d.hintKey) : d?.hint ?? defLabel(d);
+
 const visibleDefs = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return Object.values(NODE_DEFS)
         .filter(d => !d.internal)
-        .filter(d => !q || d.label.toLowerCase().includes(q) || d.category.toLowerCase().includes(q) || d.subcategory?.toLowerCase().includes(q));
+        .filter(d => !q || [defLabel(d), d.id, t('kinetic.category.' + d.category), d.category, d.subcategory ? t('kinetic.subcategory.' + d.subcategory) : '', d.subcategory ?? ''].join(' ').toLowerCase().includes(q));
 });
 
 const grouped = $derived.by(() => {
@@ -138,7 +120,7 @@ function handleAdd(def) {
     addNode(def.id, defaultParamsFor(def));
 }
 
-// drag –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// drag
 let pending = null; // {def, startX, startY}
 
 function onItemPointerDown(e, def) {
@@ -171,8 +153,11 @@ function onItemPointerUp(e) {
 </script>
 
 <div class="nm-wrap">
+    <div class="nm-head">
+        <h2>{t('studio.nodeMenu.title')}</h2>
+    </div>
     <div class="nm-search">
-        <input class="al-input" type="text" placeholder="Search nodes…" bind:value={query} />
+        <input class="al-input" type="text" placeholder={t('studio.nodeMenu.searchPlaceholder')} aria-label={t('studio.nodeMenu.searchNodes')} bind:value={query} />
     </div>
 
     <div class="nm-list">
@@ -189,9 +174,9 @@ function onItemPointerUp(e) {
 
             {#if categoryNodeCount > 0}
                 <div class="nm-category">
-                    <button class="nm-category-header" onclick={() => toggleCategory(category.id)} >
-                        <span class="nm-category-chevron">{expanded.has(category.id) ? '▼' : '▶︎'}</span>
-                        <span>{category.label}</span>
+                    <button class="nm-category-header" onclick={() => toggleCategory(category.id)} aria-expanded={expanded.has(category.id)}>
+                        <span class="nm-category-chevron" class:open={expanded.has(category.id)} aria-hidden="true"></span>
+                        <span>{category.labelKey ? t(category.labelKey) : category.label}</span>
                         <span class="nm-category-count">{categoryNodeCount}</span>
                     </button>
                     {#if expanded.has(category.id)}
@@ -204,10 +189,10 @@ function onItemPointerUp(e) {
                                         style="--nc:{def.color}"
                                         onpointerdown={e => onItemPointerDown(e, def)}
                                         onclick={() => handleAdd(def)}
-                                        title={def.hint ?? def.label}
+                                        title={defHint(def)}
                                     >
-                                        <span class="nm-item-icon">{def.icon}</span>
-                                        <span class="nm-item-label">{def.label}</span>
+                                        <span class="nm-item-signal" aria-hidden="true"></span>
+                                        <span class="nm-item-label">{defLabel(def)}</span>
                                     </button>
                                 {/each}
                             </div>
@@ -221,9 +206,10 @@ function onItemPointerUp(e) {
                                     <button
                                         class="nm-subcategory-header"
                                         onclick={() => toggleSubcategory(category.id, subcategory.id)}
+                                        aria-expanded={expandedSubcategories.has(subcategoryKey)}
                                     >
-                                        <span class="nm-subcategory-chevron">{expandedSubcategories.has(subcategoryKey) ? '▼' : '▶︎'}</span>
-                                        <span>{subcategory.label}</span>
+                                        <span class="nm-subcategory-chevron" class:open={expandedSubcategories.has(subcategoryKey)} aria-hidden="true"></span>
+                                        <span>{subcategory.labelKey ? t(subcategory.labelKey) : subcategory.label}</span>
                                         <span class="nm-subcategory-count">{defs.length}</span>
                                     </button>
                                     {#if expandedSubcategories.has(subcategoryKey)}
@@ -234,10 +220,10 @@ function onItemPointerUp(e) {
                                                     style="--nc:{def.color}"
                                                     onpointerdown={e => onItemPointerDown(e, def)}
                                                     onclick={() => handleAdd(def)}
-                                                    title={def.hint ?? def.label}
+                                                    title={defHint(def)}
                                                 >
-                                                    <span class="nm-item-icon">{def.icon}</span>
-                                                    <span class="nm-item-label">{def.label}</span>
+                                                    <span class="nm-item-signal" aria-hidden="true"></span>
+                                                    <span class="nm-item-label">{defLabel(def)}</span>
                                                 </button>
                                             {/each}
                                         </div>
@@ -251,7 +237,7 @@ function onItemPointerUp(e) {
             {/if}
         {/each}
         {#if !visibleDefs.length}
-            <p class="al-hint-text" style="padding:12px">No matching nodes.</p>
+            <p class="al-hint-text" style="padding:12px">{t('studio.nodeMenu.noMatches')}</p>
         {/if}
     </div>
 </div>
@@ -272,7 +258,7 @@ function onItemPointerUp(e) {
 }
 .nm-category-header:hover { background:var(--color-surface-2); color:var(--color-text); }
 .nm-category-chevron      { font-size:9px; width:10px; color:var(--color-text-dim); }
-.nm-category-count        { margin-left:auto; font-size:10px; color:var(--color-text-dim); font-family:'Geist Mono',monospace; }
+.nm-category-count        { margin-left:auto; font-size:10px; color:var(--color-text-dim); font-family:'Syne', monospace; }
 
 .nm-subcategory { margin-bottom: 2px; }
 .nm-subcategory-header {
@@ -284,7 +270,7 @@ function onItemPointerUp(e) {
 }
 .nm-subcategory-header:hover { background: var(--color-surface-2); color: var(--color-text-secondary); }
 .nm-subcategory-chevron { width: 8px; font-size: 7px; }
-.nm-subcategory-count { margin-left: auto; color: var(--color-text-dim); font-family: 'Geist Mono', monospace; font-size: 9px; }
+.nm-subcategory-count { margin-left: auto; color: var(--color-text-dim); font-family: 'Syne', monospace; font-size: 9px; }
 
 .nm-items { display:flex; flex-direction:column; gap:2px; padding-left:6px; margin-bottom:6px; }
 .nm-item {

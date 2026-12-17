@@ -1,207 +1,426 @@
 <!-- src/components/studio/controls/KnobControl.svelte -->
 <script>
-
+import { untrack } from 'svelte';
+import { Spring } from 'svelte/motion';
 import { createDragHaptic } from '../../../lib/aerolux/haptics.js';
+import { t } from '../../../stores/locale.svelte.js';
 
 let {
-    label       = '',
-    value       = 0,
-    min         = -180,
-    max         = 180,
-    unit        = '',
-    wrap        = false,
-    decimals    = 1,
-    hint        = '',
-    onchange    = () => {},
-    ondragstart = () => {},
+    label        = '',
+    ariaLabel    = '',
+    value        = 0,
+    min          = -180,
+    max          = 180,
+    unit         = '',
+    wrap         = false,
+    decimals     = 1,
+    step         = null,
+    defaultValue = null,
+    hint         = '',
+    onchange     = () => {},
+    ondragstart  = () => {},
 } = $props();
 
-// accumulated rotation for wrap mode (not clamped to min/max)
-let accumulatedDeg = $state(value);
-let dragging       = $state(false);
-let startY         = 0;
-let startVal       = 0;
-let dragHaptic;
+const PX_PER_FULL_RANGE = 180;
+const FINE_MULTIPLIER   = 0.2;
+const CENTRE = 28, ARC_R = 24;
+const LIMITED_START = -135, LIMITED_SWEEP = 270;
 
-// display value (clamped for non-wrap, free for wrap)
-const displayVal = $derived(
-    wrap ? accumulatedDeg : Math.max(min, Math.min(max, accumulatedDeg))
-);
+const effAriaLabel = $derived(ariaLabel || label || t('studio.control.value'));
+const reduceMotion = typeof window !== 'undefined'
+    && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-// visual angle for the knob arc (always maps displayVal within min/max to -135°→+135°)
-const visualAngle = $derived.by(() => {
-    const range = max - min;
-    // wrap mode: show position within current min/max cycle
-    const clamped = wrap
-        ? ((((accumulatedDeg - min) % range) + range) % range) + min
-        : Math.max(min, Math.min(max, accumulatedDeg));
-    return ((clamped - min) / range) * 270 - 135;  // -135° to +135°
+const clamp    = v => Math.min(max, Math.max(min, v));
+const clamp01  = v => Math.min(1, Math.max(0, v));
+const round    = v => Number(v.toFixed(decimals));
+const mod      = (a, n) => ((a % n) + n) % n;
+const wrapInto = v => mod(v - min, range) + min;
+
+const range     = $derived(max - min);
+const baseStep  = $derived(step ?? range / 100);
+const restValue = $derived(defaultValue ?? (min <= 0 && max >= 0 ? 0 : min));
+
+let dragValue = $state(null);
+let dragging  = $state(false);
+let editing   = $state(false);
+let draft     = $state('');
+let knobEl    = $state(null);
+let lastY     = 0;
+let haptic    = null;
+
+const current    = $derived(dragValue ?? value);
+const displayVal = $derived(wrap ? current : clamp(current));
+const valueText  = $derived(`${displayVal.toFixed(decimals)}${unit ? ' ' + unit : ''}`);
+
+// fraction of the range, 0..1. wrapping params fold into one revolution
+const frac = $derived(((wrap ? wrapInto(displayVal) : displayVal) - min) / range);
+
+const originFrac = $derived(min < 0 && max > 0 ? -min / range : 0);
+
+const toAngle = f => wrap
+    ? (f - originFrac) * 360
+    : LIMITED_START + f * LIMITED_SWEEP;
+
+const initFrac = untrack(() => frac);
+const travel = new Spring(initFrac, { stiffness: 0.18, damping: 0.62 });
+let target = initFrac;
+let lastFrac = initFrac;
+$effect(() => {
+    const f = frac;
+    const jump = reduceMotion || (!wrap && Math.abs(f - lastFrac) > 0.5);
+    if (jump) {
+        target = f;
+        travel.set(f, { hard: true });
+    } else {
+        let d = f - lastFrac;
+        if (wrap) {
+            if (d > 0.5) d -= 1;
+            else if (d < -0.5) d += 1;
+        }
+        target += d;
+        travel.set(target);
+    }
+    lastFrac = f;
 });
 
-// formatted number for input
-let inputStr = $state(value.toFixed(decimals));
-let editing  = $state(false);
+const valueDeg  = $derived(toAngle(wrap ? travel.current : clamp01(travel.current)));
+const indicatorDeg = $derived(wrap ? valueDeg : toAngle(travel.current));
+const originDeg = $derived(toAngle(originFrac));
 
-function startDrag(e) {
-    ondragstart();
-    dragging = true;
-    startY   = e.clientY;
-    startVal = accumulatedDeg;
-    dragHaptic = createDragHaptic(10);
-    window.addEventListener('pointermove', onDrag);
-    window.addEventListener('pointerup',   endDrag);
-    e.preventDefault();
+function polar(deg, r) {
+    const rad = deg * Math.PI / 180;
+    return [CENTRE + r * Math.sin(rad), CENTRE - r * Math.cos(rad)];
 }
 
-function onDrag(e) {
+// clockwise from `fromDeg` for `span` degrees
+function arcPath(fromDeg, span, r) {
+    const s = Math.min(span, 359.9); // a full ring needs two distinct endpoints
+    if (s < 0.01) return '';
+    const [x0, y0] = polar(fromDeg, r);
+    const [x1, y1] = polar(fromDeg + s, r);
+    return `M ${x0} ${y0} A ${r} ${r} 0 ${s > 180 ? 1 : 0} 1 ${x1} ${y1}`;
+}
+
+// signed distance from the origin to the value. wrapping params take the shorter way round, so the fill never covers more than half a turn
+const fillDelta = $derived(
+    wrap
+        ? mod(valueDeg - originDeg + 180, 360) - 180
+        : valueDeg - originDeg
+);
+const fillPath = $derived(
+    fillDelta >= 0
+        ? arcPath(originDeg, fillDelta, ARC_R)
+        : arcPath(originDeg + fillDelta, -fillDelta, ARC_R)
+);
+
+const trackPath = $derived(
+    wrap
+        ? arcPath(toAngle(0), 360, ARC_R)
+        : arcPath(LIMITED_START, LIMITED_SWEEP, ARC_R)
+);
+
+const tickFracs = $derived(wrap ? [] : [0, 0.5, 1]);
+const ticks = $derived(tickFracs.map(f => {
+    const d = toAngle(f);
+    const [x1, y1] = polar(d, 26);
+    const [x2, y2] = polar(d, 28.5);
+    return { x1, y1, x2, y2 };
+}));
+
+function commit(v) {
+    onchange(round(wrap ? v : clamp(v)));
+}
+
+function onPointerDown(e) {
+    if (e.button !== 0 || editing) return;
+    e.preventDefault();
+    knobEl.focus();
+    knobEl.setPointerCapture(e.pointerId);
+    ondragstart();
+    dragging  = true;
+    lastY     = e.clientY;
+    dragValue = displayVal;
+    haptic    = createDragHaptic(6);
+}
+
+function onPointerMove(e) {
     if (!dragging) return;
-    // 1px = 1° when range is 360; scale to param range
-    const delta = (startY - e.clientY) * ((max - min) / 200);
-    const next  = wrap
-        ? startVal + delta
-        : Math.max(min, Math.min(max, startVal + delta));
-    dragHaptic?.tick(4);
-    accumulatedDeg = next;
-    inputStr = displayVal.toFixed(decimals);
-    onchange(displayVal);
+    const dy = lastY - e.clientY;
+    lastY = e.clientY;
+    haptic?.tick(dy);
+    const sens = (range / PX_PER_FULL_RANGE) * (e.shiftKey ? FINE_MULTIPLIER : 1);
+    const next = dragValue + dy * sens;
+    dragValue = wrap ? next : clamp(next);
+    onchange(round(dragValue));
 }
 
 function endDrag() {
-    dragging = false;
-    window.removeEventListener('pointermove', onDrag);
-    window.removeEventListener('pointerup',   endDrag);
+    if (!dragging) return;
+    dragging  = false;
+    dragValue = null;
+    haptic    = null;
 }
 
-function beginEdit(e) {
-    e.stopPropagation();
+function onDoubleClick() {
     ondragstart();
-    inputStr = displayVal.toFixed(decimals);
+    commit(restValue);
+}
+
+function onKeyDown(e) {
+    const fine = e.shiftKey ? 0.1 : 1;
+    let next;
+    switch (e.key) {
+        case 'ArrowUp':
+        case 'ArrowRight': next = displayVal + baseStep * fine; break;
+        case 'ArrowDown':
+        case 'ArrowLeft':  next = displayVal - baseStep * fine; break;
+        case 'PageUp':     next = displayVal + baseStep * 10; break;
+        case 'PageDown':   next = displayVal - baseStep * 10; break;
+        case 'Home':       if (wrap) return; next = min; break;
+        case 'End':        if (wrap) return; next = max; break;
+        case 'Enter':      e.preventDefault(); startEdit(); return;
+        default:           return;
+    }
+    e.preventDefault();
+    ondragstart();
+    commit(next);
+}
+
+function startEdit() {
+    if (dragging) return;
+    draft   = displayVal.toFixed(decimals);
     editing = true;
 }
 
-function commitInput() {
+function commitEdit() {
+    if (!editing) return;
     editing = false;
-    const parsed = parseFloat(inputStr);
-    if (!isNaN(parsed)) {
-        accumulatedDeg = wrap ? parsed : Math.max(min, Math.min(max, parsed));
-        onchange(displayVal);
-    }
-    inputStr = displayVal.toFixed(decimals);
+    const parsed = parseFloat(draft);
+    if (Number.isNaN(parsed)) return;
+    ondragstart();
+    commit(parsed);
 }
 
-// SVG arc path for the knob track
-function arcPath(angleDeg, r = 28) {
-    const start = (angleDeg - 135) * Math.PI / 180;
-    const end   = (-135) * Math.PI / 180 - 0.01;
-    // always draw 270° track
-    const trackStart = (-225) * Math.PI / 180;
-    const trackEnd   = (135)  * Math.PI / 180;
-    const cx = 32, cy = 32;
+function cancelEdit() { editing = false; }
 
-    function pt(a) {
-        return `${cx + r * Math.cos(a)},${cy + r * Math.sin(a)}`;
-    }
-
-    // full track arc (background)
-    const trackLarge = 1;
-    const tPath = `M ${pt(trackStart)} A ${r} ${r} 0 ${trackLarge} 1 ${pt(trackEnd)}`;
-
-    // filled arc from -135° to current angle
-    const currentRad = ((Math.max(min, Math.min(max,
-        wrap ? ((((accumulatedDeg - min) % (max-min)) + (max-min)) % (max-min)) + min
-             : accumulatedDeg)) - min) / (max - min)) * 270 - 225;
-    const fillRad = currentRad * Math.PI / 180;
-    const fillLarge = currentRad - (-225) > 180 ? 1 : 0;
-    const fPath = `M ${pt(trackStart)} A ${r} ${r} 0 ${fillLarge} 1 ${pt(fillRad)}`;
-
-    return { tPath, fPath };
+function onEditKey(e) {
+    if (e.key === 'Enter')  { e.preventDefault(); commitEdit(); }
+    if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+    e.stopPropagation();
 }
 
-const paths = $derived(arcPath(visualAngle));
+function focusAndSelect(node) {
+    node.focus();
+    node.select();
+}
 </script>
 
 <div class="knob-wrap">
-    <p class="al-label" style="margin-bottom:6px">{label}</p>
+    {#if label}<p class="al-label">{label}</p>{/if}
 
-    <!-- SVG knob -->
-    <div class="knob-body"
-        onpointerdown={startDrag}
-        title="Drag up/down to adjust. {hint}"
-        style="cursor:{dragging ? 'ns-resize' : 'grab'}"
+    <div
+        bind:this={knobEl}
+        class="knob {dragging ? 'dragging' : ''}"
+        role="slider"
+        tabindex="0"
+        aria-label={effAriaLabel}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={round(displayVal)}
+        aria-valuetext={valueText}
+        title={t('studio.knob.hint')}
+        onpointerdown={onPointerDown}
+        onpointermove={onPointerMove}
+        onpointerup={endDrag}
+        onpointercancel={endDrag}
+        ondblclick={onDoubleClick}
+        onkeydown={onKeyDown}
     >
-        <svg width="64" height="64" viewBox="0 0 64 64">
-            <!-- track background -->
-            <path d={paths.tPath} fill="none"
-                stroke="var(--color-border-bright)" stroke-width="2"
-                stroke-linecap="round" />
-            <!-- filled arc -->
-            <path d={paths.fPath} fill="none"
-                stroke="var(--color-accent)" stroke-width="3"
-                stroke-linecap="round" />
-            <!-- dot indicator -->
-            <circle
-                cx={32 + 12 * Math.cos((visualAngle - 90) * Math.PI / 180)}
-                cy={32 + 12 * Math.sin((visualAngle - 90) * Math.PI / 180)}
-                r="3" fill="var(--color-accent)"
-            />
-            <!-- centre fill -->
-            <circle cx="32" cy="32" r="18"
-                fill="var(--color-surface-2)" stroke="var(--color-border-bright)" stroke-width="1" />
+        <div class="knob-body"></div>
+        <svg viewBox="0 0 56 56" aria-hidden="true">
+            <path d={trackPath} class="knob-track" />
+            <path d={fillPath} class="knob-fill" />
+            {#each ticks as t}
+                <line x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} class="knob-tick" />
+            {/each}
+            <g transform="rotate({indicatorDeg} {CENTRE} {CENTRE})">
+                <line x1={CENTRE} y1={CENTRE - 15} x2={CENTRE} y2={CENTRE - 9} class="knob-notch" />
+            </g>
         </svg>
-        
-        <!-- value readout, click to type -->
-        <div class="knob-readout">
-            {#if editing}
-                <input
-                    class="knob-input"
-                    bind:value={inputStr}
-                    onblur={commitInput}
-                    onkeydown={e => { if (e.key === 'Enter') commitInput(); if (e.key === 'Escape') { editing = false; inputStr = displayVal.toFixed(decimals); } }}
-                    autofocus
-                />
-            {:else}
-                <button class="knob-value-button" onclick={beginEdit} title="Click to type a value">
-                    <span class="knob-value">{displayVal.toFixed(decimals)}</span>
-                    {#if unit}<span class="knob-unit">{unit}</span>{/if}
-                </button>
-            {/if}
-        </div>
     </div>
 
-    {#if hint}
-        <p class="al-hint-text" style="margin-top:4px;font-size:10px">{hint}</p>
+    {#if editing}
+        <div class="knob-readout">
+            <input
+                class="knob-input"
+                bind:value={draft}
+                use:focusAndSelect
+                onblur={commitEdit}
+                onkeydown={onEditKey}
+                inputmode="decimal"
+                aria-label={t('studio.knob.valueAria', { name: effAriaLabel })}
+            />
+        </div>
+    {:else}
+        <button type="button" class="knob-readout" title={t('studio.knob.editValue')} aria-label={t('studio.knob.editValueAria', { name: effAriaLabel })} onclick={startEdit}>
+            <span class="knob-value">{displayVal.toFixed(decimals)}</span>
+            {#if unit}<span class="knob-unit">{unit}</span>{/if}
+        </button>
     {/if}
+
+    {#if hint}<p class="al-hint-text knob-hint">{hint}</p>{/if}
 </div>
 
 <style>
-.knob-wrap  { display: flex; flex-direction: column; align-items: flex-start; }
-.knob-body  {
-    position:        relative;
-    display:         inline-flex;
-    flex-direction:  column;
-    align-items:     center;
-    user-select:     none;
-    touch-action:    none;
-    border-radius:   50%;
-    outline:none;
+.knob-wrap {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
 }
-.knob-body:focus-visible { outline:2px solid var(--color-accent); outline-offset:3px; border-radius:50%; }
-.knob-readout { display:flex; align-items:baseline; justify-content:center; min-height:22px; margin-top:-4px; }
-.knob-value-button { display:inline-flex; align-items:baseline; gap:3px; padding:2px 5px; border:1px solid transparent; border-radius:var(--radius-xs, 3px); background:transparent; cursor:text; }
-.knob-value-button:hover { border-color:var(--color-border); background:var(--color-surface-1); }
-.knob-value { font-family: 'Geist Mono', monospace; font-size: 12px; color: var(--color-text); }
-.knob-unit  { font-size: 10px; color: var(--color-text-dim); }
+
+/* dial */
+
+.knob {
+    position: relative;
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    cursor: ns-resize;
+    touch-action: none;
+    outline: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.knob.dragging { cursor: grabbing; }
+
+/* frosted glass cap with an Aero catch-light and a soft refraction shade */
+.knob-body {
+    position: absolute;
+    inset: 8px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--color-surface-1);
+    border: 1px solid var(--color-border-bright);
+    box-shadow:
+        var(--shadow-btn),
+        inset 0 1px 0 rgba(255,255,255,0.10);
+    transition:
+        transform  var(--duration-base) var(--ease-out),
+        box-shadow var(--duration-base) var(--ease-smooth);
+}
+.knob-body::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 38%;
+    background: var(--catchlight);
+    border-radius: inherit;
+    pointer-events: none;
+}
+.knob-body::after {
+    content: none;
+}
+
+.knob:hover .knob-body {
+    box-shadow:
+        var(--shadow-btn-hover),
+        inset 0 1px 0 rgba(255,255,255,0.14),
+        0 0 0 2px var(--color-accent-subtle);
+}
+.knob.dragging .knob-body {
+    transform: scale(1.05);
+    box-shadow:
+        var(--shadow-btn-hover),
+        inset 0 1px 0 rgba(255,255,255,0.14),
+        0 0 0 2px var(--color-accent-subtle),
+        var(--glow-accent);
+}
+.knob:focus-visible .knob-body {
+    box-shadow: 0 0 0 2px var(--color-accent), var(--shadow-btn);
+}
+
+/* arc, notch, ticks */
+
+.knob svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+}
+.knob-track {
+    fill: none;
+    stroke: var(--color-surface-3);
+    stroke-width: 3;
+    stroke-linecap: round;
+}
+.knob-fill {
+    fill: none;
+    stroke: var(--color-accent);
+    stroke-width: 3;
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 3px var(--color-accent-glow));
+}
+.knob-tick {
+    stroke: var(--color-text-dim);
+    stroke-width: 1;
+    stroke-linecap: round;
+}
+.knob-notch {
+    stroke: var(--color-text);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    filter: drop-shadow(0 1px 1px rgba(0,0,0,0.35));
+}
+
+/* readout: a small glass pill */
+
+.knob-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+    min-height: 24px;
+    padding: 2px 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: text;
+    transition:
+        color var(--duration-fast) var(--ease-smooth);
+}
+.knob-readout:hover { color: var(--color-accent-text); }
+.knob-readout:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: var(--radius-xs); }
+
+.knob-value {
+    font-family: 'Syne', monospace;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text);
+}
+.knob-unit { font-size: 10px; color: var(--color-text-dim); }
+
 .knob-input {
-    width:           52px;
-    border:          1px solid var(--color-accent);
-    border-radius:   4px;
-    background:      var(--color-surface-1);
-    color:           var(--color-text);
-    font-family:     'Geist Mono', monospace;
-    font-size:       12px;
-    text-align:      center;
-    padding:         2px 4px;
-    outline:         none;
+    width: 64px;
+    height: 20px;
+    padding: 0 4px;
+    font-family: 'Syne', monospace;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    border: 1px solid var(--color-accent-border);
+    border-radius: var(--radius-full);
+    background: var(--color-surface-1);
+    color: var(--color-text);
+    outline: none;
+    box-shadow: 0 0 0 3px var(--color-accent-glow);
 }
-.knob-body:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+
+.knob-hint { flex: 1 1 100%; margin: 0; font-size: var(--font-size-xs); }
+.knob-wrap:has(.knob-hint) { flex-wrap: wrap; }
 </style>

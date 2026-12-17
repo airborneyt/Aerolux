@@ -1,72 +1,154 @@
 <!-- src/components/studio/NodeInspector.svelte -->
-<!--
-    auto-generates inspector controls from a node's descriptor (NODE_DEFS)
-
-    three states, each with its own icon and click behaviour:
-
-      ◇  not animated at all (no automation lane). click seeds one, adding
-         a single breakpoint at the current playhead tick using the param's
-         current value.
-      ◆  animated, and there's a breakpoint exactly at the current playhead
-         tick. click removes that one breakpoint; if it was the lane's only 
-         point, the param goes back to fully static.
-      ◈  animated, but no breakpoint sits exactly at the current playhead.
-         click adds one there, using the param's current (interpolated)
-         value at this tick.
-
-    a second small button next to it (only shown once a lane exists) jumps
-    SplinePanel to the selected param's curve.
--->
 <script>
+import { onMount, onDestroy } from 'svelte';
 import {
-    kinetic, currentInstances, setParam, toggleNode, removeNode,
-    setTimeRange, openComposite, rebakeComposite, unbakeComposite, renameNode,
-    addAutoPoint, removeAutoPoints, updateAutoPoint,
+    kinetic, currentInstances, setParam, toggleNode, removeNode, setTimeRange, openComposite,
+    rebakeComposite, unbakeComposite, renameNode, addAutoPoint, removeAutoPoints, updateAutoPoint,
+    pushKineticUndo, runKineticBatch, seekTo, convertClipToNote,
 } from '../../stores/kinetic.svelte.js';
 import {
-    registerRenameRequestHandler, unregisterRenameRequestHandler, requestCurveReveal,
+    registerRenameRequestHandler, unregisterRenameRequestHandler,
+    openNoteEditor, openSplineEditor,
 } from '../../stores/kineticUiSignals.svelte.js';
-import { onMount, onDestroy } from 'svelte';
 import { NODE_DEFS } from '../../lib/aerolux/kinetic/nodeRegistry.js';
-import { sampleAutomationLane, INTERP_TYPES, INTERP_LABELS } from '../../lib/aerolux/kinetic/automation.js';
+import { sampleAutomationLane } from '../../lib/aerolux/kinetic/automation.js';
 import { editor } from '../../stores/velocity.svelte.js';
+import { showToast } from '../../lib/aerolux/toast.js';
+import { airbot } from '../../stores/airbot/airbot.svelte.js';
 import KnobControl from './controls/KnobControl.svelte';
 import ToggleControl from './controls/ToggleControl.svelte';
 import SelectControl from './controls/SelectControl.svelte';
+import Segmented from './controls/Segmented.svelte';
 import TextControl from './controls/TextControl.svelte';
 import ColourOrGradientControl from './controls/ColourOrGradientControl.svelte';
 import ClipImportControl from './controls/ClipImportControl.svelte';
-import { openNoteEditor, openSplineEditor } from '../../stores/kineticUiSignals.svelte.js';
-import { convertClipToNote } from '../../stores/kinetic.svelte.js';
-import { showToast } from '../../lib/aerolux/toast.js';
+import ScrubField from './controls/ScrubField.svelte';
+import ParamRow from './inspector/ParamRow.svelte';
+import KeyStrip from './inspector/KeyStrip.svelte';
+import MirrorPreview from './MirrorPreview.svelte';
+import { t } from '../../stores/locale.svelte.js';
 
-const instance = $derived(
-    currentInstances().find(n => n.instanceId === kinetic.selectedInstanceId) ?? null
-);
-const def = $derived(instance ? NODE_DEFS[instance.nodeId] : null);
+const ANIMATABLE_TYPES = ['knob', 'float', 'int'];
+const STACKED_TYPES    = ['colourOrGradient', 'clipImport', 'splinePoints', 'text', 'segmented', 'select'];
+const CLIP_NODES       = ['composite', 'clipImport', 'airbot'];
+const INSPECTOR_PREVIEWS = { mirror: MirrorPreview };
+const DELETE_CONFIRM_MS  = 3000;
+
+const instance = $derived(currentInstances().find(n => n.instanceId === kinetic.selectedInstanceId) ?? null);
+const def      = $derived(instance ? NODE_DEFS[instance.nodeId] : null);
+const Preview  = $derived(def?.inspectorPreview ? (INSPECTOR_PREVIEWS[def.inspectorPreview] ?? null) : null);
+const tick     = $derived(Math.round(kinetic.transport.playheadTick));
+const duration = $derived(Math.max(1, kinetic.transport.totalDuration));
+const hasClipActions = $derived(!!instance && CLIP_NODES.includes(instance.nodeId));
+
+const defLabel = d => d?.labelKey ? t(d.labelKey) : d?.label ?? d?.id ?? '';
+const defHint = d => d?.hintKey ? t(d.hintKey) : d?.hint ?? '';
+const paramLabel = p => p?.labelKey ? t(p.labelKey) : p?.label ?? '';
+const paramHint = p => p?.hintKey ? t(p.hintKey) : p?.hint ?? '';
 
 const outputTargetOptions = $derived([
-    { value: 'canvas', label: 'Canvas (all devices)' },
-    ...kinetic.devices.map(d => ({
-        value: d.id,
-        label: `${d.instanceNo}${d.isPrimary ? ' (primary)' : ''}`,
-    })),
+    { value: 'canvas', label: t('kinetic.param.output.target.option.canvas') },
+    ...kinetic.devices.map(d => ({ value: d.id, label: d.isPrimary ? t('kinetic.device.primarySuffix', { name: d.instanceNo }) : d.instanceNo })),
 ]);
 
-// rename –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-let renaming = $state(false);
+function sameValue(a, b) {
+    return a === b || (typeof a === 'object' && a !== null && JSON.stringify(a) === JSON.stringify(b));
+}
+
+function isParamVisible(param) {
+    if (!param?.showWhen) return true;
+    const conditions = Array.isArray(param.showWhen) ? param.showWhen : [param.showWhen];
+    return conditions.every(condition => {
+        if (typeof condition === 'function') return condition(instance.params, instance);
+        if (typeof condition === 'string') return Boolean(instance.params?.[condition]);
+        if (!condition || typeof condition !== 'object') return true;
+        const actual = instance.params?.[condition.key] ?? def?.params?.[condition.key]?.default;
+        if ('equals' in condition) return actual === condition.equals;
+        if ('notEquals' in condition) return actual !== condition.notEquals;
+        if ('includes' in condition) {
+            return Array.isArray(condition.includes) ? condition.includes.includes(actual) : actual === condition.includes;
+        }
+        if ('truthy' in condition) return Boolean(actual) === condition.truthy;
+        return Boolean(actual);
+    });
+}
+
+// one object per visible param, with everything the template needs resolved
+const paramRows = $derived.by(() => {
+    if (!instance || !def) return [];
+    const rows = [];
+    let lastSection = null;
+
+    for (const [key, p] of Object.entries(def.params ?? {})) {
+        if (!isParamVisible(p)) continue;
+
+        const lane        = instance.automation?.[key] ?? [];
+        const animatable  = p.animatable === true && ANIMATABLE_TYPES.includes(p.type);
+        const animated    = animatable && lane.length > 0;
+        const staticValue = instance.params?.[key] ?? p.default;
+
+        let state = 'off';
+        let value = staticValue;
+        let prevKey = null, nextKey = null, curveKey = null;
+
+        if (animated) {
+            value = sampleAutomationLane(lane, tick, staticValue);
+            const onKey = lane.find(pt => pt.tick === tick) ?? null;
+            prevKey = lane.findLast(pt => pt.tick < tick) ?? null;
+            nextKey = lane.find(pt => pt.tick > tick) ?? null;
+            state = onKey ? 'keyAtPlayhead' : 'animatedNoKeyHere';
+            curveKey = onKey ?? prevKey;
+        }
+
+        const sectionId = p.sectionKey ?? p.section ?? null;
+        rows.push({
+            key, p, value, lane, animatable, animated, state,
+            prevKey, nextKey, curveKey,
+            stacked: STACKED_TYPES.includes(p.type),
+            isDefault: sameValue(staticValue, p.default),
+            section: sectionId && sectionId !== lastSection ? sectionId : null,
+            sectionKey: sectionId && sectionId !== lastSection ? (p.sectionKey ?? null) : null,
+            label: paramLabel(p),
+            hint: paramHint(p),
+        });
+        if (sectionId) lastSection = sectionId;
+    }
+    return rows;
+});
+
+const hasParams = $derived(paramRows.length > 0);
+
+// group rows by their descriptor section so each module renders as one card
+const paramGroups = $derived.by(() => {
+    const groups = [];
+    let current = { title: null, titleKey: null, rows: [] };
+    for (const row of paramRows) {
+        if (row.section) {
+            if (current.rows.length) groups.push(current);
+            current = { title: row.sectionKey ? null : row.section, titleKey: row.sectionKey, rows: [] };
+        }
+        current.rows.push(row);
+    }
+    if (current.rows.length) groups.push(current);
+    return groups;
+});
+
+// rename
+
+let renaming    = $state(false);
 let renameDraft = $state('');
+let renameInput = $state(null);
 
 function startRename() {
     if (!instance) return;
-    renameDraft = instance.label || def?.label || '';
+    renameDraft = instance.label || defLabel(def) || '';
     renaming = true;
+    queueMicrotask(() => renameInput?.focus());
 }
 function commitRename() {
     if (!renaming) return;
     renaming = false;
-    if (!instance) return;
-    renameNode(instance.instanceId, renameDraft.trim());
+    if (instance) renameNode(instance.instanceId, renameDraft.trim());
 }
 function onRenameKeydown(e) {
     if (e.key === 'Enter') commitRename();
@@ -74,26 +156,51 @@ function onRenameKeydown(e) {
 }
 
 onMount(() => {
-    const handler = (id) => {
-        if (instance && instance.instanceId === id) startRename();
-    };
+    const handler = id => { if (instance?.instanceId === id) startRename(); };
     registerRenameRequestHandler(handler);
     return () => unregisterRenameRequestHandler(handler);
 });
 
+// two-step delete
+
+let confirmingDelete = $state(false);
+let deleteTimer = null;
+
+function disarmDelete() {
+    clearTimeout(deleteTimer);
+    confirmingDelete = false;
+}
+function onDeleteClick() {
+    if (!instance) return;
+    if (!confirmingDelete) {
+        confirmingDelete = true;
+        clearTimeout(deleteTimer);
+        deleteTimer = setTimeout(disarmDelete, DELETE_CONFIRM_MS);
+        return;
+    }
+    disarmDelete();
+    removeNode(instance.instanceId);
+}
+
+// leave rename and delete-confirm state when the selection changes
 let lastInstanceId = null;
 $effect(() => {
     const id = instance?.instanceId ?? null;
     if (id !== lastInstanceId) {
         lastInstanceId = id;
         renaming = false;
+        disarmDelete();
     }
 });
 
-// active range (timeRange) –––––––––––––––––––––––––––––––––––––––––
+onDestroy(() => clearTimeout(deleteTimer));
+
+// active range
+
 const hasRange = $derived(!!instance?.timeRange);
 let draftStart = $state(0);
 let draftEnd   = $state(480);
+
 $effect(() => {
     if (instance?.timeRange) {
         draftStart = instance.timeRange.start ?? 0;
@@ -107,386 +214,527 @@ function toggleRange() {
     else setTimeRange(instance.instanceId, draftStart, draftEnd);
 }
 function commitRange() {
-    if (!instance || !hasRange) return;
-    setTimeRange(instance.instanceId, draftStart, draftEnd);
+    if (instance && hasRange) setTimeRange(instance.instanceId, draftStart, draftEnd);
 }
 
-// bake –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-function handleRebake() {
+// param edits
+
+// animated params are keyed at the playhead; static params write straight through
+function commitNumeric(row, v) {
+    if (!instance || !Number.isFinite(v)) return;
+    if (row.animated) addAutoPoint(instance.instanceId, row.key, tick, v);
+    else setParam(instance.instanceId, row.key, v);
+}
+function commitStatic(row, v) {
+    if (instance) setParam(instance.instanceId, row.key, v);
+}
+
+function toggleKeyframe(row) {
     if (!instance) return;
-    rebakeComposite(instance.instanceId, { palette: editor.palette, devices: kinetic.devices }, {});
+    if (row.state === 'keyAtPlayhead') removeAutoPoints(instance.instanceId, row.key, [tick]);
+    else addAutoPoint(instance.instanceId, row.key, tick, row.value);
 }
-function handleUnbake() {
+
+function setCurve(paramKey, tickOfKey, interp) {
+    if (instance) updateAutoPoint(instance.instanceId, paramKey, tickOfKey, { interp });
+}
+
+// reset to default; for animated params this also clears the keys, as one undo step
+function resetParam(row) {
     if (!instance) return;
-    unbakeComposite(instance.instanceId);
-}
-
-// per-param animate control (◇ / ◆ / ◈) –––––––––––––––––––––––––––– 
-function laneFor(key) { return instance?.automation?.[key]; }
-
-/** @returns {'off'|'keyAtPlayhead'|'animatedNoKeyHere'} */
-function animateState(key) {
-    const lane = laneFor(key);
-    if (!lane?.length) return 'off';
-    const atPlayhead = lane.some(p => p.tick === kinetic.transport.playheadTick);
-    return atPlayhead ? 'keyAtPlayhead' : 'animatedNoKeyHere';
-}
-
-function toggleKeyframe(key) {
-    if (!instance) return;
-    const t = kinetic.transport.playheadTick;
-    const state = animateState(key);
-    if (state === 'keyAtPlayhead') {
-        removeAutoPoints(instance.instanceId, key, [t]);
-        return;
-    }
-    addAutoPoint(instance.instanceId, key, t, displayValue(key));
-}
-
-function displayValue(key) {
-    if (!instance) return undefined;
-    const lane = laneFor(key);
-    return lane?.length ? sampleAutomationLane(lane, kinetic.transport.playheadTick, instance.params[key]) : instance.params[key];
-}
-
-function commitParamValue(key, v) {
-    if (!instance) return;
-    const lane = laneFor(key);
-    if (lane?.length) addAutoPoint(instance.instanceId, key, kinetic.transport.playheadTick, v);
-    else setParam(instance.instanceId, key, v);
-}
-
-function animateIcon(state) {
-    if (state === 'keyAtPlayhead') return '◆';
-    if (state === 'animatedNoKeyHere') return '◈';
-    return '◇';
-}
-function animateTitle(state) {
-    if (state === 'keyAtPlayhead') return 'Keyframe at the current playhead. Click to remove it';
-    if (state === 'animatedNoKeyHere') return 'Animated. Click to add a keyframe at the current playhead';
-    return 'Not animated. Click to start keyframing at the current playhead';
-}
-
-function isParamVisible(param) {
-    if (!param?.showWhen) return true;
-    const conditions = Array.isArray(param.showWhen) ? param.showWhen : [param.showWhen];
-    return conditions.every(condition => {
-        if (typeof condition === 'function') return condition(instance.params, instance);
-        if (typeof condition === 'string') return Boolean(instance.params?.[condition]);
-        if (!condition || typeof condition !== 'object') return true;
-        const actual = instance.params?.[condition.key];
-        if ('equals' in condition) return actual === condition.equals;
-        if ('notEquals' in condition) return actual !== condition.notEquals;
-        if ('includes' in condition) return Array.isArray(condition.includes) ? condition.includes.includes(actual) : actual === condition.includes;
-        if ('truthy' in condition) return Boolean(actual) === condition.truthy;
-        return Boolean(actual);
+    runKineticBatch(() => {
+        if (row.animated) removeAutoPoints(instance.instanceId, row.key, row.lane.map(pt => pt.tick));
+        setParam(instance.instanceId, row.key, structuredClone(row.p.default));
     });
 }
 
-function jumpToKey(tick) { kinetic.transport.playheadTick = tick; }
-function setKeyInterpolation(key, tick, interp) {
-    updateAutoPoint(instance.instanceId, key, tick, { interp });
-}
-function formatTick(tick) { return Math.round(tick).toString().padStart(4, '0'); }
+// clip actions
 
-// note node
+let baking = $state(false);
+
+async function handleRebake() {
+    if (!instance || baking) return;
+    baking = true;
+    await new Promise(requestAnimationFrame);
+    try {
+        const r = rebakeComposite(instance.instanceId, { palette: editor.palette, devices: kinetic.devices }, {});
+        if (!r.ok) showToast(r.reason ?? t('toasts.kinetic.bakeFailed'), 'error');
+    } finally {
+        baking = false;
+    }
+}
+
+function handleUnbake() {
+    if (instance) unbakeComposite(instance.instanceId);
+}
 
 function handleConvertClip() {
+    if (!instance) return;
     const r = convertClipToNote(instance.instanceId);
     if (!r.ok) { showToast(r.reason, 'error'); return; }
-    if (r.hadAutomation) showToast('Speed/Transpose automation could not be converted and was dropped.', 'warning', 5000);
-    else if (r.dropped) showToast(`${r.dropped} event(s) had no addressable pad`, 'info', 4000);
-    openNoteEditor(instance.instanceId);
+    if (r.hadAutomation) showToast(t('toasts.kinetic.automationDropped'), 'warning', 5000);
+    else if (r.dropped) showToast(t('toasts.kinetic.droppedEvents', { count: r.dropped }), 'info', 4000);
+    openNoteEditor(r.instanceId ?? instance.instanceId);
 }
-
 </script>
 
+<div class="insp">
 {#if instance && def}
-    <div class="insp-header">
-        <span class="insp-icon">{def.icon}</span>
+
+<header class="head" style="--node-category-color:{def.color ?? 'var(--color-accent)'}; --node-category-glow: {def.glowColor ?? def.color ?? 'var(--color-accent)'};">
+    <span class="head-mark" aria-hidden="true"></span>
+
+    <div class="head-text">
         {#if renaming}
             <input
-                class="al-text-input insp-rename-input"
+                class="al-text-input head-rename"
+                bind:this={renameInput}
+                aria-label={t('studio.inspector.nodeNameAria')}
                 bind:value={renameDraft}
                 onblur={commitRename}
                 onkeydown={onRenameKeydown}
-                autofocus
             />
         {:else}
-            <span
-                class="insp-label"
-                ondblclick={startRename}
-                title="Double-click to rename"
-            >{instance.label || def.label}</span>
-        {/if}
-        <div class="insp-actions">
             <button
-                class="al-btn al-btn-sm {instance.enabled ? '' : 'al-btn-danger'}"
-                onclick={() => toggleNode(instance.instanceId)}
-                title={instance.enabled ? 'Bypass' : 'Bypassed. Click to re-enable'}
-            >{instance.enabled ? '⏺' : '⏸'}</button>
-            <button class="al-btn al-btn-sm al-btn-ghost" onclick={() => removeNode(instance.instanceId)}>✕</button>
-        </div>
-    </div>
-
-    <div class="insp-node-meta">
-        <span class="insp-kind">{def.category}{def.subcategory ? ` / ${def.subcategory}` : ''}</span>
-        {#if def.hint}<p class="al-hint-text insp-node-hint">{def.hint}</p>{/if}
-    </div>
-
-    {#if instance.nodeId === 'composite'}
-        <div class="insp-composite-block">
-            <button class="al-btn al-btn-blue" style="width:100%" onclick={() => openComposite(instance.instanceId)}>
-                ▣ Open composite
-            </button>
-            <div class="insp-bake-row">
-                <span class="al-status-pill">
-                    <span class="al-status-dot {instance.baked ? 'ok' : ''}"></span>
-                    {instance.baked ? 'Baked' : 'Not baked'}
-                </span>
-                {#if instance.baked}
-                    <button class="al-btn" style="width:100%" onclick={() => openNoteEditor(instance.instanceId)}>
-                        ♪ Open bake in Note editor
-                    </button>
-                    <button class="al-btn al-btn-sm" onclick={handleRebake}>↻ Re-bake</button>
-                    <button class="al-btn al-btn-sm al-btn-ghost" onclick={handleUnbake}>Un-bake</button>
-                {:else}
-                    <button class="al-btn al-btn-sm al-btn-green" onclick={handleRebake}>⬢ Bake</button>
-                {/if}
-            </div>
-        </div>
-        <div class="al-divider"></div>
-    {/if}
-    {#if instance.nodeId === 'clipImport'}
-        <button class="al-btn al-btn-blue" style="width:100%;margin-bottom:14px" onclick={handleConvertClip}>
-            ♪ Convert to Note node
-        </button>
-    {/if}
-
-    <div class="insp-params">
-        {#each Object.entries(def.params) as [key, p]}
-            {#if isParamVisible(p)}
-            {@const value = displayValue(key)}
-            {@const canAnimate = p.animatable === true && ['knob', 'float', 'int'].includes(p.type)}
-            {@const state = canAnimate ? animateState(key) : null}
-            {@const hasHint = Boolean(p.hint)}
-            {@const compactControl = ['knob', 'toggle'].includes(p.type)}
-            <section class="insp-param-card" class:insp-param-animated={canAnimate && state !== 'off'}>
-                <div class="insp-param-head">
-                    <p class="al-label insp-param-label">{p.label}</p>
-                    {#if canAnimate}
-                        <div class="insp-animate-row">
-                            {#if state !== 'off'}
-                                <button class="insp-reveal-btn" onclick={() => requestCurveReveal(instance.instanceId, key)} title="Open this curve in the Spline panel">{laneFor(key).length} keys ↗</button>
-                            {/if}
-                            <button
-                                class="insp-animate-btn {state !== 'off' ? 'active' : ''} {state === 'keyAtPlayhead' ? 'at-playhead' : ''}"
-                                onclick={() => toggleKeyframe(key)}
-                                title={animateTitle(state)}
-                                aria-label={animateTitle(state)}
-                            >{animateIcon(state)}</button>
-                        </div>
-                    {/if}
-                </div>
-                {#if compactControl && hasHint}<p class="al-hint-text insp-field-hint">{p.hint}</p>{/if}
-                <div class="insp-control-row" class:compact={compactControl}>
-                    {#if p.type === 'knob'}
-                        <KnobControl
-                            label="" value={value} min={p.min} max={p.max}
-                            unit={p.unit ?? ''} wrap={p.wrap ?? false} decimals={p.decimals ?? 0}
-                            hint=""
-                            onchange={v => commitParamValue(key, v)}
-                        />
-                    {:else if p.type === 'toggle'}
-                        <ToggleControl
-                            label="" value={value} hint=""
-                            onchange={v => setParam(instance.instanceId, key, v)}
-                        />
-                    {:else if p.type === 'select'}
-                        <SelectControl
-                            label="" value={value}
-                            options={(instance.nodeId === 'output' && key === 'target') ? outputTargetOptions : p.options}
-                            hint=""
-                            onchange={v => setParam(instance.instanceId, key, v)}
-                        />
-                    {:else if p.type === 'text'}
-                        <TextControl label="" value={value ?? p.default} hint="" maxLength={p.maxLength ?? 128}
-                            onchange={v => setParam(instance.instanceId, key, v)} />
-                    {:else if p.type === 'colourOrGradient'}
-                        <ColourOrGradientControl
-                            label="" value={value} hint=""
-                            onchange={v => setParam(instance.instanceId, key, v)}
-                        />
-                    {:else if p.type === 'clipImport'}
-                        <ClipImportControl
-                            label="" value={value}
-                            onchange={v => setParam(instance.instanceId, key, v)}
-                        />
-                    {:else if p.type === 'int' || p.type === 'float'}
-                        <div class="insp-number-wrap">
-                            <input
-                                type="number"
-                                class="al-num-input"
-                                value={value}
-                                min={p.min}
-                                max={p.max}
-                                step={p.step ?? (p.type === 'int' ? 1 : 0.01)}
-                                onchange={e => {
-                                    const parsed = p.type === 'int' ? parseInt(e.currentTarget.value, 10) : parseFloat(e.currentTarget.value);
-                                    if (Number.isFinite(parsed)) commitParamValue(key, parsed);
-                                }}
-                            />
-                        </div>
-                    {:else if instance.nodeId === 'noteNode'}
-                        <div>
-                            <button class="al-btn al-btn-blue" style="min-width:100%" onclick={() => openNoteEditor(instance.instanceId)}>♪ Open Note Roll</button>
-                        </div>
-                    {:else if p.type === 'splinePoints'}
-                        <div class="insp-spline-summary">
-                            <p class="al-label">{p.label}</p>
-                            <p class="al-hint-text">{value?.points?.length ?? 0} points · {value?.curveType ?? 'linear'}</p>
-                            <button class="al-btn al-btn-blue al-btn-sm" onclick={() => openSplineEditor(instance.instanceId)}>
-                                ✎ Open editor
-                            </button>
-                        </div>
-                    {/if}
-                </div>
-                {#if !compactControl && hasHint}<p class="al-hint-text insp-field-hint">{p.hint}</p>{/if}
-                {#if canAnimate && state !== 'off'}
-                    {@const lane = laneFor(key) ?? []}
-                    {@const currentTick = kinetic.transport.playheadTick}
-                    {@const currentKey = lane.find(point => point.tick === currentTick)}
-                    <div class="insp-keyframe-tools">
-                        <span class="insp-keyframe-status"><i></i>{currentKey ? 'Key at playhead' : 'Between keys'}</span>
-                        <div class="insp-keyframe-actions">
-                            <button class="insp-key-action" onclick={() => jumpToKey(lane[0].tick)} title="Jump to first key">⇤</button>
-                            <button class="insp-key-action" onclick={() => jumpToKey(lane.filter(point => point.tick < currentTick).at(-1)?.tick ?? lane[0].tick)} title="Previous key">‹</button>
-                            <button class="insp-key-action" onclick={() => jumpToKey(lane.find(point => point.tick > currentTick)?.tick ?? lane.at(-1).tick)} title="Next key">›</button>
-                            <button class="insp-key-action" onclick={() => jumpToKey(lane.at(-1).tick)} title="Jump to last key">⇥</button>
-                        </div>
-                        {#if currentKey}
-                            <label class="insp-interp-select" title="Interpolation from this key to the next">
-                                <span>Curve</span>
-                                <select value={currentKey.interp ?? 'linear'} onchange={e => setKeyInterpolation(key, currentTick, e.currentTarget.value)}>
-                                    {#each INTERP_TYPES as interp}<option value={interp}>{INTERP_LABELS[interp]}</option>{/each}
-                                </select>
-                            </label>
-                        {/if}
-                    </div>
-                    <div class="insp-key-strip" aria-label="Keyframe positions">
-                        {#each lane as point}
-                            <button class="insp-key-marker" class:current={point.tick === currentTick}
-                                style="--key-position:{kinetic.transport.totalDuration > 0 ? Math.max(0, Math.min(100, point.tick / kinetic.transport.totalDuration * 100)) : 0}%"
-                                onclick={() => jumpToKey(point.tick)} title="Key at tick {formatTick(point.tick)} · {point.value}"></button>
-                        {/each}
-                        <span class="insp-playhead-marker" style="--playhead-position:{kinetic.transport.totalDuration > 0 ? Math.max(0, Math.min(100, currentTick / kinetic.transport.totalDuration * 100)) : 0}%"></span>
-                    </div>
-                {/if}
-            </section>
-            {/if}
-        {/each}
-    </div>
-
-    <div class="al-divider"></div>
-
-    <div class="insp-range-block">
-        <div class="al-setting-row" style="padding:0 0 8px">
-            <div>
-                <div class="al-setting-label">Active range</div>
-                <div class="al-setting-desc">Limit this node to a tick window instead of always-on.</div>
-            </div>
-            <label class="al-toggle-wrap">
-                <input type="checkbox" checked={hasRange} onchange={toggleRange} />
-                <span class="al-dim">{hasRange ? 'Limited' : 'Always active'}</span>
-            </label>
-        </div>
-        {#if hasRange}
-            <div class="insp-range-inputs">
-                <label>
-                    <span class="al-dim" style="font-size:10px">Start</span>
-                    <input type="number" class="al-num-input" bind:value={draftStart} min="0" onchange={commitRange} />
-                </label>
-                <label>
-                    <span class="al-dim" style="font-size:10px">End</span>
-                    <input type="number" class="al-num-input" bind:value={draftEnd} min="0" onchange={commitRange} />
-                </label>
-            </div>
+                class="head-title"
+                ondblclick={startRename}
+                onkeydown={e => { if (e.key === 'F2') startRename(); }}
+                title={t('studio.inspector.renameTitle')}
+            >{instance.label || defLabel(def)}</button>
         {/if}
+        <span class="head-category" style="--node-category-color:{def.color ?? 'var(--color-accent)'}">
+            {def.subcategory ? t('studio.inspector.categorySub', { category: t('kinetic.category.' + def.category), subcategory: t('kinetic.subcategory.' + def.subcategory) }) : t('studio.inspector.categoryOnly', { category: t('kinetic.category.' + def.category) })}
+        </span>
     </div>
-{:else}
-    <p class="al-hint-text" style="padding:8px 0">Select a node in the graph to inspect it here.</p>
+
+    <div class="head-actions">
+        <button
+            type="button"
+            class="state-pill"
+            class:is-bypassed={!instance.enabled}
+            aria-pressed={!instance.enabled}
+            onclick={() => toggleNode(instance.instanceId)}
+            title={instance.enabled ? t('studio.inspector.liveTitle') : t('studio.inspector.bypassedTitle')}
+        >
+            <span class="live-dot" aria-hidden="true"></span>
+            {instance.enabled ? t('studio.inspector.live') : t('studio.inspector.bypassed')}
+        </button>
+
+        <button
+            type="button"
+            class="al-icon-btn delete-btn {confirmingDelete ? 'is-armed' : ''}"
+            onclick={onDeleteClick}
+            aria-label={confirmingDelete ? t('studio.inspector.confirmDeleteNode') : t('studio.inspector.deleteNode')}
+            title={confirmingDelete ? t('studio.inspector.clickAgainDelete') : t('studio.inspector.deleteNode')}
+        >
+            {#if confirmingDelete}
+                {t('common.delete')}
+            {:else}
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11M8 6V4h4v2m2 0-.6 9.5H6.6L6 6m3 3v4m2-4v4" /></svg>
+            {/if}
+        </button>
+    </div>
+</header>
+
+{#if defHint(def) || Preview}
+<div class="lede">
+    {#if defHint(def)}<p>{defHint(def)}</p>{/if}
+    {#if Preview}<div class="preview"><Preview params={instance.params} /></div>{/if}
+</div>
 {/if}
 
+{#if hasClipActions}
+<section class="al-group insp-group" aria-labelledby="clip-heading">
+    <div class="al-group-head">
+        <h3 class="al-group-title" id="clip-heading">{t('studio.inspector.clip')}</h3>
+    </div>
+    <div class="al-group-body clip-body">
+
+        {#if instance.nodeId === 'composite'}
+            <button type="button" class="al-btn al-btn-primary" onclick={() => openComposite(instance.instanceId)}>{t('studio.inspector.openComposite')}</button>
+            <div class="clip-row bake-row">
+                <span class="bake-state {instance.baked ? 'is-baked' : ''} {baking ? 'is-baking' : ''}">
+                    <span class="live-dot" aria-hidden="true"></span>
+                    {baking ? t('studio.inspector.baking') : instance.baked ? t('studio.inspector.baked') : t('studio.inspector.notBaked')}
+                </span>
+                <div class="clip-actions">
+                    {#if instance.baked}
+                        <button type="button" class="al-btn al-btn-sm" onclick={handleRebake} disabled={baking}>{t('studio.inspector.rebake')}</button>
+                        <button type="button" class="al-btn al-btn-sm al-btn-ghost" onclick={handleUnbake}>{t('studio.inspector.unbake')}</button>
+                        <button type="button" class="al-btn al-btn-sm" onclick={() => openNoteEditor(instance.instanceId)}>{t('studio.inspector.noteEditor')}</button>
+                    {:else}
+                        <button type="button" class="al-btn al-btn-sm al-btn-blue" onclick={handleRebake} disabled={baking}>{t('studio.inspector.bake')}</button>
+                    {/if}
+                </div>
+            </div>
+        {/if}
+
+        {#if instance.nodeId === 'clipImport'}
+            <button type="button" class="al-btn al-btn-primary" onclick={handleConvertClip}>{t('studio.inspector.convertToNote')}</button>
+        {/if}
+
+        {#if instance.nodeId === 'airbot'}
+            <button type="button" class="al-btn al-btn-primary" onclick={() => airbot()?.openFromNode(instance.instanceId)}>{t('studio.inspector.openAirbot')}</button>
+        {/if}
+
+    </div>
+</section>
+{/if}
+
+{#if hasParams}
+<div class="param-stack">
+    {#each paramGroups as group}
+        <section class="al-group insp-group">
+            {#if group.title || group.titleKey}
+                <div class="al-group-head">
+                    <h3 class="al-group-title">{group.titleKey ? t(group.titleKey) : group.title}</h3>
+                    <span class="group-count">{group.rows.length}</span>
+                </div>
+            {/if}
+            <div class="al-group-body">
+                {#each group.rows as row (row.key)}
+                    <ParamRow
+                        label={row.label}
+                        stacked={row.stacked}
+                        isDefault={row.isDefault}
+                        animatable={row.animatable}
+                        animated={row.animated}
+                        keyState={row.state}
+                        hint={row.hint}
+                        onreset={() => resetParam(row)}
+                        onkey={() => toggleKeyframe(row)}
+                    >
+                        {#if row.p.type === 'knob'}
+                            <KnobControl
+                                label=""
+                                ariaLabel={row.label}
+                                value={row.value}
+                                min={row.p.min}
+                                max={row.p.max}
+                                unit={row.p.unit ?? ''}
+                                wrap={row.p.wrap ?? false}
+                                decimals={row.p.decimals ?? 0}
+                                ondragstart={() => pushKineticUndo()}
+                                onchange={v => commitNumeric(row, v)}
+                            />
+                        {:else if row.p.type === 'int' || row.p.type === 'float'}
+                            <ScrubField
+                                label=""
+                                ariaLabel={row.label}
+                                value={row.value}
+                                min={row.p.min}
+                                max={row.p.max}
+                                step={row.p.step ?? (row.p.type === 'int' ? 1 : 0.01)}
+                                decimals={row.p.type === 'int' ? 0 : (row.p.decimals ?? 2)}
+                                unit={row.p.unit ?? ''}
+                                defaultValue={row.p.default}
+                                ondragstart={() => pushKineticUndo()}
+                                onchange={v => commitNumeric(row, v)}
+                            />
+                        {:else if row.p.type === 'toggle'}
+                            <ToggleControl label="" ariaLabel={row.label} value={row.value} onchange={v => commitStatic(row, v)} />
+                        {:else if row.p.type === 'select'}
+                            <SelectControl
+                                label=""
+                                ariaLabel={row.label}
+                                value={row.value}
+                                options={(instance.nodeId === 'output' && row.key === 'target') ? outputTargetOptions : row.p.options}
+                                onchange={v => commitStatic(row, v)}
+                            />
+                        {:else if row.p.type === 'segmented'}
+                            <Segmented size="sm" ariaLabel={row.label} value={row.value} options={row.p.options} onchange={v => commitStatic(row, v)} />
+                        {:else if row.p.type === 'text'}
+                            <TextControl label="" ariaLabel={row.label} value={row.value ?? row.p.default} maxLength={row.p.maxLength ?? 128} onchange={v => commitStatic(row, v)} />
+                        {:else if row.p.type === 'colourOrGradient'}
+                            <ColourOrGradientControl label="" ariaLabel={row.label} value={row.value} onchange={v => commitStatic(row, v)} />
+                        {:else if row.p.type === 'clipImport'}
+                            <ClipImportControl label="" value={row.value} onchange={v => commitStatic(row, v)} />
+                        {:else if row.p.type === 'splinePoints'}
+                            <div class="spline">
+                                <span class="al-hint-text">{t('studio.inspector.splinePoints', { count: row.value?.points?.length ?? 0, curveType: row.value?.curveType ?? 'linear' })}</span>
+                                <button type="button" class="al-btn al-btn-sm al-btn-primary" onclick={() => openSplineEditor(instance.instanceId)}>{t('studio.inspector.openEditor')}</button>
+                            </div>
+                        {/if}
+
+                        {#snippet keys()}
+                            <KeyStrip
+                                instanceId={instance.instanceId}
+                                paramKey={row.key}
+                                lane={row.lane}
+                                tick={tick}
+                                duration={duration}
+                                min={row.p.min ?? null}
+                                max={row.p.max ?? null}
+                                prevKey={row.prevKey}
+                                nextKey={row.nextKey}
+                                curveKey={row.curveKey}
+                                onseek={t => seekTo(t)}
+                                onsetcurve={(t, interp) => setCurve(row.key, t, interp)}
+                            />
+                        {/snippet}
+                    </ParamRow>
+                {/each}
+            </div>
+        </section>
+    {/each}
+</div>
+{:else}
+<p class="al-hint-text no-params">{t('studio.inspector.noParams')}</p>
+{/if}
+
+<section class="al-group insp-group range" aria-labelledby="range-heading">
+    <div class="al-group-head range-head">
+        <div class="range-text">
+            <h3 class="al-group-title" id="range-heading">{t('studio.inspector.activeRange')}</h3>
+            <span class="range-sub">{hasRange ? t('studio.inspector.runsInWindow') : t('studio.inspector.runsWhole')}</span>
+        </div>
+        <label class="al-toggle-wrap">
+            <input type="checkbox" checked={hasRange} onchange={toggleRange} aria-label={t('studio.inspector.limitRangeAria')} />
+            <span class="al-dim">{hasRange ? t('studio.inspector.limited') : t('studio.inspector.always')}</span>
+        </label>
+    </div>
+    {#if hasRange}
+        <div class="al-group-body range-inputs">
+            <label class="range-field">
+                <span class="al-label">{t('studio.inspector.start')}</span>
+                <ScrubField label="" ariaLabel={t('studio.inspector.rangeStartAria')} value={draftStart} min={0} step={1} decimals={0} onchange={v => { draftStart = v; commitRange(); }} />
+            </label>
+            <label class="range-field">
+                <span class="al-label">{t('studio.inspector.end')}</span>
+                <ScrubField label="" ariaLabel={t('studio.inspector.rangeEndAria')} value={draftEnd} min={0} step={1} decimals={0} onchange={v => { draftEnd = v; commitRange(); }} />
+            </label>
+        </div>
+    {/if}
+</section>
+
+{:else}
+
+<div class="empty">
+    <div class="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="14.5" width="7" height="5" rx="1.5"/><path d="M10.5 7h3.5a2 2 0 0 1 2 2v5.5"/></svg>
+    </div>
+    <h3 class="empty-title">{t('studio.inspector.noNodeSelected')}</h3>
+    <p class="al-hint-text">{t('studio.inspector.emptyHint')}</p>
+    <p class="empty-kbd"><kbd>{t('studio.inspector.doubleClick')}</kbd> {t('studio.inspector.emptyKbdRest')}</p>
+</div>
+
+{/if}
+</div>
+
 <style>
-.insp-header { display:flex; align-items:center; gap:8px; margin-bottom:10px; padding-bottom:9px; border-bottom:1px solid var(--color-border); }
-.insp-icon  { font-size: 18px; }
-.insp-label { font-size: 14px; font-weight: 600; flex: 1; cursor: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.insp-rename-input { flex: 1; height: 26px; font-size: 13px; font-weight: 600; }
-.insp-actions { display: flex; gap: 4px; }
-.insp-params { display:flex; flex-direction:column; gap:0; }
-.insp-number-wrap { flex: 1; }
-.insp-node-meta { margin:0 0 16px; padding:0 0 12px; border-bottom:1px solid var(--color-border); }
-.insp-kind { color:var(--color-text-dim); font-size:10px; text-transform:capitalize; }
-.insp-node-hint { margin:4px 0 0; line-height:1.45; }
-.insp-param-card { display:flex; flex-direction:column; gap:7px; padding:11px 0 12px; border-bottom:1px solid var(--color-border); }
-.insp-param-head { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:22px; }
-.insp-param-label { margin:0; line-height:1.35; }
-.insp-animate-row { display:flex; align-items:center; justify-content:flex-end; gap:5px; flex-shrink:0; }
-.insp-field-hint { margin:0; line-height:1.45; }
-.insp-control-row { display:flex; align-items:center; min-width:0; }
-.insp-control-row > :global(.knob-wrap), .insp-control-row > :global(.toggle-wrap), .insp-control-row > :global(.sel-wrap), .insp-control-row > :global(.txt-wrap), .insp-control-row > :global(.cog-wrap), .insp-control-row > :global(.clip-wrap), .insp-control-row > .insp-number-wrap { flex:1; min-width:0; }
-.insp-control-row.compact { min-height:54px; }
-.insp-control-row.compact > :global(.knob-wrap) { flex:0 0 auto; margin-left:auto; }
-.insp-control-row.compact > :global(.toggle-wrap) { flex:0 0 auto; margin-left:auto; }
-.insp-control-row:not(.compact) > :global(.knob-wrap) { align-items:center; flex-direction:row; justify-content:flex-end; gap:8px; }
-.insp-control-row > :global(.knob-wrap) { align-items:center; flex-direction:row; gap:8px; }
-.insp-control-row > :global(.knob-wrap) :global(.al-label) { display:none; }
-.insp-control-row > :global(.knob-wrap) :global(.knob-body) { flex-shrink:0; }
-.insp-control-row > :global(.knob-wrap) :global(.knob-body svg) { width:56px; height:56px; }
-.insp-control-row > :global(.knob-wrap) :global(.knob-readout) { margin-top:-5px; }
-.insp-control-row > :global(.toggle-wrap) { display:flex; align-items:center; justify-content:flex-end; }
-.insp-control-row > :global(.toggle-wrap) :global(.al-setting-label), .insp-control-row > :global(.toggle-wrap) :global(.al-hint-text) { display:none; }
-.insp-control-row > :global(.toggle-wrap) :global(.al-toggle-wrap) { margin:0; }
-.insp-control-row > :global(.sel-wrap), .insp-control-row > :global(.txt-wrap), .insp-control-row > .insp-number-wrap { padding-top:2px; }
-.insp-control-row > :global(.sel-wrap) :global(.al-label), .insp-control-row > :global(.txt-wrap) :global(.al-label) { display:none; }
-.insp-control-row > :global(.sel-wrap) :global(.al-hint-text), .insp-control-row > :global(.txt-wrap) :global(.al-hint-text) { display:none; }
-.insp-control-row :global(.al-select), .insp-control-row :global(.al-text-input), .insp-control-row :global(.al-num-input) { width:100%; }
 
-.insp-composite-block { display:flex; flex-direction:column; gap:8px; margin-bottom:14px; }
-.insp-bake-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-
-.insp-range-block  { display:flex; flex-direction:column; gap:10px; padding-top:2px; }
-.insp-range-inputs { display:flex; gap:12px; }
-.insp-range-inputs label { display:flex; flex-direction:column; gap:3px; }
-
-.insp-animate-btn {
-    width: 22px; height: 22px; border-radius: var(--radius-sm, 4px);
-    display: flex; align-items: center; justify-content: center;
-    background: transparent; border: 1px solid var(--color-border);
-    color: var(--color-text-dim); font-size: 11px; cursor: pointer;
-    flex-shrink: 0;
+.insp {
+    display:        flex;
+    flex:           1 1 auto;
+    flex-direction: column;
+    gap:            var(--space-3);
+    min-height:     0;
+    overflow-y:     auto;
+    padding:        0 var(--space-3) var(--space-5);
 }
-.insp-animate-btn:hover  { border-color: var(--color-border-bright); color: var(--color-text-secondary); }
-.insp-animate-btn.active { background: var(--color-accent-subtle); border-color: var(--color-accent-border); color: var(--color-accent-text); }
-.insp-animate-btn.at-playhead { box-shadow:inset 0 -2px var(--color-accent); }
-.insp-animate-btn:focus-visible, .insp-key-action:focus-visible, .insp-key-marker:focus-visible, .insp-reveal-btn:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
-.insp-reveal-btn {
-    background: transparent; border: none; padding: 3px 2px;
-    font-size: 9px; color: var(--color-text-secondary); cursor: pointer;
-    font-family: 'Geist Mono', monospace;
+/* the scroll port must not squeeze its children — groups keep their height */
+.insp > * { flex: 0 0 auto; }
+
+/* identity header */
+
+.head {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 calc(-1 * var(--space-3));
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+    background: transparent;
+    backdrop-filter: blur(14px) saturate(1.3);
+    -webkit-backdrop-filter: blur(14px) saturate(1.3);
 }
-.insp-reveal-btn:hover { color: var(--color-accent-text); text-decoration: underline; }
-.insp-keyframe-tools { display:flex; align-items:center; gap:6px; min-height:23px; }
-.insp-keyframe-status { display:flex; align-items:center; gap:5px; flex:1; min-width:0; color:var(--color-text-dim); font-size:9px; }
-.insp-keyframe-status i { width:5px; height:5px; border-radius:50%; background:var(--color-border-bright); }
-.insp-keyframe-status:has(+ .insp-keyframe-actions) i { background:var(--color-accent); }
-.insp-keyframe-actions { display:flex; gap:2px; }
-.insp-key-action { width:21px; height:20px; border:1px solid var(--color-border); border-radius:var(--radius-sm, 4px); background:var(--color-surface-1); color:var(--color-text-secondary); cursor:pointer; font-size:12px; line-height:1; }
-.insp-key-action:hover { border-color:var(--color-accent-border); color:var(--color-accent-text); }
-.insp-interp-select { display:flex; align-items:center; gap:4px; padding-left:5px; border-left:1px solid var(--color-border); color:var(--color-text-dim); font-size:9px; }
-.insp-interp-select select { max-width:82px; border:0; outline:0; background:transparent; color:var(--color-text-secondary); font-size:9px; }
-.insp-key-strip { position:relative; height:4px; background:var(--color-surface-2); margin:2px 0 3px; }
-.insp-key-marker { position:absolute; left:var(--key-position); top:50%; z-index:1; width:6px; height:6px; padding:0; border:1px solid var(--color-accent); border-radius:50%; background:var(--color-surface-0); transform:translate(-50%,-50%); cursor:pointer; }
-.insp-key-marker.current { background:var(--color-accent); }
-.insp-playhead-marker { position:absolute; left:var(--playhead-position); top:-3px; height:14px; width:1px; background:var(--color-text); opacity:.65; transform:translateX(-50%); pointer-events:none; }
+.head::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--node-category-color);
+    -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 50%), transparent);
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 50%), transparent);
+}
+.head-mark {
+    width:         4px;
+    height:        34px;
+    flex:          0 0 auto;
+    border-radius: var(--radius-full);
+    background:    var(--node-category-color);
+    box-shadow:    0 0 10px color-mix(in srgb, var(--node-category-glow) 55%, transparent);
+}
+.head-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.head-title {
+    align-self:    flex-start;
+    max-width:     100%;
+    padding:       0;
+    margin:        0;
+    background:    none;
+    border:        0;
+    font:          inherit;
+    font-size:     var(--font-size-lg);
+    font-weight:   var(--font-weight-semibold);
+    letter-spacing: -0.02em;
+    color:         var(--color-text);
+    cursor:        text;
+    text-align:    left;
+    overflow:      hidden;
+    text-overflow: ellipsis;
+    white-space:   nowrap;
+}
+.head-title:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; border-radius: var(--radius-xs); }
+.head-rename { height: 28px; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
+.head-category {
+    display:     inline-flex;
+    align-items: center;
+    gap:         5px;
+    width:       fit-content;
+    color:       var(--color-text-dim);
+    font-size:   var(--font-size-xs);
+    line-height: 1.2;
+}
+.category-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: var(--node-category-color); }
+
+.head-actions { display: inline-flex; align-items: center; gap: var(--space-1); flex-shrink: 0; }
+
+.state-pill {
+    display:         inline-flex;
+    align-items:     center;
+    justify-content: center;
+    gap:             6px;
+    height:          26px;
+    padding:         0 var(--space-2);
+    border:          1px solid var(--color-success-border);
+    border-radius:   var(--radius-sm);
+    background:      var(--color-success-subtle);
+    color:           var(--color-success);
+    font:            inherit;
+    font-size:       var(--font-size-xs);
+    font-weight:     var(--font-weight-medium);
+    cursor:          pointer;
+    white-space:     nowrap;
+    transition:      background var(--duration-fast) var(--ease-smooth),
+                     border-color var(--duration-fast) var(--ease-smooth),
+                     color var(--duration-fast) var(--ease-smooth);
+}
+.state-pill:hover { background: var(--color-success-glow); }
+.state-pill.is-bypassed {
+    border-color: var(--color-warning-border);
+    background:   var(--color-warning-subtle);
+    color:        var(--color-warning);
+}
+.state-pill.is-bypassed:hover { background: var(--color-warning-glow); }
+.state-pill:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+.live-dot { width: 6px; height: 6px; border-radius: var(--radius-full); flex-shrink: 0; background: currentColor; }
+.state-pill .live-dot { box-shadow: 0 0 8px currentColor; }
+
+.delete-btn { width: 26px; height: 26px; }
+.delete-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.delete-btn.is-armed {
+    width:        auto;
+    padding:      0 var(--space-2);
+    border-color: var(--color-danger-border);
+    background:   var(--color-danger-subtle);
+    color:        var(--color-danger);
+    font-size:    var(--font-size-xs);
+    font-weight:  var(--font-weight-medium);
+}
+
+/* description */
+
+.lede p {
+    border:        1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background:    var(--color-surface-0);
+    padding:       var(--space-2) var(--space-3);
+    font-size:     var(--font-size-xs);
+    line-height:   var(--line-height-base);
+    color:         var(--color-text-secondary);
+}
+.preview { margin-top: var(--space-3); }
+
+/* grouped modules */
+
+.param-stack { display: flex; flex-direction: column; gap: var(--space-2); }
+.insp-group { }
+.group-count {
+    font-size:            var(--font-size-2xs);
+    color:                var(--color-text-dim);
+    font-variant-numeric: tabular-nums;
+}
+
+/* clip */
+
+.clip-body { display: flex; flex-direction: column; gap: var(--space-2); padding-block: var(--space-3); }
+.clip-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.clip-actions { display: flex; gap: var(--space-1); flex-wrap: wrap; }
+
+.bake-state {
+    display:     inline-flex;
+    align-items: center;
+    gap:         var(--space-2);
+    font-size:   var(--font-size-xs);
+    color:       var(--color-text-dim);
+}
+.bake-state.is-baked { color: var(--color-text-secondary); }
+.bake-state.is-baked .live-dot { background: var(--color-success); box-shadow: var(--glow-success); }
+.bake-state.is-baking { color: var(--color-accent-text); }
+.bake-state.is-baking .live-dot { background: var(--color-accent); box-shadow: var(--glow-accent); }
+
+/* spline summary */
+
+.spline { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; }
+
+/* active range */
+
+.no-params { padding: var(--space-2) 0; }
+.range-head { gap: var(--space-3); }
+.range-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.range-sub { font-size: var(--font-size-2xs); color: var(--color-text-dim); line-height: 1.3; }
+.range-inputs { display: flex; gap: var(--space-3); padding-block: var(--space-2) var(--space-3); }
+.range-field { display: flex; flex-direction: column; gap: var(--space-1); flex: 1; min-width: 0; }
+.range-field .al-label { margin: 0; }
+
+/* empty state */
+
+.empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: var(--space-5) var(--space-1); }
+.empty-icon {
+    display:         grid;
+    place-items:     center;
+    width:           38px;
+    height:          38px;
+    margin-bottom:   var(--space-1);
+    border:          1px solid var(--color-border);
+    border-radius:   var(--radius-md);
+    background:      var(--color-surface-0);
+    color:           var(--color-text-dim);
+}
+.empty-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.empty-title { font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); letter-spacing: -0.01em; color: var(--color-text); }
+.empty .al-hint-text { max-width: 30ch; line-height: var(--line-height-base); }
+.empty-kbd { font-size: var(--font-size-xs); color: var(--color-text-dim); }
+.empty-kbd kbd {
+    display:         inline-block;
+    padding:         1px 5px;
+    border:          1px solid var(--color-border-bright);
+    border-radius:   var(--radius-xs);
+    background:      var(--color-surface-1);
+    box-shadow:      var(--shadow-btn);
+    font-family:     inherit;
+    font-size:       var(--font-size-2xs);
+    color:           var(--color-text-secondary);
+}
+
+@media (max-width: 320px) {
+    .head { flex-wrap: wrap; }
+    .head-actions { width: 100%; justify-content: flex-end; }
+}
 </style>

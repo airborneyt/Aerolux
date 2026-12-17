@@ -1,26 +1,16 @@
 <!-- src/components/studio/controls/ColourOrGradientControl.svelte -->
-<!--
-    colour controls for generator and simulation nodes
-
-    value shape:
-        { mode: 'palette', index: number }
-        { mode: 'gradient', gradientId: 'current' | <presetId>, cycleMode: 'synced' | 'perTrigger', cycleTicks: number }
-
-    modes:
-        'synced'        = the whole device cycles through the gradient together based on absolute time (a pad that lights up mid-cycle joins other pads)
-        'perTrigger'    = each pad's own cycle restarts whenever that pad is fired. this has two extra modes on its own:
-                            - 'linked' = a pixel renders its gradient only for as long as it is lit. the gradient can get cut off mid-cycle in this
-                            - 'full' = a pixel renders its gradient entirely, regardless of how long it is supposed to stay on
--->
+<!-- value: {mode:'palette',index} | {mode:'gradient',gradientId,cycleMode,cycleTicks}. perTrigger restarts pad cycle on fire; linked renders only while lit, so a brief tap shows a partial cycle -->
 <script>
 import { onMount } from 'svelte';
 import { editor } from '../../../stores/velocity.svelte.js';
-import { toHex } from '../../../lib/aerolux/palette.js';
+import { toHex } from '../../../lib/aerolux/velocity/palette.js';
 import { availableGradients, registerGradient } from '../../../stores/kinetic.svelte.js';
-import { loadPresets } from '../../../lib/aerolux/presets.js';
+import { loadPresets } from '../../../lib/aerolux/velocity/presets.js';
+import { t } from '../../../stores/locale.svelte.js';
 
 let {
-    label    = 'Colour',
+    label    = '',
+    ariaLabel = '',
     value    = { mode: 'palette', index: 1 },
     hint     = '',
     onchange = () => {},
@@ -43,7 +33,7 @@ function setMode(m) {
     }
 }
 
-// palette mode: 16x8 grid ––––––––––––––––––––––––––––––––––––––––––
+// palette mode: 16x8 grid
 function indexAt(col, rfb) {
     return Math.floor(col / 4) * 32 + rfb * 4 + (col % 4);
 }
@@ -70,7 +60,7 @@ function pickPaletteIndex(idx) {
     onchange({ mode: 'palette', index: idx });
 }
 
-// gradient mode ––––––––––––––––––––––––––––––––––––––––––––––––––––
+// gradient mode
 let localPresets = $state([]);
 
 function registerPresetGradient(preset) {
@@ -89,7 +79,7 @@ onMount(async () => {
 });
 
 const gradientList = $derived.by(() => [
-    { id: 'current', label: 'Current gradient (live)' },
+    { id: 'current', label: t('studio.colour.currentGradient') },
     ...localPresets.map(preset => ({ id: preset.id, label: preset.name ?? preset.id })),
 ]);
 
@@ -125,13 +115,13 @@ const holdMode  = $derived(value?.holdMode ?? 'linked');
 
 <div class="cog-wrap">
     <div class="cog-header">
-        <p class="al-label" style="margin:0">{label}</p>
+        {#if label}<p class="al-label" style="margin:0">{label}</p>{/if}
         <div class="cog-mode-toggle">
             <button class="al-btn al-btn-sm {mode === 'palette' ? 'al-btn-blue' : ''}" aria-pressed={mode === 'palette'} onclick={() => setMode('palette')}>
-                Colour
+                {t('studio.colour.colour')}
             </button>
             <button class="al-btn al-btn-sm {mode === 'gradient' ? 'al-btn-blue' : ''}" aria-pressed={mode === 'gradient'} onclick={() => setMode('gradient')}>
-                Gradient
+                {t('studio.colour.gradient')}
             </button>
         </div>
     </div>
@@ -143,14 +133,16 @@ const holdMode  = $derived(value?.holdMode ?? 'linked');
             <div class="cog-swatch" style="background:{selectedHex}"></div>
             <span class="cog-idx">#{value?.index ?? 8}</span>
         </div>
-        <div class="cog-palette-grid">
+        <div class="cog-palette-grid" role="group" aria-label={t('studio.colour.paletteAria', { name: ariaLabel || label || t('studio.colour.colour') })}>
             {#each paletteGrid as row}
                 {#each row as cell}
                     <button
                         class="cog-pad {cell.idx === (value?.index ?? 8) ? 'selected' : ''} {cell.idx === 0 ? 'disabled' : ''}"
                         style="background:{cell.hex}"
+                        aria-label={t('studio.colour.paletteColourAria', { index: cell.idx, hex: cell.hex })}
+                        aria-pressed={cell.idx === (value?.index ?? 8)}
                         onclick={() => pickPaletteIndex(cell.idx)}
-                        title="Index {cell.idx} — {cell.hex}"
+                        title={t('studio.colour.indexTitle', { index: cell.idx, hex: cell.hex })}
                         disabled={cell.idx === 0}
                     ></button>
                 {/each}
@@ -165,7 +157,7 @@ const holdMode  = $derived(value?.holdMode ?? 'linked');
                 {/each}
             </div>
         {:else}
-            <p class="al-hint-text">No gradient data yet. Pick a source below, or initialise Velocity.</p>
+            <p class="al-hint-text">{t('studio.colour.noGradientData')}</p>
         {/if}
 
         <select class="al-select" value={value?.gradientId ?? 'current'} onchange={e => patchGradientValue({ gradientId: e.target.value })}>
@@ -175,57 +167,57 @@ const holdMode  = $derived(value?.holdMode ?? 'linked');
         </select>
 
         <div class="cog-cycle-row">
-            <span class="al-dim" style="font-size:10px">Cycle</span>
+            <span class="al-dim" style="font-size:10px">{t('studio.colour.cycle')}</span>
             <div class="cog-cycle-toggle">
                 <button
                     class="al-btn al-btn-sm {cycleMode === 'synced' ? 'al-btn-blue' : ''}"
                     onclick={() => patchGradientValue({ cycleMode: 'synced' })}
-                    title="Every lit pad shows the same colour at the same moment, regardless of when each pad turned on."
-                >Synced</button>
+                    title={t('studio.colour.syncedTitle')}
+                >{t('studio.colour.synced')}</button>
                 <button
                     class="al-btn al-btn-sm {cycleMode === 'perTrigger' ? 'al-btn-blue' : ''}"
                     onclick={() => patchGradientValue({ cycleMode: 'perTrigger' })}
-                    title="Each pad plays the gradient once, starting the instant that pad turns on."
-                >Per-pad</button>
+                    title={t('studio.colour.perPadTitle')}
+                >{t('studio.colour.perPad')}</button>
             </div>
         </div>
         <p class="al-hint-text" style="margin-top:-2px">
             {#if cycleMode === 'synced'}
-                The whole device cycles through the gradient together. A pad that fires mid-cycle joins wherever the cycle currently is.
+                {t('studio.colour.syncedDesc')}
             {:else}
-                Each pad replays the gradient once from the moment it fires, independent of every other pad.
+                {t('studio.colour.perPadDesc')}
             {/if}
         </p>
 
         <div class="cog-pos-row">
-            <span class="al-dim" style="font-size:10px;width:72px">Cycle length</span>
+            <span class="al-dim" style="font-size:10px;width:72px">{t('studio.colour.cycleLength')}</span>
             <input type="number" class="al-num-input" style="width:64px"
                 value={value?.cycleTicks ?? 96} min="1" step="1"
                 onchange={e => patchGradientValue({ cycleTicks: Math.max(1, Math.round(parseFloat(e.target.value))) })} />
-            <span class="al-dim" style="font-size:10px">ticks</span>
+            <span class="al-dim" style="font-size:10px">{t('studio.colour.ticks')}</span>
         </div>
 
         {#if cycleMode === 'perTrigger'}
             <div class="cog-hold-row">
-                <span class="al-dim" style="font-size:10px">When released</span>
+                <span class="al-dim" style="font-size:10px">{t('studio.colour.whenReleased')}</span>
                 <div class="cog-cycle-toggle">
                     <button
                         class="al-btn al-btn-sm {holdMode === 'linked' ? 'al-btn-blue' : ''}"
                         onclick={() => patchGradientValue({ holdMode: 'linked' })}
-                        title="Colour stops the instant the pad goes dark, even mid-gradient."
-                    >Stop with pad</button>
+                        title={t('studio.colour.stopWithPadTitle')}
+                    >{t('studio.colour.stopWithPad')}</button>
                     <button
                         class="al-btn al-btn-sm {holdMode === 'full' ? 'al-btn-blue' : ''}"
                         onclick={() => patchGradientValue({ holdMode: 'full' })}
-                        title="Once triggered, the gradient always plays to completion, even after the pad releases."
-                    >Play full gradient</button>
+                        title={t('studio.colour.playFullTitle')}
+                    >{t('studio.colour.playFull')}</button>
                 </div>
             </div>
             <p class="al-hint-text" style="margin-top:-2px">
                 {#if holdMode === 'full'}
-                    A brief tap still plays the whole gradient through to the end before going dark.
+                    {t('studio.colour.holdFullDesc')}
                 {:else}
-                    A brief tap only shows whatever part of the gradient overlapped with the pad being lit.
+                    {t('studio.colour.holdLinkedDesc')}
                 {/if}
             </p>
         {/if}

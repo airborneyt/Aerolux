@@ -1,279 +1,628 @@
 <!-- src/components/studio/PowerToolsPanel.svelte -->
-<!-- one-shot bulk pattern edits: colour assignment, spatial/temporal transforms, misc -->
 <script>
+import { onMount } from 'svelte';
 import { editor } from '../../stores/velocity.svelte.js';
 import { availableGradients } from '../../stores/kinetic.svelte.js';
-import { loadPresets } from '../../lib/aerolux/presets.js';
-import { toHex } from '../../lib/aerolux/palette.js';
+import { loadPresets } from '../../lib/aerolux/velocity/presets.js';
+import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import * as T from '../../lib/aerolux/kinetic/noteTools.js';
-import { onMount } from 'svelte';
+import Segmented from './controls/Segmented.svelte';
+import { t, formatNumber, formatPercent } from '../../stores/locale.svelte.js';
 
-let { pattern, selectedIds, apply = () => {} } = $props();
+let { pattern, selectedIds = [], apply = () => {} } = $props();
 
-const hasSel = $derived(selectedIds.length > 0);
-const scopeLabel = $derived(hasSel ? `${selectedIds.length} selected note${selectedIds.length === 1 ? '' : 's'}` : 'all notes (nothing selected)');
+// constants
+
+const PIVOT = [
+    { value: 'selection', labelKey: 'studio.powerTools.pivotSelection', titleKey: 'studio.powerTools.pivotSelectionTitle' },
+    { value: 'pattern',   labelKey: 'studio.powerTools.pivotPattern',   titleKey: 'studio.powerTools.pivotPatternTitle' },
+];
+const CYCLE = [
+    { value: 'synced',     labelKey: 'studio.powerTools.cycleSynced',  titleKey: 'studio.powerTools.cycleSyncedTitle' },
+    { value: 'perTrigger', labelKey: 'studio.powerTools.cyclePerPad', titleKey: 'studio.powerTools.cyclePerPadTitle' },
+    { value: 'individual', labelKey: 'studio.powerTools.cycleExpand',  titleKey: 'studio.powerTools.cycleExpandTitle' },
+];
+const CYCLE_HINT = $derived({
+    synced:     t('studio.powerTools.cycleHintSynced'),
+    perTrigger: t('studio.powerTools.cycleHintPerTrigger'),
+    individual: t('studio.powerTools.cycleHintIndividual'),
+});
+const AXIS = [
+    { value: 'horizontal', labelKey: 'studio.powerTools.axisHorizontal' },
+    { value: 'vertical',   labelKey: 'studio.powerTools.axisVertical' },
+];
+const ANCHOR = [
+    { value: 'earliest', labelKey: 'studio.powerTools.anchorStart',  titleKey: 'studio.powerTools.anchorStartTitle' },
+    { value: 'zero',     labelKey: 'studio.powerTools.anchorZero',   titleKey: 'studio.powerTools.anchorZeroTitle' },
+    { value: 'centre',   labelKey: 'studio.powerTools.anchorCentre', titleKey: 'studio.powerTools.anchorCentreTitle' },
+];
+const SPAN = [
+    { value: 'pattern',   labelKey: 'studio.powerTools.spanPattern',   titleKey: 'studio.powerTools.spanPatternTitle' },
+    { value: 'selection', labelKey: 'studio.powerTools.spanSelection', titleKey: 'studio.powerTools.spanSelectionTitle' },
+];
+
+// scope
+
+const hasSel     = $derived(selectedIds.length > 0);
+const empty      = $derived(pattern.notes.length === 0);
+const scope      = $derived(hasSel ? selectedIds : null);
+const scopeLabel = $derived(hasSel ? t('studio.graph.selectedCount', { count: formatNumber(selectedIds.length) }) : t('studio.powerTools.wholePattern'));
 
 function run(label, result) {
-    if (!result.ok) { apply({ ok: false, label, reason: result.reason }); return; }
-    apply({ ok: true, label, pattern: result.pattern, affected: result.affected, skipped: result.skipped, ids: selectedIds });
+    if (!result.ok) {
+        apply({ ok: false, label, reason: result.reason });
+        return;
+    }
+    apply({
+        ok: true, label,
+        pattern: result.pattern,
+        affected: result.affected,
+        skipped: result.skipped,
+        ids: selectedIds,
+    });
 }
 
-let open = $state({ colour: true, transform: false, temporal: false, misc: false });
-function toggle(k) { open[k] = !open[k]; }
+// sections
 
-// colour ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+let expanded = $state({ colour: true, transform: false, timing: false, cleanup: false });
+function toggleSection(id) { expanded[id] = !expanded[id]; }
+
+// colour
+
 let presets = $state([]);
 onMount(async () => { presets = await loadPresets(); });
-const gradientList = $derived([{ id: 'current', label: 'Current gradient (live)' }, ...presets.map(p => ({ id: p.id, label: p.name ?? p.id }))]);
-let gradientId = $state('current');
-let cycleMode = $state('synced');
-let cycleTicks = $state(96);
-let flatIndex = $state(8);
-let rowTarget = $state('touched');
-let blendTicks = $state(12);
-let blendMode = $state('normal');
+
+const gradientOptions = $derived([
+    { id: 'current', label: t('studio.powerTools.liveGradient') },
+    ...presets.map(p => ({ id: p.id, label: p.name ?? p.id })),
+]);
+
+let gradientId  = $state('current');
+let cycleMode   = $state('synced');
+let cycleTicks  = $state(96);
+let lastFlat    = $state(null);
 
 const swatchGrid = $derived.by(() => {
     const grid = [];
-    for (let r = 0; r < 8; r++) for (let col = 0; col < 16; col++) {
-        const idx = Math.floor(col / 4) * 32 + (7 - r) * 4 + (col % 4);
-        const c = editor.palette[idx];
-        grid.push({ idx, hex: c ? toHex(c.r, c.g, c.b) : '#000' });
+    for (let r = 0; r < 8; r++) {
+        for (let col = 0; col < 16; col++) {
+            const idx = Math.floor(col / 4) * 32 + (7 - r) * 4 + (col % 4);
+            const c = editor.palette[idx];
+            grid.push({ idx, hex: c ? toHex(c.r, c.g, c.b) : '#000' });
+        }
     }
     return grid;
 });
 
-function doAssignGradient() { run('Assign gradient', T.assignGradient(pattern, hasSel ? selectedIds : null, { gradientId, cycleMode, cycleTicks, gradients: availableGradients.map })); }
-function doAssignFlat(idx) { flatIndex = idx; run('Assign flat colour', T.assignFlatColour(pattern, hasSel ? selectedIds : null, idx)); }
-function doRowDefault(idx) { run('Set row default', T.setRowDefaults(pattern, hasSel ? selectedIds : null, null, { mode: 'palette', index: idx })); }
-function doClearRowDefault() { run('Clear row default', T.setRowDefaults(pattern, hasSel ? selectedIds : null, null, null)); }
-function doLegatoBlend() { run('Legato crossfade', T.setLegatoBlend(pattern, hasSel ? selectedIds : null, { blendTicks, blendMode })); }
+function doAssignGradient() {
+    run(t('studio.powerTools.tool.gradient'), T.assignGradient(pattern, scope, {
+        gradientId, cycleMode, cycleTicks, gradients: availableGradients.map,
+    }));
+}
+function doFlat(idx) {
+    lastFlat = idx;
+    run(t('studio.powerTools.tool.flatColour'), T.assignFlatColour(pattern, scope, idx));
+}
+function doRowDefault(idx) {
+    run(t('studio.powerTools.tool.rowDefault'), T.setRowDefaults(pattern, scope, null, { mode: 'palette', index: idx }));
+}
+function doClearRowDefault() {
+    run(t('studio.powerTools.tool.clearRowDefault'), T.setRowDefaults(pattern, scope, null, null));
+}
 
-// transforms –––––––––––––––––––––––––––––––––––––––––––––––––––––––
-let hueDeg = $state(30);
-let rotDeg = $state(90);
-let rotPivotMode = $state('selection');
-let scaleAmt = $state(1.5);
-let scalePivotMode = $state('selection');
-let shiftDx = $state(0);
-let shiftDy = $state(0);
+// transform
+
+let hueDeg        = $state(30);
+let rotDeg        = $state(90);
+let rotPivot      = $state('selection');
+let mirrorAxis    = $state('horizontal');
+let mirrorPivot   = $state('selection');
+let scaleAmt      = $state(1.5);
+let scalePivot    = $state('selection');
+let shiftDx       = $state(0);
+let shiftDy       = $state(0);
 let transposeRows = $state(1);
-let mirrorAxis = $state('horizontal');
-let mirrorPivotMode = $state('selection');
-let lengthTicks = $state(24);
 
-function doHue() { run('Hue Shift', T.hueShift(pattern, hasSel ? selectedIds : null, hueDeg, editor.palette)); }
-function doRotate() { run('Rotate', T.rotateNotes(pattern, hasSel ? selectedIds : null, { degrees: rotDeg, pivotMode: rotPivotMode })); }
-function doMirror() { run('Mirror', T.mirrorNotes(pattern, hasSel ? selectedIds : null, { axis: mirrorAxis, pivotMode: mirrorPivotMode })); }
-function doScale() { run('Scale', T.scaleNotes(pattern, hasSel ? selectedIds : null, { scale: scaleAmt, pivotMode: scalePivotMode })); }
-function doShift() { run('Shift', T.shiftNotes(pattern, hasSel ? selectedIds : null, { dx: shiftDx, dy: shiftDy })); }
-function doTranspose() { run('Transpose', T.transpose(pattern, hasSel ? selectedIds : null, transposeRows)); }
-function doSetLength() { run('Set length', T.setNoteLength(pattern, hasSel ? selectedIds : null, lengthTicks)); }
-function doLegato() { run('Legato', T.legato(pattern, hasSel ? selectedIds : null)); }
+function doHue()       { run(t('studio.powerTools.tool.hueShift'), T.hueShift(pattern, scope, hueDeg, editor.palette)); }
+function doRotate()    { run(t('studio.powerTools.tool.rotate'), T.rotateNotes(pattern, scope, { degrees: rotDeg, pivotMode: rotPivot })); }
+function doMirror()    { run(t('studio.powerTools.tool.mirror'), T.mirrorNotes(pattern, scope, { axis: mirrorAxis, pivotMode: mirrorPivot })); }
+function doScale()     { run(t('studio.powerTools.tool.scale'), T.scaleNotes(pattern, scope, { scale: scaleAmt, pivotMode: scalePivot })); }
+function doShift()     { run(t('studio.powerTools.tool.shift'), T.shiftNotes(pattern, scope, { dx: shiftDx, dy: shiftDy })); }
+function doTranspose() { run(t('studio.powerTools.tool.transpose'), T.transpose(pattern, scope, transposeRows)); }
 
-// temporal ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-let clockFactor = $state(2);
-let clockAnchor = $state('earliest');
-let remapCurve = $state('easeInOut');
-let remapPinch = $state(0.5);
-let remapSpan = $state('pattern');
+// timing
 
-function doClockScale() { run('Clock Scale', T.clockScale(pattern, hasSel ? selectedIds : null, { factor: clockFactor, anchorMode: clockAnchor })); }
-function doTimeRemap() { run('Time Remap', T.timeRemap(pattern, hasSel ? selectedIds : null, { curveType: remapCurve, pinchAmount: remapPinch, span: remapSpan })); }
+let lengthTicks  = $state(24);
+let clockFactor  = $state(2);
+let clockAnchor  = $state('earliest');
+let remapCurve   = $state('easeInOut');
+let remapPinch   = $state(0.5);
+let remapSpan    = $state('pattern');
 
-// misc ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+const CURVE_OPTIONS = [
+    { value: 'linear',    labelKey: 'studio.powerTools.curveLinear' },
+    { value: 'easeIn',    labelKey: 'studio.powerTools.curveEaseIn' },
+    { value: 'easeOut',   labelKey: 'studio.powerTools.curveEaseOut' },
+    { value: 'easeInOut', labelKey: 'studio.powerTools.curveEaseInOut' },
+    { value: 'pinch',     labelKey: 'studio.powerTools.curvePinch' },
+];
+
+function doSetLength() { run(t('studio.powerTools.tool.length'), T.setNoteLength(pattern, scope, lengthTicks)); }
+function doLegato()    { run(t('studio.powerTools.tool.legato'), T.legato(pattern, scope)); }
+function doClock()     { run(t('studio.powerTools.tool.clockScale'), T.clockScale(pattern, scope, { factor: clockFactor, anchorMode: clockAnchor })); }
+function doRemap()     { run(t('studio.powerTools.tool.timeRemap'), T.timeRemap(pattern, scope, { curveType: remapCurve, pinchAmount: remapPinch, span: remapSpan })); }
+
+// clean up
+
 let humanizeRange = $state(0.15);
-function doHumanize() { run('Humanize velocity', T.humanizeVelocity(pattern, hasSel ? selectedIds : null, humanizeRange)); }
-function doDistribute() { run('Distribute evenly', T.distributeEvenly(pattern, hasSel ? selectedIds : null)); }
-function doReverse() { run('Reverse in time', T.reverseInTime(pattern, hasSel ? selectedIds : null)); }
+
+function doHumanize()  { run(t('studio.powerTools.tool.humaniseVelocity'), T.humanizeVelocity(pattern, scope, humanizeRange)); }
+function doDistribute(){ run(t('studio.powerTools.tool.distributeEvenly'), T.distributeEvenly(pattern, scope)); }
+function doReverse()   { run(t('studio.powerTools.tool.reverseInTime'), T.reverseInTime(pattern, scope)); }
 </script>
 
-<div class="pt-wrap">
-    <p class="al-hint-text pt-scope">Acts on: <strong>{scopeLabel}</strong></p>
+{#snippet sectionHead(id, label, count)}
+    <button
+        class="pt-section-head"
+        aria-expanded={expanded[id]}
+        aria-controls={expanded[id] ? `pt-${id}` : undefined}
+        onclick={() => toggleSection(id)}
+    >
+        <span class="pt-chev {expanded[id] ? 'open' : ''}" aria-hidden="true">›</span>
+        <span class="pt-section-label">{label}</span>
+        <span class="pt-count">{count}</span>
+    </button>
+{/snippet}
 
-    <div class="pt-section">
-        <button class="pt-header" onclick={() => toggle('colour')}>{open.colour ? '▾' : '▸'} Colour assignment</button>
-        {#if open.colour}
-            <div class="pt-body">
-                <p class="al-label">Assign gradient</p>
-                <select class="al-select" bind:value={gradientId}>{#each gradientList as g}<option value={g.id}>{g.label}</option>{/each}</select>
-                <div class="pt-row">
-                    <button class="al-btn al-btn-sm {cycleMode === 'synced' ? 'al-btn-blue' : ''}" onclick={() => (cycleMode = 'synced')}>Synced</button>
-                    <button class="al-btn al-btn-sm {cycleMode === 'perTrigger' ? 'al-btn-blue' : ''}" onclick={() => (cycleMode = 'perTrigger')}>Per-trigger</button>
-                    <button class="al-btn al-btn-sm {cycleMode === 'individual' ? 'al-btn-blue' : ''}" onclick={() => (cycleMode = 'individual')}>Individual</button>
-                </div>
-                {#if cycleMode !== 'individual'}
-                    <div class="pt-row">
-                        <span class="al-hint-text">Cycle length (ticks)</span>
-                        <input type="number" class="al-num-input" style="width:56px" bind:value={cycleTicks} min="1" />
-                    </div>
-                {:else}
-                    <p class="al-hint-text" style="margin:4px 0">Each note becomes its own run of notes, one per gradient step, spread across its original duration.</p>
-                {/if}
-                <button class="al-btn al-btn-sm al-btn-blue" style="width:100%" onclick={doAssignGradient}>Apply gradient</button>
-
-                <p class="al-label" style="margin-top:10px">Assign flat colour</p>
-                <div class="pt-swatches">
-                    {#each swatchGrid as s}
-                        <button class="pt-swatch {flatIndex === s.idx ? 'current' : ''}" style="background:{s.hex}" disabled={s.idx === 0} onclick={() => doAssignFlat(s.idx)}></button>
-                    {/each}
-                </div>
-
-                <p class="al-label" style="margin-top:10px">Row default colour</p>
-                <p class="al-hint-text" style="margin:0 0 6px">Applies to rows touched by the scope above.</p>
-                <div class="pt-swatches">
-                    {#each swatchGrid as s}
-                        <button class="pt-swatch" style="background:{s.hex}" disabled={s.idx === 0} onclick={() => doRowDefault(s.idx)}></button>
-                    {/each}
-                </div>
-                <button class="al-btn al-btn-sm al-btn-ghost" style="width:100%;margin-top:4px" onclick={doClearRowDefault}>Clear row default</button>
-
-                <div class="pt-tool">
-                    <p class="al-label">Legato crossfade</p>
-                    <p class="al-hint-text">Only affects notes already set to hold until the next note.</p>
-                    <div class="pt-row">
-                        <input type="number" class="al-num-input" bind:value={blendTicks} min="0" placeholder="ticks" />
-                        <select class="al-select" bind:value={blendMode}>
-                            <option value="normal">Normal</option>
-                            <option value="add">Add</option>
-                            <option value="subtract">Subtract</option>
-                            <option value="multiply">Multiply</option>
-                            <option value="divide">Divide</option>
-                            <option value="max">Max</option>
-                        </select>
-                    </div>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doLegatoBlend}>Apply</button>
-                </div>
-            </div>
-        {/if}
+{#snippet toolHead(name, onApply)}
+    <div class="pt-tool-head">
+        <span class="pt-tool-name">{name}</span>
+        <button class="pt-apply" onclick={onApply} disabled={empty} aria-label={t('studio.powerTools.applyAria', { name })} title={t('studio.powerTools.applyAria', { name })}>{t('common.apply')}</button>
     </div>
+{/snippet}
 
-    <div class="pt-section">
-        <button class="pt-header" onclick={() => toggle('transform')}>{open.transform ? '▾' : '▸'} Spatial transforms</button>
-        {#if open.transform}
-            <div class="pt-body">
-                <div class="pt-tool">
-                    <p class="al-label">Hue Shift</p>
-                    <div class="pt-row"><input type="range" min="-180" max="180" bind:value={hueDeg} /><span class="al-val">{hueDeg}°</span></div>
-                    <p class="al-hint-text">Gradient-coloured notes are skipped.</p>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doHue}>Apply</button>
-                </div>
-                <div class="pt-tool">
-                    <p class="al-label">Rotate</p>
-                    <div class="pt-row"><input type="range" min="-180" max="180" bind:value={rotDeg} /><span class="al-val">{rotDeg}°</span></div>
-                    <select class="al-select" bind:value={rotPivotMode}><option value="selection">Selection centre</option><option value="pattern">Pattern centre</option></select>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doRotate}>Apply</button>
-                </div>
-                <div class="pt-tool">
-                    <p class="al-label">Mirror</p>
-                    <div class="pt-row">
-                        <button class="al-btn al-btn-sm {mirrorAxis === 'horizontal' ? 'al-btn-blue' : ''}" onclick={() => (mirrorAxis = 'horizontal')}>↔ Horizontal</button>
-                        <button class="al-btn al-btn-sm {mirrorAxis === 'vertical' ? 'al-btn-blue' : ''}" onclick={() => (mirrorAxis = 'vertical')}>↕ Vertical</button>
-                    </div>
-                    <select class="al-select" bind:value={mirrorPivotMode}>
-                        <option value="selection">Selection centre</option>
-                        <option value="pattern">Pattern centre</option>
-                    </select>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doMirror}>Apply</button>
-                </div>
-                <div class="pt-tool">
-                    <p class="al-label">Scale</p>
-                    <div class="pt-row"><input type="number" class="al-num-input" bind:value={scaleAmt} step="0.1" /></div>
-                    <select class="al-select" bind:value={scalePivotMode}><option value="selection">Selection centre</option><option value="pattern">Pattern centre</option></select>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doScale}>Apply</button>
-                </div>
-                <div class="pt-tool">
-                    <p class="al-label">Shift</p>
-                    <div class="pt-row">
-                        <input type="number" class="al-num-input" bind:value={shiftDx} placeholder="dx" />
-                        <input type="number" class="al-num-input" bind:value={shiftDy} placeholder="dy" />
-                    </div>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doShift}>Apply</button>
-                </div>
-                <div class="pt-tool">
-                    <p class="al-label">Transpose (rows)</p>
-                    <div class="pt-row"><input type="number" class="al-num-input" bind:value={transposeRows} /></div>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doTranspose}>Apply</button>
-                </div>
-            </div>
-        {/if}
-    </div>
+<div class="pt">
+    <header class="pt-head">
+        <div class="pt-head-row">
+            <h2 class="pt-title">{t('studio.powerTools.title')}</h2>
+            <span class="pt-scope {hasSel ? 'sel' : ''}">{scopeLabel}</span>
+        </div>
+        <p class="pt-note al-hint-text">
+            {#if empty}
+                {t('studio.powerTools.noteEmpty')}
+            {:else}
+                {hasSel ? t('studio.powerTools.scopeNoteSelection') : t('studio.powerTools.scopeNotePattern')}
+            {/if}
+        </p>
+    </header>
 
-    <div class="pt-section">
-        <button class="pt-header" onclick={() => toggle('temporal')}>{open.temporal ? '▾' : '▸'} Temporal transforms</button>
-        {#if open.temporal}
-            <div class="pt-body">
-                <div class="pt-tool">
-                    <p class="al-label">Length</p>
-                    <div class="pt-row">
-                        <input type="number" class="al-num-input" bind:value={lengthTicks} min="1" placeholder="ticks" />
-                        <button class="al-btn al-btn-sm" onclick={doSetLength}>Set length</button>
-                    </div>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doLegato}>Legato (extend to next note)</button>
-                </div>
-                <div class="pt-tool">
-                    <p class="al-label">Clock Scale</p>
-                    <div class="pt-row"><input type="number" class="al-num-input" bind:value={clockFactor} min="0.01" step="0.1" /></div>
-                    <select class="al-select" bind:value={clockAnchor}>
-                        <option value="earliest">Earliest selected note</option>
-                        <option value="zero">Tick 0</option>
-                        <option value="centre">Selection centre</option>
-                    </select>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doClockScale}>Apply</button>
-                </div>
-                <div class="pt-tool">
-                    <p class="al-label">Time Remap</p>
-                    <select class="al-select" bind:value={remapCurve}>
-                        <option value="linear">Linear</option><option value="easeIn">Ease in</option>
-                        <option value="easeOut">Ease out</option><option value="easeInOut">Ease in/out</option>
-                        <option value="pinch">Pinch</option>
-                    </select>
-                    {#if remapCurve === 'pinch'}
-                        <div class="pt-row"><input type="range" min="-1" max="1" step="0.05" bind:value={remapPinch} /><span class="al-val">{remapPinch}</span></div>
-                    {/if}
-                    <div class="pt-row">
-                        <button class="al-btn al-btn-sm {remapSpan === 'pattern' ? 'al-btn-blue' : ''}" onclick={() => (remapSpan = 'pattern')}>Whole pattern</button>
-                        <button class="al-btn al-btn-sm {remapSpan === 'selection' ? 'al-btn-blue' : ''}" onclick={() => (remapSpan = 'selection')}>Selection span</button>
-                    </div>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doTimeRemap}>Apply</button>
-                </div>
-            </div>
-        {/if}
-    </div>
+    <div class="pt-body">
 
-    <div class="pt-section">
-        <button class="pt-header" onclick={() => toggle('misc')}>{open.misc ? '▾' : '▸'} Other bulk tools</button>
-        {#if open.misc}
-            <div class="pt-body">
-                <div class="pt-tool">
-                    <p class="al-label">Humanize velocity</p>
-                    <div class="pt-row"><input type="range" min="0" max="1" step="0.01" bind:value={humanizeRange} /><span class="al-val">±{Math.round(humanizeRange * 100)}%</span></div>
-                    <button class="al-btn al-btn-sm" style="width:100%" onclick={doHumanize}>Apply</button>
+        <!-- colour -->
+        <section class="pt-section">
+            {@render sectionHead('colour', t('kinetic.category.colour'), 3)}
+            {#if expanded.colour}
+                <div class="pt-section-body" id="pt-colour">
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.gradient'), doAssignGradient)}
+                        <div class="pt-controls">
+                            <div class="al-field">
+                                <span class="al-field-label">{t('studio.powerTools.source')}</span>
+                                <select class="al-select" bind:value={gradientId} aria-label={t('studio.powerTools.gradientSourceAria')}>
+                                    {#each gradientOptions as g (g.id)}
+                                        <option value={g.id}>{g.label}</option>
+                                    {/each}
+                                </select>
+                            </div>
+                            <Segmented size="sm" label={t('studio.powerTools.cycleMode')} value={cycleMode} options={CYCLE} onchange={v => (cycleMode = v)} />
+                            {#if cycleMode !== 'individual'}
+                                <label class="pt-field">
+                                    <span>{t('studio.powerTools.cycleLength')}</span>
+                                    <span class="pt-input">
+                                        <input type="number" class="al-num-input pt-num" min="1" bind:value={cycleTicks} />
+                                        <em>{t('studio.powerTools.ticks')}</em>
+                                    </span>
+                                </label>
+                            {/if}
+                        </div>
+                        <p class="al-hint-text">{CYCLE_HINT[cycleMode]}</p>
+                    </div>
+
+                    <div class="pt-tool">
+                        <div class="pt-tool-head">
+                            <span class="pt-tool-name">{t('studio.powerTools.tool.flatColour')}</span>
+                            <span class="pt-tool-note">{t('studio.powerTools.clickSwatch')}</span>
+                        </div>
+                        <div class="al-swatch-grid" role="group" aria-label={t('studio.powerTools.flatPaletteAria')}>
+                            {#each swatchGrid as s (s.idx)}
+                                <button
+                                    class="al-swatch {s.idx === 0 ? 'reserved' : ''} {lastFlat === s.idx ? 'current' : ''}"
+                                    style={s.idx === 0 ? '' : `background:${s.hex}`}
+                                    disabled={s.idx === 0 || empty}
+                                    onclick={() => doFlat(s.idx)}
+                                    aria-label={t('studio.powerTools.paletteIndexAria', { index: formatNumber(s.idx) })}
+                                    title={s.idx === 0 ? t('studio.powerTools.indexReserved') : t('studio.powerTools.indexTitle', { index: formatNumber(s.idx) })}
+                                ></button>
+                            {/each}
+                        </div>
+                    </div>
+
+                    <div class="pt-tool">
+                        <div class="pt-tool-head">
+                            <span class="pt-tool-name">{t('studio.powerTools.tool.rowDefault')}</span>
+                            <button class="pt-apply pt-apply-quiet" onclick={doClearRowDefault} disabled={empty}>{t('studio.clip.clear')}</button>
+                        </div>
+                        <p class="al-hint-text">{t('studio.powerTools.rowDefaultHint')}</p>
+                        <div class="al-swatch-grid" role="group" aria-label={t('studio.powerTools.rowDefaultPaletteAria')}>
+                            {#each swatchGrid as s (s.idx)}
+                                <button
+                                    class="al-swatch {s.idx === 0 ? 'reserved' : ''}"
+                                    style={s.idx === 0 ? '' : `background:${s.hex}`}
+                                    disabled={s.idx === 0 || empty}
+                                    onclick={() => doRowDefault(s.idx)}
+                                    aria-label={t('studio.powerTools.rowDefaultIndexAria', { index: formatNumber(s.idx) })}
+                                    title={s.idx === 0 ? t('studio.powerTools.indexReserved') : t('studio.powerTools.indexTitle', { index: formatNumber(s.idx) })}
+                                ></button>
+                            {/each}
+                        </div>
+                    </div>
                 </div>
-                <button class="al-btn al-btn-sm" style="width:100%" onclick={doDistribute}>Distribute evenly in time</button>
-                <button class="al-btn al-btn-sm" style="width:100%" onclick={doReverse}>Reverse in time</button>
-            </div>
-        {/if}
+            {/if}
+        </section>
+
+        <!-- transform -->
+        <section class="pt-section">
+            {@render sectionHead('transform', t('studio.powerTools.sectionTransform'), 6)}
+            {#if expanded.transform}
+                <div class="pt-section-body" id="pt-transform">
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.hueShift'), doHue)}
+                        <div class="pt-range">
+                            <input type="range" min="-180" max="180" step="1" bind:value={hueDeg} aria-label={t('studio.powerTools.hueShiftAria')} />
+                            <output class="pt-out">{hueDeg}°</output>
+                        </div>
+                        <p class="al-hint-text">{t('studio.powerTools.hueHint')}</p>
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.rotate'), doRotate)}
+                        <div class="pt-range">
+                            <input type="range" min="-180" max="180" step="1" bind:value={rotDeg} aria-label={t('studio.powerTools.rotationAria')} />
+                            <output class="pt-out">{rotDeg}°</output>
+                        </div>
+                        <Segmented size="sm" label={t('studio.powerTools.rotateAround')} value={rotPivot} options={PIVOT} onchange={v => (rotPivot = v)} />
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.mirror'), doMirror)}
+                        <Segmented size="sm" label={t('studio.powerTools.mirrorAxis')} value={mirrorAxis} options={AXIS} onchange={v => (mirrorAxis = v)} />
+                        <Segmented size="sm" label={t('studio.powerTools.mirrorAround')} value={mirrorPivot} options={PIVOT} onchange={v => (mirrorPivot = v)} />
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.scale'), doScale)}
+                        <div class="pt-controls">
+                            <label class="pt-field">
+                                <span>{t('kinetic.param.clockScale.factor.label')}</span>
+                                <input type="number" class="al-num-input pt-num" step="0.1" bind:value={scaleAmt} />
+                            </label>
+                        </div>
+                        <Segmented size="sm" label={t('studio.powerTools.scaleAround')} value={scalePivot} options={PIVOT} onchange={v => (scalePivot = v)} />
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.shift'), doShift)}
+                        <div class="pt-controls pt-controls-row">
+                            <label class="pt-field">
+                                <span>{t('studio.powerTools.columns')}</span>
+                                <input type="number" class="al-num-input pt-num" step="1" bind:value={shiftDx} />
+                            </label>
+                            <label class="pt-field">
+                                <span>{t('kinetic.param.text.rows.label')}</span>
+                                <input type="number" class="al-num-input pt-num" step="1" bind:value={shiftDy} />
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.transpose'), doTranspose)}
+                        <div class="pt-controls">
+                            <label class="pt-field">
+                                <span>{t('kinetic.param.text.rows.label')}</span>
+                                <input type="number" class="al-num-input pt-num" step="1" bind:value={transposeRows} />
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            {/if}
+        </section>
+
+        <!-- timing -->
+        <section class="pt-section">
+            {@render sectionHead('timing', t('studio.powerTools.sectionTiming'), 4)}
+            {#if expanded.timing}
+                <div class="pt-section-body" id="pt-timing">
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.length'), doSetLength)}
+                        <div class="pt-controls">
+                            <label class="pt-field">
+                                <span>{t('studio.powerTools.ticks')}</span>
+                                <input type="number" class="al-num-input pt-num" min="1" bind:value={lengthTicks} />
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.legato'), doLegato)}
+                        <p class="al-hint-text">{t('studio.powerTools.legatoHint')}</p>
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.clockScale'), doClock)}
+                        <div class="pt-controls">
+                            <label class="pt-field">
+                                <span>{t('kinetic.param.clockScale.factor.label')}</span>
+                                <input type="number" class="al-num-input pt-num" min="0.01" step="0.1" bind:value={clockFactor} />
+                            </label>
+                        </div>
+                        <Segmented size="sm" label={t('studio.powerTools.anchor')} value={clockAnchor} options={ANCHOR} onchange={v => (clockAnchor = v)} />
+                        <p class="al-hint-text">{t('studio.powerTools.clockHint')}</p>
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.timeRemap'), doRemap)}
+                        <div class="al-field">
+                            <span class="al-field-label">{t('studio.powerTools.curve')}</span>
+                            <select class="al-select" bind:value={remapCurve} aria-label={t('studio.powerTools.remapCurveAria')}>
+                                {#each CURVE_OPTIONS as c (c.value)}
+                                    <option value={c.value}>{t(c.labelKey)}</option>
+                                {/each}
+                            </select>
+                        </div>
+                        {#if remapCurve === 'pinch'}
+                            <div class="pt-range">
+                                <input type="range" min="-1" max="1" step="0.05" bind:value={remapPinch} aria-label={t('kinetic.param.timeRemap.pinchAmount.label')} />
+                                <output class="pt-out">{formatNumber(remapPinch, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</output>
+                            </div>
+                        {/if}
+                        <Segmented size="sm" label={t('studio.powerTools.remapSpan')} value={remapSpan} options={SPAN} onchange={v => (remapSpan = v)} />
+                    </div>
+                </div>
+            {/if}
+        </section>
+
+        <!-- clean up -->
+        <section class="pt-section">
+            {@render sectionHead('cleanup', t('studio.powerTools.sectionCleanup'), 3)}
+            {#if expanded.cleanup}
+                <div class="pt-section-body" id="pt-cleanup">
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.humaniseVelocity'), doHumanize)}
+                        <div class="pt-range">
+                            <input type="range" min="0" max="1" step="0.01" bind:value={humanizeRange} aria-label={t('studio.powerTools.velocityRandomnessAria')} />
+                            <output class="pt-out">±{formatPercent(humanizeRange)}</output>
+                        </div>
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.distributeEvenly'), doDistribute)}
+                        <p class="al-hint-text">{t('studio.powerTools.distributeHint')}</p>
+                    </div>
+
+                    <div class="pt-tool">
+                        {@render toolHead(t('studio.powerTools.tool.reverseInTime'), doReverse)}
+                        <p class="al-hint-text">{t('studio.powerTools.reverseHint')}</p>
+                    </div>
+                </div>
+            {/if}
+        </section>
     </div>
 </div>
 
 <style>
-.pt-wrap { display: flex; flex-direction: column; height: 100%; overflow-y: auto; padding: 10px; gap: 4px; }
-.pt-scope { padding: 0 2px 6px; border-bottom: 1px solid var(--color-border); margin-bottom: 4px; }
-.pt-header {
-    display: block; width: 100%; text-align: left; padding: 6px 6px; background: transparent; border: none;
-    border-radius: var(--radius-sm); color: var(--color-text-secondary); font-weight: 600; font-size: 12px;
-    cursor: pointer; font-family: inherit;
-    transition: background var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth);
+.pt {
+    display:        flex;
+    flex-direction: column;
+    height:         100%;
+    min-height:     0;
 }
-.pt-header:hover { color: var(--color-text); background: var(--color-surface-2); }
-.pt-body { display: flex; flex-direction: column; gap: 6px; padding: 4px 4px 12px; }
-.pt-tool { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--color-border); }
-.pt-tool:last-child { border-bottom: none; }
-.pt-row { display: flex; align-items: center; gap: 6px; }
-.pt-swatches { display: grid; grid-template-columns: repeat(16, 1fr); gap: 1.5px; }
-.pt-swatch { aspect-ratio: 1; border: none; padding: 0; border-radius: 1.5px; cursor: pointer; }
-.pt-swatch:hover:not(:disabled) { box-shadow: 0 0 0 1.5px rgba(255,255,255,0.7); position: relative; z-index: 1; }
-.pt-swatch.current { box-shadow: 0 0 0 2px #fff; position: relative; z-index: 2; }
-.pt-swatch:disabled { opacity: 0.15; cursor: not-allowed; }
+
+.pt-head {
+    flex-shrink:   0;
+    padding:       12px var(--space-3) 11px;
+    border-bottom: 1px solid var(--color-border);
+}
+.pt-head-row {
+    display:         flex;
+    align-items:     center;
+    justify-content: space-between;
+    gap:             8px;
+}
+.pt-title {
+    font-size:   var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: -0.005em;
+}
+.pt-scope {
+    padding:       2px 8px;
+    border:        1px solid var(--color-border);
+    border-radius: var(--radius-full);
+    background:    var(--color-surface-1);
+    color:         var(--color-text-secondary);
+    font-size:     var(--font-size-2xs);
+    font-variant-numeric: tabular-nums;
+    white-space:   nowrap;
+}
+.pt-scope.sel {
+    background:   var(--color-accent-subtle);
+    border-color: var(--color-accent-border);
+    color:        var(--color-accent-text);
+}
+.pt-note { margin: 6px 0 0; color: var(--color-text-secondary); }
+
+.pt-body {
+    flex:       1;
+    min-height: 0;
+    display:    flex;
+    flex-direction: column;
+    gap:        var(--space-2);
+    padding:    var(--space-2);
+    overflow-y: auto;
+}
+
+/* each tool family is one grouped card, like the inspector modules */
+.pt-section {
+    flex:            0 0 auto;
+    border:          1px solid var(--color-border);
+    border-radius:   var(--radius-md);
+    background:      var(--color-surface-0);
+    overflow:        hidden;
+}
+
+.pt-section-head {
+    display:       flex;
+    align-items:   center;
+    gap:           7px;
+    width:         100%;
+    height:        32px;
+    padding:       0 10px;
+    border:        0;
+    background:    var(--color-surface-1);
+    color:         var(--color-text-secondary);
+    font:          inherit;
+    font-size:     var(--font-size-2xs);
+    font-weight:   var(--font-weight-semibold);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    text-align:    left;
+    cursor:        pointer;
+    transition:    background var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth);
+}
+.pt-section-head:hover { background: var(--color-surface-2); color: var(--color-text); }
+.pt-section-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--color-accent-glow); }
+
+.pt-chev {
+    display:    inline-block;
+    width:      10px;
+    font-size:  var(--font-size-2xs);
+    color:      var(--color-text-secondary);
+    transition: transform var(--duration-fast) var(--ease-smooth);
+}
+.pt-chev.open { transform: rotate(90deg); }
+.pt-count {
+    margin-left:          auto;
+    font-size:            var(--font-size-2xs);
+    font-variant-numeric: tabular-nums;
+    letter-spacing:       0;
+    color:                var(--color-text-secondary);
+}
+
+.pt-section-body { border-top: 1px solid var(--color-border); }
+
+.pt-tool {
+    display:        flex;
+    flex-direction: column;
+    gap:            8px;
+    padding:        10px var(--space-3) 11px;
+}
+.pt-tool + .pt-tool { border-top: 1px solid var(--color-border); }
+
+.pt-tool-head {
+    display:         flex;
+    align-items:     center;
+    justify-content: space-between;
+    gap:             8px;
+    min-height:      22px;
+}
+.pt-tool-name {
+    font-size:   var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+    color:       var(--color-text);
+}
+.pt-tool-note {
+    font-size: var(--font-size-2xs);
+    color:     var(--color-text-secondary);
+}
+
+.pt-apply {
+    height:        24px;
+    padding:       0 10px;
+    border:        1px solid var(--color-border-bright);
+    border-radius: var(--radius-sm);
+    background:    var(--color-surface-1);
+    color:         var(--color-text-secondary);
+    font:          inherit;
+    font-size:     var(--font-size-2xs);
+    font-weight:   var(--font-weight-semibold);
+    letter-spacing: 0.02em;
+    cursor:        pointer;
+    transition:    background var(--duration-fast) var(--ease-smooth), border-color var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth);
+}
+.pt-apply:hover:not(:disabled) {
+    border-color: var(--color-accent-border);
+    background:   var(--color-accent-subtle);
+    color:        var(--color-accent-text);
+}
+.pt-apply:active:not(:disabled) { transform: scale(0.97); }
+.pt-apply:disabled { opacity: 0.35; cursor: not-allowed; }
+.pt-apply:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.pt-apply-quiet {
+    background:   transparent;
+    border-color: transparent;
+    color:        var(--color-text-secondary);
+}
+.pt-apply-quiet:hover:not(:disabled) {
+    border-color: var(--color-border-bright);
+    background:   var(--color-surface-2);
+    color:        var(--color-text);
+}
+
+.pt-controls {
+    display:        flex;
+    flex-direction: column;
+    gap:            8px;
+}
+.pt-controls-row {
+    flex-direction: row;
+    gap:            10px;
+}
+.pt-controls-row .pt-field { flex: 1; }
+
+.pt-field {
+    display:         flex;
+    align-items:     center;
+    justify-content: space-between;
+    gap:             8px;
+    font-size:       var(--font-size-xs);
+    color:           var(--color-text-secondary);
+}
+.pt-input {
+    display:     flex;
+    align-items: center;
+    gap:         6px;
+}
+.pt-input em {
+    font-style: normal;
+    font-size:  var(--font-size-2xs);
+    color:      var(--color-text-secondary);
+}
+.pt-num {
+    width:      76px;
+    height:     30px;
+    text-align: right;
+}
+
+.pt-range {
+    display:     flex;
+    align-items: center;
+    gap:         10px;
+}
+.pt-range input { flex: 1; min-width: 0; accent-color: var(--color-accent); }
+.pt-out {
+    min-width:            44px;
+    text-align:           right;
+    font-size:            var(--font-size-2xs);
+    font-variant-numeric: tabular-nums;
+    color:                var(--color-text-secondary);
+}
 </style>

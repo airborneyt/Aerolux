@@ -1,13 +1,4 @@
 <!-- src/components/studio/NodeGraph.svelte -->
-<!--
-    canonical node graph canvas. pannable and zoomable. nodes are draggable
-    cards; output ports drag-connect to input ports. double-click empty space
-    to search-add a node; double-click a composite's card to open it.
-    right-click a node for bypass/duplicate/rename/disconnect/ungroup/delete.
-    drag a node from NodeMenu.svelte and drop it on the canvas to add it at
-    the drop position, or simply click the node. 
-    shift+drag on empty canvas draws a box-select marquee.
--->
 <script>
 import { onMount, onDestroy } from 'svelte';
 import {
@@ -21,12 +12,15 @@ import { NODE_DEFS } from '../../lib/aerolux/kinetic/nodeRegistry.js';
 import { reachableInstanceIds } from '../../lib/aerolux/kinetic/compileGraph.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { hapticSnap, hapticTick } from '../../lib/aerolux/haptics.js';
-import { registerDropHandler, unregisterDropHandler, requestRename, openNoteEditor, openSplineEditor } from '../../stores/kineticUiSignals.svelte.js';
+import { registerDropHandler, unregisterDropHandler, requestRename, touchbarSelection,
+    openNoteEditor, openSplineEditor, publishSelection } from '../../stores/kineticUiSignals.svelte.js';
 import GraphBreadcrumb from './GraphBreadcrumb.svelte';
+import NodeGraphCanvas from './NodeGraphCanvas.svelte';
+import { NODE_W, NODE_H, kineticPortPos } from './KineticNode.svelte';
 import { focusKineticSurface, registerKineticKeyboardActions } from '../../stores/kineticKeyboard.svelte.js';
+import { airbot } from '../../stores/airbot/airbot.svelte.js';
+import { t, formatNumber } from '../../stores/locale.svelte.js';
 
-const NODE_W = 170;
-const NODE_H = 56;
 const DEFAULT_PAN = { x: 60, y: 40 };
 const DEFAULT_ZOOM = 1;
 const MIN_BOX_SELECT_SIZE = 2; // to ignore an accidental zero-size Shift+click
@@ -39,7 +33,7 @@ let svgEl = $state(null);
 let graphBox = $state({ width: 0, height: 0 });
 let graphMapDrag = false;
 
-// device filter ––––––––––––––––––––––––––––––––––––––––––––––––––––
+// device filter
 let deviceFilterId = $state(null);
 
 const reachableSet = $derived(
@@ -51,7 +45,7 @@ function isDimmed(instanceId) {
     return reachableSet !== null && !reachableSet.has(instanceId);
 }
 
-// pan / zoom –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// pan / zoom
 let pan  = $state({ ...DEFAULT_PAN });
 let zoom = $state(DEFAULT_ZOOM);
 let isPanning  = false;
@@ -61,6 +55,14 @@ let panOrigin  = { x: 0, y: 0 };
 function graphToScreen(gx, gy) { return { x: gx * zoom + pan.x, y: gy * zoom + pan.y }; }
 function screenToGraph(sx, sy) { return { x: (sx - pan.x) / zoom, y: (sy - pan.y) / zoom }; }
 function resetView() { pan = { ...DEFAULT_PAN }; zoom = DEFAULT_ZOOM; }
+function openNodeSearch() {
+    if (!svgEl) return;
+    searchPos = screenToGraph(svgEl.clientWidth / 2, svgEl.clientHeight / 2);
+    searchQuery = '';
+    searchActive = 0;
+    searchOpen = true;
+    focusKineticSurface('graph');
+}
 
 const graphBounds = $derived.by(() => {
     const instances = currentInstances();
@@ -86,10 +88,10 @@ function graphMapNavigate(e) {
     pan = { x: graphBox.width / 2 - gx * zoom, y: graphBox.height / 2 - gy * zoom };
 }
 
-// wire dragging ––––––––––––––––––––––––––––––––––––––––––––––––––––
+// wire dragging
 let pendingWire = $state(null);
 
-// box select (shift+drag on empty canvas) ––––––––––––––––––––––––––
+// box select (shift+drag on empty canvas)
 let boxSelect = $state(null); // {startX, startY, endX, endY} in graph space, or null
 
 function applyBoxSelect(box) {
@@ -107,14 +109,14 @@ function applyBoxSelect(box) {
     multiSelected = next;
 }
 
-// node dragging ––––––––––––––––––––––––––––––––––––––––––––––––––––
+// node dragging
 let nodeDrag = null;
 
 function snapToGrid(value) {
     return Math.round(value / GRID_SIZE) * GRID_SIZE;
 }
 
-// multi-select –––––––––––––––––––––––––––––––––––––––––––––––––––––
+// multi-select
 let multiSelected = $state(new Set());
 
 function clearMultiSelect() { multiSelected = new Set(); }
@@ -128,6 +130,14 @@ function toggleMultiSelect(instanceId) {
 const multiSelectCount = $derived(multiSelected.size);
 
 $effect(() => { boundMultiSelectCount = multiSelectCount; });
+$effect(() => { touchbarSelection.ids = [...multiSelected]; });
+$effect(() => {
+    publishSelection({
+        selectedInstanceId: kinetic.selectedInstanceId,
+        selectedWireId: kinetic.selectedWireId,
+        multiSelectedIds: [...multiSelected],
+    });
+});
 
 $effect(() => {
     void kinetic.graphPath.length;
@@ -136,27 +146,27 @@ $effect(() => {
 
 function handleGroup() {
     if (multiSelectCount < 1) return;
-    const result = groupSelectionIntoComposite([...multiSelected], 'Composite');
+    const result = groupSelectionIntoComposite([...multiSelected], null);
     if (!result.ok) {
-        showToast(result.reason ?? 'Could not group selection', 'error', 5000);
+        showToast(result.reason ?? t('toasts.kinetic.couldNotGroup'), 'error', 5000);
         return;
     }
     clearMultiSelect();
     selectNode(result.composite.instanceId);
-    showToast('Grouped into a composite', 'success');
+    showToast(t('toasts.kinetic.grouped'), 'success');
 }
 
 function handleBake() {
     if (multiSelectCount < 1) return;
     const engineContext = { palette: editor.palette, devices: kinetic.devices };
-    const result = bakeSelection([...multiSelected], 'Composite', engineContext, {});
+    const result = bakeSelection([...multiSelected], null, engineContext, {});
     if (!result.ok) {
-        showToast(result.reason ?? 'Could not bake selection', 'error', 5000);
+        showToast(result.reason ?? t('toasts.kinetic.couldNotBake'), 'error', 5000);
         return;
     }
     clearMultiSelect();
     selectNode(result.composite.instanceId);
-    showToast('Grouped and baked', 'success');
+    showToast(t('toasts.kinetic.groupedBaked'), 'success');
 }
 
 function handleDuplicateSelection() {
@@ -164,29 +174,47 @@ function handleDuplicateSelection() {
         const ids = [...multiSelected];
         clearMultiSelect();
         runKineticBatch(() => { for (const id of ids) duplicateNode(id); });
-        showToast(`Duplicated ${ids.length} node(s)`, 'success', 2000);
+        showToast(t('toasts.kinetic.duplicatedNodes', { count: ids.length }), 'success', 2000);
     } else if (kinetic.selectedInstanceId) {
         duplicateNode(kinetic.selectedInstanceId);
     }
 }
 
-// node search overlay ––––––––––––––––––––––––––––––––––––––––––––––
+// node search overlay
 let searchOpen  = $state(false);
 let searchQuery = $state('');
 let searchPos   = $state({ x: 0, y: 0 });
+let searchActive = $state(0);
+let searchListEl = $state(null);
 
-// internal:true entries (groupInput/groupInputB/composite) are produced
-// only by grouping; never offered here.
+// internal:true entries (groupInput/groupInputB/composite) are produced only by grouping; never offered here
 const nodeDefList = Object.values(NODE_DEFS).filter(d => !d.internal);
+const defLabel = d => d?.labelKey ? t(d.labelKey) : d?.label ?? d?.id ?? '';
 const searchResults = $derived(
     searchQuery.trim() === ''
         ? nodeDefList
         : nodeDefList.filter(d =>
-            d.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            d.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            d.subcategory?.toLowerCase().includes(searchQuery.toLowerCase())
+            [defLabel(d), d.id, t('kinetic.category.' + d.category), d.category, d.subcategory ? t('kinetic.subcategory.' + d.subcategory) : '', d.subcategory ?? ''].join(' ').toLowerCase().includes(searchQuery.trim().toLowerCase())
           )
 );
+// the highlight can fall past the end when the query narrows
+const searchActiveIndex = $derived(Math.min(searchActive, Math.max(0, searchResults.length - 1)));
+
+function onSearchKeydown(e) {
+    if (e.key === 'Escape') { e.preventDefault(); searchOpen = false; return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!searchResults.length) return;
+        const next = searchActiveIndex + (e.key === 'ArrowDown' ? 1 : -1);
+        searchActive = Math.max(0, Math.min(searchResults.length - 1, next));
+        searchListEl?.children[searchActive]?.scrollIntoView({ block: 'nearest' });
+        return;
+    }
+    if (e.key === 'Enter' && searchResults.length) {
+        e.preventDefault();
+        addFromSearch(searchResults[searchActiveIndex].id);
+    }
+}
 
 function defaultParamsFor(nodeId) {
     const def = NODE_DEFS[nodeId];
@@ -196,7 +224,7 @@ function defaultParamsFor(nodeId) {
     return params;
 }
 
-// context menu –––––––––––––––––––––––––––––––––––––––––––––––––––––
+// context menu
 let ctxMenu = $state(null);
 const ctxMenuInstance = $derived(
     ctxMenu ? currentInstances().find(n => n.instanceId === ctxMenu.instanceId) ?? null : null
@@ -230,25 +258,12 @@ function onCtxDisconnect() {
 function onCtxUngroup() {
     if (!ctxMenu) return;
     const result = ungroupComposite(ctxMenu.instanceId);
-    if (!result.ok) showToast(result.reason ?? 'Could not ungroup', 'error', 4000);
-    else showToast('Ungrouped', 'success');
+    if (!result.ok) showToast(result.reason ?? t('toasts.kinetic.couldNotUngroup'), 'error', 4000);
+    else showToast(t('toasts.kinetic.ungrouped'), 'success');
     ctxMenu = null;
 }
 
-// port positions –––––––––––––––––––––––––––––––––––––––––––––––––––
-function portPos(instance, port) {
-    const gx = instance.position?.x ?? 0;
-    const gy = instance.position?.y ?? 0;
-    if (port === 'output') return { x: gx + NODE_W, y: gy + NODE_H * 0.5 };
-    if (port === 'inputB') return { x: gx, y: gy + NODE_H * 0.7 };
-    return { x: gx, y: gy + NODE_H * 0.3 };
-}
-
-function wirePath(x1, y1, x2, y2) {
-    const dx = Math.abs(x2 - x1) * 0.5;
-    return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-}
-
+// port positions
 function findNearestInputPort(graphX, graphY, fromInstanceId) {
     let nearest = null;
     let nearestDistance = Infinity;
@@ -260,7 +275,7 @@ function findNearestInputPort(graphX, graphY, fromInstanceId) {
         if (hasInputFor(instance, def)) { possiblePorts.push('input'); }
         if (isMultiInputFor(instance, def)) { possiblePorts.push('inputB'); }
         for (const port of possiblePorts) {
-            const pos = portPos(instance, port);
+            const pos = kineticPortPos(instance.position?.x ?? 0, instance.position?.y ?? 0, port);
             const dx = graphX - pos.x;
             const dy = graphY - pos.y;
             const distance = Math.sqrt(dx * dx + dy * dy);
@@ -273,20 +288,11 @@ function findNearestInputPort(graphX, graphY, fromInstanceId) {
     return nearest;
 }
 
-function isSnapTarget(instanceId, port) {
-    return (
-        pendingWire?.snapTarget?.instanceId === instanceId &&
-        pendingWire?.snapTarget?.port === port
-    );
-}
-
-// per-instance port-count override (composites: 0/1/2 depending on what
-// was grouped, per instance. see groupSelectionIntoComposite in the
-// store). falls back to the registry default for every other node type.
+// composites: port counts are per-instance (set by grouping); others use the registry def
 function hasInputFor(instance, def) { return instance.hasInput ?? def?.hasInput; }
 function isMultiInputFor(instance, def) { return instance.isMultiInput ?? def?.isMultiInput; }
 
-// background pan / box-select ––––––––––––––––––––––––––––––––––––––
+// background pan / box-select
 function onBgPointerDown(e) {
     const isBg = e.target === svgEl || e.target.classList.contains('ng-bg');
     if (isBg && e.button === 0) {
@@ -379,14 +385,9 @@ function onBgDblClick(e) {
     searchPos   = screenToGraph(e.clientX - rect.left, e.clientY - rect.top);
     searchOpen  = true;
     searchQuery = '';
+    searchActive = 0;
 }
 
-// drop handler for NodeMenu's pointer-based drag –––––––––––––––––––
-// registered with the shared kineticUiSignals store on mount; called
-// directly (not via a window listener) by NodeMenu.svelte's own pointerup
-// handler once a drag has actually crossed the move threshold. owns the
-// coordinate math (screenToGraph) and hit-testing against its own bounds,
-// since NodeMenu has no idea where the canvas is or how it's panned/zoomed.
 function tryDropNode(nodeId, clientX, clientY) {
     if (!svgEl || !nodeId) return;
     const def = NODE_DEFS[nodeId];
@@ -396,15 +397,15 @@ function tryDropNode(nodeId, clientX, clientY) {
         return; // dropped outside this canvas entirely. rip
     }
     const pos = screenToGraph(clientX - rect.left, clientY - rect.top);
-    // centre the new card under the cursor rather than anchoring its
-    // top-left corner there.
+    // centre the new card under the cursor rather than anchoring its top-left corner there
     addNode(nodeId, defaultParamsFor(nodeId), { x: pos.x - NODE_W / 2, y: pos.y - NODE_H / 2 });
 }
 
 onMount(() => registerDropHandler(tryDropNode));
 onDestroy(() => unregisterDropHandler(tryDropNode));
+onDestroy(() => publishSelection());
 
-// node drag / select –––––––––––––––––––––––––––––––––––––––––––––––
+// node drag / select
 function onNodePointerDown(e, instanceId) {
     e.stopPropagation();
     if (e.button !== 0) return;
@@ -412,7 +413,7 @@ function onNodePointerDown(e, instanceId) {
         toggleMultiSelect(instanceId);
         return; // modifier-click is multi-select only, doesn't start a drag or change single-selection
     }
-    clearMultiSelect();
+    if (!multiSelected.has(instanceId)) clearMultiSelect();
     selectNode(instanceId);
     const inst = currentInstances().find(n => n.instanceId === instanceId);
     if (!inst) return;
@@ -432,16 +433,17 @@ function onNodePointerDown(e, instanceId) {
         startX: e.clientX,
         startY: e.clientY,
         nodes: draggedNodes,
+        undoPushed: false,
     };
     window.addEventListener('pointermove', onNodeDragMove);
     window.addEventListener('pointerup', onNodeDragUp);
 }
 function onNodeDragMove(e) {
     if (!nodeDrag) return;
-    pushKineticUndo();
+    if (!nodeDrag.undoPushed) { pushKineticUndo(); nodeDrag.undoPushed = true; }
     const rawDx = (e.clientX - nodeDrag.startX) / zoom;
     const rawDy = (e.clientY - nodeDrag.startY) / zoom;
-    // shift = free movement
+    // shift free movement
     const dx = e.shiftKey ? rawDx : snapToGrid(rawDx);
     const dy = e.shiftKey ? rawDy : snapToGrid(rawDy);
     for (const node of nodeDrag.nodes) {
@@ -452,11 +454,15 @@ function onNodeDragMove(e) {
         );
     }
 }
-function onNodeDragUp() {
+function endNodeDrag() {
     nodeDrag = null;
     window.removeEventListener('pointermove', onNodeDragMove);
     window.removeEventListener('pointerup', onNodeDragUp);
 }
+function onNodeDragUp() {
+    endNodeDrag();
+}
+onDestroy(() => endNodeDrag());
 function nudgeSelection(dx, dy) {
     const ids = multiSelectCount > 0 ? [...multiSelected] : (kinetic.selectedInstanceId ? [kinetic.selectedInstanceId] : []);
     if (!ids.length) return false;
@@ -477,9 +483,15 @@ function onNodeDblClick(e, instance) {
     if (instance.nodeId === 'composite') openComposite(instance.instanceId);
     else if (instance.nodeId === 'noteNode') openNoteEditor(instance.instanceId);
     else if (instance.nodeId === 'spline') openSplineEditor(instance.instanceId);
+    else if (instance.nodeId === 'airbot') { airbot()?.openFromNode(instance.instanceId); }
 }
 
-// ports / wires ––––––––––––––––––––––––––––––––––––––––––––––––––––
+function removeNodeAndDetach(id) {
+    airbot()?.detachNode(id);
+    removeNode(id);
+}
+
+// ports / wires
 function onOutputPortDown(e, instanceId) {
     e.stopPropagation();
     const rect = svgEl.getBoundingClientRect();
@@ -495,14 +507,14 @@ function onInputPortUp(e, instanceId, port) {
     pendingWire = null;
 }
 
-// search add –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// search add
 function addFromSearch(nodeId) {
     addNode(nodeId, defaultParamsFor(nodeId), { x: searchPos.x, y: searchPos.y });
     searchOpen = false;
     searchQuery = '';
 }
 
-// keyboard –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// keyboard
 const graphKeyboardActions = {
     duplicate: handleDuplicateSelection,
     copy: () => {
@@ -526,10 +538,10 @@ const graphKeyboardActions = {
     toggleNode: () => { if (kinetic.selectedInstanceId) toggleNode(kinetic.selectedInstanceId); },
     delete: () => {
         if (multiSelectCount > 0) {
-            runKineticBatch(() => { for (const id of multiSelected) removeNode(id); });
+            runKineticBatch(() => { for (const id of multiSelected) removeNodeAndDetach(id); });
             clearMultiSelect();
         } else if (kinetic.selectedInstanceId) removeNode(kinetic.selectedInstanceId);
-        else if (kinetic.selectedWireId) removeWire(kinetic.selectedWireId);
+        else if (kinetic.selectedInstanceId) removeNodeAndDetach(kinetic.selectedInstanceId);
     },
     escape: () => {
         if (boxSelect) boxSelect = null;
@@ -551,131 +563,51 @@ let unregisterGraphKeys;
 onMount(() => { unregisterGraphKeys = registerKineticKeyboardActions('graph', graphKeyboardActions); });
 onDestroy(() => unregisterGraphKeys?.());
 
-// bound API for the parent page (KineticPage.svelte's top bar) –––––
-// lets a page-level Bake/Group button act on whatever's currently 
-// multi-selected in the graph, without promoting multi-select
-// itself into shared store state.
 export function groupCurrentSelection() { handleGroup(); }
 export function bakeCurrentSelection() { handleBake(); }
 export function getMultiSelectCount() { return multiSelectCount; }
 </script>
 
-<GraphBreadcrumb />
-
-<svg
-    bind:this={svgEl}
-    bind:clientWidth={graphBox.width}
-    bind:clientHeight={graphBox.height}
-    class="ng-canvas"
-    onpointerdown={e => { focusKineticSurface('graph'); onBgPointerDown(e); }}
-    onpointermove={onBgPointerMove}
-    onpointerup={onBgPointerUp}
-    onwheel={onBgWheel}
-    ondblclick={onBgDblClick}
-    oncontextmenu={e => e.preventDefault()}
->
-    <defs>
-        <pattern id="ng-grid" width={20 * zoom} height={20 * zoom}
-            x={pan.x % (20 * zoom)} y={pan.y % (20 * zoom)}
-            patternUnits="userSpaceOnUse">
-            <circle cx="0.5" cy="0.5" r="0.5" fill="var(--color-text-dim)" />
-        </pattern>
-    </defs>
-    <rect class="ng-bg" width="100%" height="100%" fill="url(#ng-grid)" />
-
-    <g transform="translate({pan.x},{pan.y}) scale({zoom})">
-
-        {#each currentWires() as wire (wire.id)}
-            {@const fromInst = currentInstances().find(n => n.instanceId === wire.fromId)}
-            {@const toInst   = currentInstances().find(n => n.instanceId === wire.toId)}
-            {#if fromInst && toInst}
-                {@const fp = portPos(fromInst, wire.fromPort)}
-                {@const tp = portPos(toInst, wire.toPort)}
-                <path
-                    class="ng-wire {kinetic.selectedWireId === wire.id ? 'selected' : ''}"
-                    d={wirePath(fp.x, fp.y, tp.x, tp.y)}
-                    onclick={() => { focusKineticSurface('graph'); selectWire(wire.id); }}
-                    ondblclick={() => removeWire(wire.id)}
-                />
-            {/if}
-        {/each}
-
-        {#if pendingWire}
-            {@const fromInst = currentInstances().find(n => n.instanceId === pendingWire.fromId)}
-            {#if fromInst}
-                {@const fp  = portPos(fromInst, pendingWire.fromPort)}
-                {@const cursorX = (pendingWire.cx - pan.x) / zoom}
-                {@const cursorY = (pendingWire.cy - pan.y) / zoom}
-                {@const tgx = pendingWire.snapTarget?.x ?? cursorX}
-                {@const tgy = pendingWire.snapTarget?.y ?? cursorY}
-                <path class="ng-wire-pending {pendingWire.snapTarget ? 'snapped' : ''}" d={wirePath(fp.x, fp.y, tgx, tgy)} />
-            {/if}
-        {/if}
-
-        {#each currentInstances() as instance (instance.instanceId)}
-            {@const def = NODE_DEFS[instance.nodeId]}
-            {@const gx  = instance.position?.x ?? 0}
-            {@const gy  = instance.position?.y ?? 0}
-            {@const col = def?.color ?? 'hsl(220,15%,50%)'}
-            {@const selected = instance.instanceId === kinetic.selectedInstanceId}
-            {@const multiSel = multiSelected.has(instance.instanceId)}
-
-            <g
-                class="ng-node ng-node-blur {selected ? 'selected' : ''} {multiSel ? 'multi-selected' : ''} {!instance.enabled ? 'bypassed' : ''} {isDimmed(instance.instanceId) ? 'dimmed' : ''}"
-                transform="translate({gx},{gy})"
-                onpointerdown={e => { focusKineticSurface('graph'); onNodePointerDown(e, instance.instanceId); }}
-                oncontextmenu={e => onNodeRightClick(e, instance.instanceId)}
-                ondblclick={e => onNodeDblClick(e, instance)}
-            >
-                <rect x="0" y="0" width={NODE_W} height={NODE_H} rx="8"
-                    fill="var(--color-surface-3)" class="ng-node-blur"
-                    stroke={multiSel ? 'var(--color-warning)' : (selected ? col : 'rgba(255,255,255,0.10)')}
-                    stroke-width={multiSel ? 2 : (selected ? 1.5 : 1)} />
-                <rect x="0" y="0" width={NODE_W} height="4" rx="4" fill={col} />
-                <rect x="0" y="2" width={NODE_W} height="2" fill={col} />
-
-                <text x="12" y="26" class="ng-node-icon">{def?.icon ?? '?'}</text>
-                <text x="30" y="26" class="ng-node-label">{instance.label || def?.label || instance.nodeId}</text>
-
-                {#if instance.nodeId === 'composite'}
-                    <text x={NODE_W - 24} y="26" class="ng-node-composite-badge">▣<title>Double-click to open</title></text>
-                {/if}
-                {#if !instance.enabled}
-                    <text x={NODE_W - 10} y="26" class="ng-node-bypass">⏸</text>
-                {/if}
-
-                {#if hasInputFor(instance, def)}
-                    <circle class="ng-port ng-port-in {isSnapTarget(instance.instanceId, 'input') ? 'snap-target' : ''}" 
-                        cx="0" cy={NODE_H * 0.3} r="5"
-                        onpointerdown={e => e.stopPropagation()}
-                        onpointerup={e => onInputPortUp(e, instance.instanceId, 'input')} />
-                {/if}
-                {#if isMultiInputFor(instance, def)}
-                    <circle class="ng-port ng-port-in ng-port-b {isSnapTarget(instance.instanceId, 'inputB') ? 'snap-target' : ''}" 
-                        cx="0" cy={NODE_H * 0.7} r="5"
-                        onpointerdown={e => e.stopPropagation()}
-                        onpointerup={e => onInputPortUp(e, instance.instanceId, 'inputB')} />
-                {/if}
-                <circle class="ng-port ng-port-out" cx={NODE_W} cy={NODE_H * 0.5} r="5"
-                    onpointerdown={e => onOutputPortDown(e, instance.instanceId)} />
-            </g>
-        {/each}
-
-        {#if boxSelect}
-            {@const bx0 = Math.min(boxSelect.startX, boxSelect.endX)}
-            {@const by0 = Math.min(boxSelect.startY, boxSelect.endY)}
-            {@const bw  = Math.abs(boxSelect.endX - boxSelect.startX)}
-            {@const bh  = Math.abs(boxSelect.endY - boxSelect.startY)}
-            <rect class="ng-box-select" x={bx0} y={by0} width={bw} height={bh} />
-        {/if}
-
-    </g><!-- end pan/zoom group -->
-
-    {#if currentInstances().length === 0}
-        <text x="50%" y="45%" class="ng-empty-h" text-anchor="middle">No nodes yet</text>
-        <text x="50%" y="52%" class="ng-empty-s" text-anchor="middle">Double-click, or drag from the Node Menu, to add a node</text>
-    {/if}
-</svg>
+<div class="ng-shell">
+<div class="ng-panel-head">
+    <div class="ng-panel-title">
+        <h2>{t('studio.graph.title')}</h2>
+        <GraphBreadcrumb />
+    </div>
+    <span class="ng-node-count">{t('studio.graph.nodeCount', { count: currentInstances().length })}</span>
+    <button class="ng-add-node" onclick={openNodeSearch} title={t('studio.graph.addNodeTitle')}>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+        {t('studio.graph.addNode')}
+    </button>
+</div>
+<div class="ng-stage">
+<NodeGraphCanvas
+    instances={currentInstances()}
+    wires={currentWires()}
+    selectedId={kinetic.selectedInstanceId}
+    selectedWireId={kinetic.selectedWireId}
+    {multiSelected}
+    {pan}
+    {zoom}
+    {pendingWire}
+    {boxSelect}
+    reachableIds={reachableSet}
+    bind:svgEl
+    bind:graphBox
+    onPointerDown={e => { focusKineticSurface('graph'); onBgPointerDown(e); }}
+    onPointerMove={onBgPointerMove}
+    onPointerUp={onBgPointerUp}
+    onWheel={onBgWheel}
+    onDblClick={onBgDblClick}
+    onWireClick={wire => { focusKineticSurface('graph'); selectWire(wire.id); }}
+    onWireDblClick={wire => removeWire(wire.id)}
+    onNodePointerDown={(e, instanceId) => { focusKineticSurface('graph'); onNodePointerDown(e, instanceId); }}
+    onNodeContextMenu={onNodeRightClick}
+    onNodeDblClick={onNodeDblClick}
+    onInputUp={(e, instanceId) => onInputPortUp(e, instanceId, 'input')}
+    onInputBUp={(e, instanceId) => onInputPortUp(e, instanceId, 'inputB')}
+    onOutputDown={onOutputPortDown}
+/>
 
 {#if graphNeedsMinimap && graphBounds}
     {@const scale = Math.min(124 / graphBounds.width, 78 / graphBounds.height)}
@@ -684,7 +616,7 @@ export function getMultiSelectCount() { return multiSelectCount; }
     {@const viewW = graphBox.width / zoom * scale}
     {@const viewH = graphBox.height / zoom * scale}
     <div class="ng-minimap" role="presentation" onpointerdown={e => { graphMapDrag = true; e.currentTarget.setPointerCapture(e.pointerId); graphMapNavigate(e); }} onpointermove={e => { if (graphMapDrag) graphMapNavigate(e); }} onpointerup={() => graphMapDrag = false}>
-        <svg width={graphBounds.width * scale} height={graphBounds.height * scale}>
+        <svg width="124" height="78" viewBox="0 0 124 78" preserveAspectRatio="none">
             {#each currentInstances() as instance (instance.instanceId)}
                 <rect x={((instance.position?.x ?? 0) - graphBounds.x) * scale} y={((instance.position?.y ?? 0) - graphBounds.y) * scale} width={NODE_W * scale} height={NODE_H * scale} rx="1" fill={NODE_DEFS[instance.nodeId]?.color ?? 'var(--color-text-dim)'} opacity=".8" />
             {/each}
@@ -696,51 +628,67 @@ export function getMultiSelectCount() { return multiSelectCount; }
 {#if kinetic.devices.length > 1}
     <div class="ng-device-filter">
         <button class="ng-filter-pill {deviceFilterId === null ? 'active' : ''}" onclick={() => deviceFilterId = null}>
-            All
+            {t('studio.graph.all')}
         </button>
         {#each kinetic.devices as device (device.id)}
             <button
                 class="ng-filter-pill {deviceFilterId === device.id ? 'active' : ''}"
                 onclick={() => deviceFilterId = device.id}
-                title="Dim nodes that don't reach {device.instanceNo}"
-            >{device.instanceNo}{device.isPrimary ? ' ★' : ''}</button>
+                title={t('studio.graph.dimTitle', { name: device.instanceNo })}
+            >{device.isPrimary ? t('kinetic.device.primaryBadge', { name: device.instanceNo }) : device.instanceNo}</button>
         {/each}
     </div>
 {/if}
 
 {#if multiSelectCount > 0}
     <div class="ng-multiselect-bar">
-        <span class="al-dim" style="font-size:11px">{multiSelectCount} selected</span>
-        <button class="al-btn al-btn-sm" onclick={handleDuplicateSelection}>⧉ Duplicate</button>
-        <button class="al-btn al-btn-sm al-btn-blue" onclick={handleGroup}>▣ Group</button>
-        <button class="al-btn al-btn-sm al-btn-green" onclick={handleBake}>⬢ Group + Bake</button>
-        <button class="al-btn al-btn-sm al-btn-ghost" onclick={clearMultiSelect}>Cancel</button>
+        <span class="al-dim" style="font-size:11px">{t('studio.graph.selectedCount', { count: formatNumber(multiSelectCount) })}</span>
+        <button class="al-btn al-btn-sm" onclick={handleDuplicateSelection}>{t('common.duplicate')}</button>
+        <button class="al-btn al-btn-sm al-btn-blue" onclick={handleGroup}>{t('studio.graph.group')}</button>
+        <button class="al-btn al-btn-sm al-btn-green" onclick={handleBake}>{t('studio.graph.groupBake')}</button>
+        <button class="al-btn al-btn-sm al-btn-ghost" onclick={clearMultiSelect}>{t('common.cancel')}</button>
     </div>
 {/if}
 
 {#if searchOpen}
     {@const sp = graphToScreen(searchPos.x, searchPos.y)}
-    <div class="ng-search-overlay" style="left:{sp.x}px;top:{sp.y}px">
-        <input class="al-text-input ng-search-input" type="text"
-            bind:value={searchQuery}
-            placeholder="Search nodes…"
-            autofocus
-            onkeydown={e => {
-                if (e.key === 'Escape') searchOpen = false;
-                if (e.key === 'Enter' && searchResults.length) addFromSearch(searchResults[0].id);
-            }}
-        />
-        <div class="ng-search-list">
-            {#each searchResults as def}
-                <button class="ng-search-item" onclick={() => addFromSearch(def.id)}>
-                    <span>{def.icon}</span>
-                    <span class="ng-search-label">{def.label}</span>
-                    <span class="ng-search-cat" style="--nc:{def.color}">{def.category}</span>
+    <div class="ng-search-overlay" style="--x:{sp.x}px;--y:{sp.y}px">
+        <div class="ng-search-field">
+            <svg class="ng-search-icon" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.4" />
+                <path d="M10.4 10.4 14 14" />
+            </svg>
+            <input class="ng-search-input" type="text"
+                bind:value={searchQuery}
+                placeholder={t('studio.graph.addNodePlaceholder')}
+                autofocus
+                spellcheck="false"
+                autocomplete="off"
+                aria-label={t('studio.nodeMenu.searchNodes')}
+                oninput={() => (searchActive = 0)}
+                onkeydown={onSearchKeydown}
+            />
+        </div>
+        <div class="ng-search-list" bind:this={searchListEl}>
+            {#each searchResults as def, i}
+                <button
+                    class="ng-search-item"
+                    class:active={i === searchActiveIndex}
+                    onclick={() => addFromSearch(def.id)}
+                    onmouseenter={() => (searchActive = i)}
+                >
+                    <span class="ng-search-signal" style="--nc:{def.color}" aria-hidden="true"></span>
+                    <span class="ng-search-label">{defLabel(def)}</span>
+                    <span class="ng-search-cat">{t('kinetic.category.' + def.category)}</span>
                 </button>
             {/each}
             {#if !searchResults.length}
-                <p class="ng-search-empty">No matching nodes</p>
+                <p class="ng-search-empty">{t('studio.graph.noMatches', { query: searchQuery.trim() })}</p>
             {/if}
+        </div>
+        <div class="ng-search-foot">
+            <span>{t('studio.graph.nodeCount', { count: searchResults.length })}</span>
+            <span class="ng-search-keys"><kbd>↵</kbd> {t('studio.graph.searchFootAdd')} · <kbd>esc</kbd> {t('studio.graph.searchFootClose')}</span>
         </div>
     </div>
 {/if}
@@ -748,72 +696,54 @@ export function getMultiSelectCount() { return multiSelectCount; }
 {#if ctxMenu}
     <div class="ng-ctx-menu" style="left:{ctxMenu.x}px;top:{ctxMenu.y}px" onmouseleave={() => ctxMenu = null}>
         <button class="ng-ctx-item" onclick={() => { toggleNode(ctxMenu.instanceId); ctxMenu = null; }}>
-            Toggle bypass
+            {t('studio.graph.toggleBypass')}
         </button>
         <button class="ng-ctx-item" onclick={onCtxDuplicate}>
-            Duplicate
+            {t('common.duplicate')}
         </button>
         <button class="ng-ctx-item" onclick={onCtxCopy}>
-            Copy
+            {t('studio.graph.copy')}
         </button>
         <button class="ng-ctx-item" onclick={onCtxRename}>
-            Rename…
+            {t('studio.graph.rename')}
         </button>
         <button class="ng-ctx-item" onclick={onCtxDisconnect}>
-            Disconnect all wires
+            {t('studio.graph.disconnectAll')}
         </button>
         {#if ctxMenuInstance?.nodeId === 'composite'}
             <button class="ng-ctx-item" onclick={onCtxUngroup}>
-                Ungroup
+                {t('studio.graph.ungroup')}
             </button>
         {/if}
-        <button class="ng-ctx-item danger" onclick={() => { removeNode(ctxMenu.instanceId); ctxMenu = null; }}>
-            Delete node
+        <button class="ng-ctx-item danger" onclick={() => { removeNodeAndDetach(ctxMenu.instanceId); ctxMenu = null; }}>
+            {t('studio.graph.deleteNode')}
         </button>
     </div>
 {/if}
 
+</div>
+</div>
+
 <style>
-.ng-canvas {
-    width:    100%;
-    height:   100%;
-    display:  block;
-    outline:  none;
-    cursor:   default;
-    user-select: none;
-}
+.ng-shell { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.ng-panel-head { display: flex; align-items: center; gap: 10px; min-height: 36px; flex: 0 0 auto; padding: 0 12px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-0); }
+.ng-panel-title { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.ng-panel-title h2 { margin: 0; color: var(--color-text); font-size: 12px; font-weight: 650; white-space: nowrap; }
+.ng-panel-title :global(.gb-wrap) { padding: 0; min-width: 0; overflow: hidden; }
+.ng-panel-title :global(.gb-crumb) { font-size: 10px; }
+.ng-node-count { color: var(--color-text-dim); font: inherit; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ng-add-node { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 7px; border: 0; border-radius: 4px; background: transparent; color: var(--color-accent-text); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ng-add-node:hover { background: var(--color-surface-1); }
+.ng-add-node svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.ng-stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.ng-panel-title h2 { letter-spacing: -0.01em; }
+.ng-node-count { font-variant-numeric: tabular-nums; }
+.ng-device-filter { top: 9px; left: 11px; gap: 5px; }
+.ng-filter-pill { border-radius: 9px; padding: 5px 9px; background: rgba(11, 32, 50, 0.82); }
+.ng-multiselect-bar { border-radius: 11px; background: rgba(21, 34, 48, 0.94); }
 .ng-minimap { position: absolute; z-index: 18; right: 12px; bottom: 12px; width: 140px; height: 94px; box-sizing: border-box; display: grid; place-items: center; overflow: hidden; padding: 5px; border: 1px solid var(--color-border-bright); background: var(--color-glass-header); box-shadow: var(--shadow-card); cursor: grab; touch-action: none; }
 .ng-minimap:active { cursor: grabbing; }
 .ng-minimap-view { fill: var(--color-accent-subtle); stroke: var(--color-accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.ng-bg { cursor: default; }
-
-.ng-wire {
-    fill:           none;
-    stroke:         var(--color-text-secondary);
-    stroke-width:   3;
-    cursor:         pointer;
-    transition:     stroke 0.1s;
-}
-.ng-wire:hover    { stroke: var(--color-accent-hover); stroke-width: 4; }
-.ng-wire.selected { stroke: var(--color-accent); stroke-width: 5; }
-.ng-wire-pending  { fill: none; stroke: var(--color-accent); stroke-width: 2.5; stroke-dasharray: 5 3; pointer-events: none; }
-.ng-wire-pending.snapped { stroke-dasharray: none; stroke-width: 3; }
-
-.ng-box-select {
-    fill:            var(--color-accent-subtle);
-    stroke:          var(--color-accent);
-    stroke-width:    1.5;
-    stroke-dasharray: 4 3;
-    pointer-events:  none;
-    vector-effect:   non-scaling-stroke;
-}
-
-.ng-node             { cursor: grab; }
-.ng-node:active       { cursor: grabbing; }
-.ng-node.bypassed     { opacity: 0.4; }
-.ng-node.dimmed       { opacity: 0.18; }
-.ng-node.multi-selected { filter: drop-shadow(0 0 4px var(--color-warning-glow)); }
-.ng-node-blur { backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);}
 
 .ng-device-filter {
     position: absolute;
@@ -824,9 +754,9 @@ export function getMultiSelectCount() { return multiSelectCount; }
 .ng-filter-pill {
     padding: 4px 10px;
     border: 1px solid var(--color-border-bright);
-    border-radius: var(--radius-full);
+    border-radius: 4px;
     background: var(--color-glass-header);
-    backdrop-filter: blur(8px);
+    backdrop-filter: none;
     color: var(--color-text-secondary);
     font-size: 11px;
     font-family: inherit;
@@ -847,67 +777,150 @@ export function getMultiSelectCount() { return multiSelectCount; }
     z-index: 20;
 }
 
-.ng-node-icon  { font-size: 13px; fill: var(--color-text); dominant-baseline: middle; user-select: none; -webkit-user-select: none; }
-.ng-node-label { font-size: 12px; fill: var(--color-text); font-weight: 600; dominant-baseline: middle; font-family: inherit; user-select: none; -webkit-user-select: none; }
-.ng-node-bypass{ font-size: 11px; fill: rgba(248,113,113,0.8); text-anchor: end; dominant-baseline: middle; user-select: none; -webkit-user-select: none; }
-.ng-node-composite-badge { font-size: 11px; fill: rgba(255,255,255,0.5); text-anchor: end; dominant-baseline: middle; user-select: none; -webkit-user-select: none; }
-
-.ng-port {
-    cursor:         crosshair;
-    stroke-width:   2;
-    transition:     r 0.1s, fill 0.1s;
-}
-.ng-port-in  { fill: rgba(43,127,255,0.6); stroke: #2b7fff; }
-.ng-port-out { fill: rgba(34,197,94,0.6);  stroke: #22c55e; }
-.ng-port-b   { fill: rgba(248,113,113,0.6);stroke: #f87171; }
-.ng-port:hover { r: 7; }
-.ng-port.snap-target { r: 8; filter: drop-shadow(0 0 5px var(--color-accent)); }
-
-.ng-empty-h { font-size: 18px; fill: var(--color-text); font-weight: 600; user-select: none; -webkit-user-select: none; }
-.ng-empty-s { font-size: 13px; fill: var(--color-text-dim); user-select: none; -webkit-user-select: none; }
 
 .ng-search-overlay {
-    position:  fixed;
-    z-index:   200;
-    width:     220px;
-    background:var(--color-glass-modal);
-    border:    1px solid var(--color-border-bright);
+    position:   fixed;
+    z-index:    500;
+    left:       min(var(--x), calc(100vw - 280px));
+    top:        min(var(--y), calc(100vh - 336px));
+    width:      264px;
+    display:    flex;
+    flex-direction: column;
+    border:     1px solid var(--color-border-bright);
     border-radius: var(--radius-lg);
-    box-shadow:var(--shadow-modal);
-    backdrop-filter: blur(16px);
-    overflow:  hidden;
+    background: var(--color-glass-modal);
+    box-shadow: var(--shadow-modal);
+    backdrop-filter: blur(18px) saturate(1.15);
+    -webkit-backdrop-filter: blur(18px) saturate(1.15);
+    overflow:   hidden;
+}
+.ng-search-field {
+    display:     flex;
+    align-items: center;
+    gap:         8px;
+    min-height:  38px;
+    padding:     0 10px;
+    border-bottom: 1px solid var(--color-border);
+    background:  var(--color-surface-0);
+}
+.ng-search-icon {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 auto;
+    fill: none;
+    stroke: var(--color-text-dim);
+    stroke-width: 1.6;
+    stroke-linecap: round;
 }
 .ng-search-input {
-    border:        none;
-    border-bottom: 1px solid var(--color-border);
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 36px;
+    padding: 0;
+    border: none;
     border-radius: 0;
-    background:    transparent;
+    background: transparent;
+    color: var(--color-text);
+    font-family: inherit;
+    font-size: var(--font-size-xs);
+    outline: none;
 }
-.ng-search-list { max-height: 240px; overflow-y: auto; }
+.ng-search-input::placeholder { color: var(--color-text-dim); }
+.ng-search-input:focus,
+.ng-search-input:focus-visible { outline: none; }
+.ng-search-field:focus-within {
+    border-bottom-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface-0));
+}
+.ng-search-field:focus-within .ng-search-icon { stroke: var(--color-accent-text); }
+.ng-search-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 244px;
+    padding: 4px;
+    overflow-y: auto;
+}
 .ng-search-item {
-    display:       flex;
-    align-items:   center;
-    gap:           8px;
-    width:         100%;
-    padding:       8px 12px;
-    background:    transparent;
-    border:        none;
-    color:         var(--color-text-secondary);
-    font-size:     12px;
-    font-family:   inherit;
-    text-align:    left;
-    cursor:        pointer;
+    display:     flex;
+    align-items: center;
+    gap:         8px;
+    width:       100%;
+    min-height:  30px;
+    padding:     4px 8px;
+    border:      none;
+    border-radius: var(--radius-sm);
+    background:  transparent;
+    color:       var(--color-text-secondary);
+    font-family: inherit;
+    font-size:   var(--font-size-xs);
+    text-align:  left;
+    cursor:      pointer;
     user-select: none;
     -webkit-user-select: none;
 }
-.ng-search-item:hover { background: var(--color-surface-2); color: var(--color-text); }
-.ng-search-label { flex: 1; font-weight: 500; }
-.ng-search-cat   { font-size: 10px; color:var(--nc); }
-.ng-search-empty { padding: 10px 12px; font-size: 11px; color: var(--color-text-dim); }
+.ng-search-item:hover,
+.ng-search-item.active { background: var(--color-surface-1); color: var(--color-text); }
+.ng-search-signal {
+    width: 3px;
+    height: 13px;
+    flex: 0 0 auto;
+    border-radius: 2px;
+    background: var(--nc);
+}
+.ng-search-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: var(--font-weight-medium);
+}
+.ng-search-cat {
+    flex: 0 0 auto;
+    font-size: var(--font-size-2xs);
+    color: var(--color-text-dim);
+    text-transform: capitalize;
+}
+.ng-search-item:hover .ng-search-cat,
+.ng-search-item.active .ng-search-cat { color: var(--color-text-secondary); }
+.ng-search-empty {
+    margin: 0;
+    padding: 14px 8px;
+    font-size: var(--font-size-2xs);
+    line-height: var(--line-height-base);
+    color: var(--color-text-dim);
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ng-search-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 10px;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-surface-0);
+    font-size: var(--font-size-2xs);
+    color: var(--color-text-dim);
+    font-variant-numeric: tabular-nums;
+}
+.ng-search-keys { display: inline-flex; align-items: center; gap: 4px; }
+.ng-search-foot kbd {
+    padding: 0 4px;
+    border: 1px solid var(--color-border);
+    border-radius: 3px;
+    background: var(--color-surface-1);
+    font-family: inherit;
+    font-size: 9px;
+    line-height: 1.6;
+    color: var(--color-text-secondary);
+}
 
 .ng-ctx-menu {
     position:      fixed;
-    z-index:       300;
+    z-index:       500;
     min-width:     150px;
     background:    var(--color-glass-modal);
     border:        1px solid var(--color-border-bright);

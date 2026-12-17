@@ -1,9 +1,4 @@
 <!-- src/components/studio/GraphBreadcrumb.svelte -->
-<!--
-    breadcrumb trail for nested composite navigation. 
-    Root | CompositeA | CompositeB ...
-    click any crumb to jump straight to that depth via goToBreadcrumb.
--->
 <script>
 import { kinetic, goToBreadcrumb, breadcrumbLabels } from '../../stores/kinetic.svelte.js';
 
