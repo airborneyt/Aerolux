@@ -1,3 +1,4 @@
+<!-- src/components/velocity/ComplementaryPanel.svelte -->
 <script>
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { pushUndo } from '../../stores/velocityActions.svelte.js';
@@ -7,6 +8,25 @@ import {
     ASSOCIATIONS, ROLES, analyseGradient, describeProfile, buildCandidates, fitAssociation,
 } from '../../lib/aerolux/velocity/complementary.js';
 import { showToast } from '../../lib/aerolux/toast.js';
+import { t } from '../../stores/locale.svelte.js';
+
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const assocLabel = id => t(`velocity.compAssoc${cap(id)}`);
+const assocDesc = id => t(`velocity.compAssoc${cap(id)}Desc`);
+const roleLabel = id => t(`velocity.compRole${cap(id)}`);
+const TAG_KEYS = {
+    'Neutral': 'velocity.compTagNeutral', 'Warm': 'velocity.compTagWarm', 'Cool': 'velocity.compTagCool', 'Mixed': 'velocity.compTagMixed',
+    'neutral': 'velocity.compCharNeutral', 'monochrome': 'velocity.compCharMonochrome', 'analogous': 'velocity.compCharAnalogous',
+    'diverging': 'velocity.compCharDiverging', 'spectral': 'velocity.compCharSpectral',
+    'dark → light': 'velocity.compLightDarkToLight', 'light → dark': 'velocity.compLightLightToDark', 'steady lightness': 'velocity.compLightSteady',
+    'vivid': 'velocity.compTagVivid', 'muted': 'velocity.compTagMuted', 'balanced': 'velocity.compTagBalanced',
+};
+function tagLabel(tag) {
+    const m = /^(\d+)° span$/.exec(tag);
+    if (m) return t('velocity.compSpan', { degrees: m[1] });
+    const key = TAG_KEYS[tag];
+    return key ? t(key) : tag;
+}
 
 const NO_TINT = { ci: null, str: 0, fade: null };
 const NO_ENV  = { shape: 'none', attack: 0.2, release: 0.2, floor: 0.0 };
@@ -43,7 +63,7 @@ function load(v) {
     editor.tint = { ...NO_TINT };
     editor.envelope = { ...NO_ENV };
     editor.hueShift = 0;
-    showToast(`Loaded ${v.assoc.label}`, 'success', 1500);
+    showToast(t('toasts.velocity.loadedAssoc', { name: assocLabel(v.assoc.id) }), 'success', 1500);
 }
 
 function barColour(velocity) {
@@ -54,20 +74,20 @@ function barColour(velocity) {
 
 <div class="al-card">
     <div class="al-card-header">
-        <h3 class="al-card-title">Complementary gradients</h3>
+        <h3 class="al-card-title">{t('velocity.complementaryTitle')}</h3>
     </div>
     <div class="cmp-tags">
-        {#each tags as t}<span class="al-chip">{t}</span>{/each}
+        {#each tags as tg}<span class="al-chip">{tagLabel(tg)}</span>{/each}
     </div>
 
     <div class="cmp-controls">
         <div class="al-pill-group" style="margin:0">
             {#each ROLES as r}
-                <button class="al-pill {role === r.id ? 'active' : ''}" onclick={() => role = r.id}>{r.label}</button>
+                <button class="al-pill {role === r.id ? 'active' : ''}" onclick={() => role = r.id}>{roleLabel(r.id)}</button>
             {/each}
         </div>
-        <label class="cmp-offset" title="How many steps out of phase the two effects run">
-            <span class="al-dim" style="font-size:10px">Phase offset</span>
+        <label class="cmp-offset" title={t('velocity.phaseOffsetTitle')}>
+            <span class="al-dim" style="font-size:10px">{t('velocity.phaseOffset')}</span>
             <input type="number" class="al-num-input" min="0" max={maxOffset} bind:value={offset} />
         </label>
     </div>
@@ -80,14 +100,14 @@ function barColour(velocity) {
                         <div style="background:{barColour(velocity)}"></div>
                     {/each}
                 </div>
-                <div class="al-ai-name">{v.assoc.label}</div>
-                <div class="al-ai-desc">{v.assoc.desc}</div>
+                <div class="al-ai-name">{assocLabel(v.assoc.id)}</div>
+                <div class="al-ai-desc">{assocDesc(v.assoc.id)}</div>
                 <div class="cmp-stats">
                     {#if v.fit.hueErr != null}<span class="al-mono">±{Math.round(v.fit.hueErr)}°</span>{/if}
                     <span class="al-mono">ΔE {Math.round(v.fit.minSep)}</span>
                 </div>
                 <div class="al-ai-btns">
-                    <button class="al-btn al-btn-sm al-btn-blue" onclick={() => load(v)}>Load</button>
+                    <button class="al-btn al-btn-sm al-btn-blue" onclick={() => load(v)}>{t('velocity.load')}</button>
                 </div>
             </div>
         {/each}

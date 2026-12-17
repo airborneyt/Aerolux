@@ -1,8 +1,4 @@
 <!-- src/components/velocity/OutputCard.svelte -->
-<!--
-    output card
-    houses the final gradient output, saving and exporting
--->
 <script>
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { invoke } from '@tauri-apps/api/core';
@@ -14,13 +10,13 @@ import { playSound } from '../../lib/aerolux/sound.js';
 import GradientBar from '../shared/GradientBar.svelte';
 import { encodeState, buildShareUrl } from '../../lib/aerolux/velocity/share.js';
 import { onMount } from 'svelte';
+import { t } from '../../stores/locale.svelte.js';
 
 let { onOpenPresets, saveGradient = null } = $props();
 
 let presetNameOpen  = $state(false);
 let presetNameValue = $state('');
 
-// computed current result
 const gr = $derived(gradResult());
 
 const outText = $derived(
@@ -41,10 +37,10 @@ export async function onKeyDown(e) {
             await sendGradient(
                 gr.map(g => g.velocity)
             );
-            showToast('Gradient sent', 'success', 2500);
+            showToast(t('toasts.velocity.gradientSent'), 'success', 2500);
         } catch (error) {
             console.error('Failed to send gradient:', error);
-            showToast('Could not send gradient', 'error', 2500);
+            showToast(t('toasts.velocity.couldNotSendGradient'), 'error', 2500);
         }
     }
 }
@@ -58,11 +54,11 @@ export async function sendGradient(stops) {
 onMount(async () => window.addEventListener('keydown', onKeyDown));
 
 function confirmSave() {
-    if (!presetNameValue.trim()) { showToast('Add a name first', 'warning'); return; }
+    if (!presetNameValue.trim()) { showToast(t('toasts.velocity.addNameFirst'), 'warning'); return; }
     if (saveGradient) {
         saveGradient(presetNameValue.trim());
     } else {
-        showToast('Preset manager not ready yet. Open the preset browser first', 'warning', 4000);
+        showToast(t('toasts.velocity.presetManagerNotReady'), 'warning', 4000);
     }
     presetNameOpen = false;
     presetNameValue = '';
@@ -84,19 +80,19 @@ async function handleExport() {
         tint:      { ...editor.tint },
         envelope:  { ...editor.envelope },
     });
-    showToast('Gradient exported', 'success');
+    showToast(t('toasts.velocity.gradientExported'), 'success');
     playSound('exportSuccess');
 }
 
 function handleCopy() {
     navigator.clipboard.writeText(outText).then(() =>
-        showToast('Copied to clipboard', 'success', 1500)
+        showToast(t('toasts.velocity.copiedToClipboard'), 'success', 1500)
     );
 }
 
 function copyVelocity(vel) {
     navigator.clipboard.writeText(String(vel)).then(() =>
-        showToast(`Copied velocity ${vel}`, 'info', 1500)
+        showToast(t('toasts.velocity.copiedVelocity', { velocity: vel }), 'info', 1500)
     );
 }
 
@@ -114,20 +110,20 @@ function handleShare() {
     const encoded = encodeState(state);
     const url     = buildShareUrl(encoded);
     navigator.clipboard.writeText(url).then(() =>
-        showToast('Link copied to clipboard', 'success', 2000)
+        showToast(t('toasts.velocity.linkCopied'), 'success', 2000)
     );
 }
 </script>
 
 <div class="al-card">
     <div class="al-card-header">
-        <h3 class="al-card-title">Output</h3>
+        <h3 class="al-card-title">{t('velocity.output')}</h3>
 
         <div style="display:flex;gap:6px;margin-left:auto;position:relative">
             <button class="al-btn" onclick={() => presetNameOpen = !presetNameOpen}
-                title="Save as preset">Save</button>
-            <button class="al-btn" onclick={handleCopy}>Copy</button>
-            <button class="al-btn al-btn-green" onclick={handleExport}>⬇ Export .txt</button>
+                title={t('velocity.saveAsPresetTitle')}>{t('common.save')}</button>
+            <button class="al-btn" onclick={handleCopy}>{t('velocity.copy')}</button>
+            <button class="al-btn al-btn-green" onclick={handleExport}>⬇ {t('velocity.exportTxt')}</button>
         </div>
     </div>
 
@@ -136,7 +132,7 @@ function handleShare() {
             <input
                 type="text"
                 class="al-text-input"
-                placeholder="Name this preset…"
+                placeholder={t('velocity.namePresetPlaceholder')}
                 maxlength="48"
                 bind:value={presetNameValue}
                 style="flex:1;min-width:0"
@@ -145,20 +141,18 @@ function handleShare() {
                     if (e.key === 'Escape') { presetNameOpen = false; presetNameValue = ''; }
                 }}
             />
-            <button class="al-btn al-btn-blue" onclick={confirmSave}>Save</button>
-            <button class="al-btn" onclick={() => { presetNameOpen = false; presetNameValue = ''; }}>Cancel</button>
+            <button class="al-btn al-btn-blue" onclick={confirmSave}>{t('common.save')}</button>
+            <button class="al-btn" onclick={() => { presetNameOpen = false; presetNameValue = ''; }}>{t('common.cancel')}</button>
         </div>
     {/if}
 
-    <!-- gradient bar. passes the array value instead of the function -->
     <GradientBar gradResult={gr} palette={editor.palette} height="28px" />
 
-    <!-- velocity chips -->
     <div id="out-chips">
         {#each gr as { step, velocity }}
             <span class="al-chip"
                 onclick={() => copyVelocity(velocity)}
-                title="vel {velocity}"
+                title={t('velocity.velTitle', { velocity })}
             >{velocity}</span>
         {/each}
     </div>
@@ -171,6 +165,6 @@ function handleShare() {
     </div>
 
     <p class="al-hint-text" style="margin-top:4px">
-        Click any chip to copy that velocity · Ctrl/Cmd +C copies all
+        {t('velocity.outputHint')}
     </p>
 </div>

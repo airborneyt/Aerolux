@@ -1,9 +1,9 @@
 <!-- src/components/velocity/TintPanel.svelte -->
-<!-- handles tint swatch picking, tint slider and tint fade -->
 <script>
 import { editor } from '../../stores/velocity.svelte.js';
 import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
+import { t } from '../../stores/locale.svelte.js';
 
 const tintColour = $derived(
     editor.tint.ci !== null
@@ -16,31 +16,31 @@ const tintColour = $derived(
 );
 
 const tintLabel = $derived(
-    editor.tint.ci !== null ? `#${editor.tint.ci} ${tintColour}` : 'None'
+    editor.tint.ci !== null ? `#${editor.tint.ci} ${tintColour}` : t('velocity.none')
 );
 
-const fades = [
-    { value: 'none',   label: 'None' },
-    { value: 'in',     label: 'In' },
-    { value: 'out',    label: 'Out' },
-    { value: 'centre', label: 'Centre' },
-];
+const fades = $derived([
+    { value: 'none',   label: t('velocity.none') },
+    { value: 'in',     label: t('velocity.tintFadeIn') },
+    { value: 'out',    label: t('velocity.tintFadeOut') },
+    { value: 'centre', label: t('velocity.tintFadeCentre') },
+]);
 
 function clearTint() {
     if (editor.tint.ci !== null) {
         editor.tint.ci   = null;
         editor.tint.fade = null;
         editor.pickingTint = false;
-        showToast('Tint cleared', 'info', 1500)
+        showToast(t('toasts.velocity.tintCleared'), 'info', 1500)
     } else {
-        showToast('Nothing to clear', 'info' , 1500)
+        showToast(t('toasts.velocity.nothingToClear'), 'info' , 1500)
     }
     
 }
 </script>
 
 <div class="al-card al-settings-card">
-    <p class="al-label">Tint</p>
+    <p class="al-label">{t('velocity.tint')}</p>
     <div class="al-range-row">
         <input type="range" min="0" max="100" step="1" bind:value={editor.tint.str} />
         <span class="al-val">{editor.tint.str}%</span>
@@ -50,14 +50,14 @@ function clearTint() {
         <button
             class="al-btn {editor.pickingTint ? 'al-btn-amber' : ''}"
             onclick={() => editor.pickingTint = !editor.pickingTint}
-        >{editor.pickingTint ? 'Cancel' : 'Pick'}</button>
-        <button class="al-btn" onclick={clearTint}>Clear</button>
+        >{editor.pickingTint ? t('common.cancel') : t('velocity.tintPick')}</button>
+        <button class="al-btn" onclick={clearTint}>{t('velocity.clear')}</button>
         <span class="al-dim">{tintLabel}</span>
     </div>
     {#if editor.pickingTint}
-        <p class="al-hint-text al-amber">↑ Click any palette swatch</p>
+        <p class="al-hint-text al-amber">{t('velocity.tintPickHint')}</p>
     {/if}
-    <p class="al-label" style="margin-top:10px">Fade</p>
+    <p class="al-label" style="margin-top:10px">{t('velocity.fade')}</p>
     <div class="al-pill-group">
         {#each fades as f}
             <button

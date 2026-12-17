@@ -1,28 +1,24 @@
 <!-- src/components/velocity/AlgorithmPanel.svelte -->
-<!--
-    algorithm panel
-    controls the active algorithm within velocity
--->
-
 <script>
 import { editor } from '../../stores/velocity.svelte.js';
+import { t } from '../../stores/locale.svelte.js';
 
-const algos = [
-    { value: 'rgb', label: 'RGB nearest' },
-    { value: 'lab', label: 'Perceptual' },
-    { value: 'hsl', label: 'HSL path' },
-    { value: 'stepped', label: 'Stepped' },
-    { value: 'vivid', label: 'Vivid' },
-];
+const algos = $derived([
+    { value: 'rgb', label: t('velocity.algorithmRgbNearest') },
+    { value: 'lab', label: t('velocity.algorithmPerceptual') },
+    { value: 'hsl', label: t('velocity.algorithmHslPath') },
+    { value: 'stepped', label: t('velocity.algorithmStepped') },
+    { value: 'vivid', label: t('velocity.algorithmVivid') },
+]);
 
-const hslDirs = [
-    { value: 'shortest', label: 'Shortest' },
-    { value: 'longest', label: 'Longest' }
-];
+const hslDirs = $derived([
+    { value: 'shortest', label: t('velocity.directionShortest') },
+    { value: 'longest', label: t('velocity.directionLongest') }
+]);
 </script>
 
 <div class="al-card al-settings-card">
-    <p class="al-label">Algorithm</p>
+    <p class="al-label">{t('velocity.algorithm')}</p>
 
     <div class="al-pill-group">
         {#each algos as algo}
@@ -36,7 +32,7 @@ const hslDirs = [
 
     {#if editor.algorithm === 'hsl'}
         <div style="margin-top:10px">
-            <p class="al-label">HSL direction</p>
+            <p class="al-label">{t('velocity.hslDirection')}</p>
             <div class="al-pill-group">
                 {#each hslDirs as dir}
                     <button

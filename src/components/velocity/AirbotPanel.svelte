@@ -1,9 +1,4 @@
 <!-- src/components/velocity/AirbotPanel.svelte -->
-<!--
-    generative airbot: describe a theme, get gradient result cards.
-    local: owns the llama server lifecycle. external: uses the configured endpoint
-    (no download, no server). both paths produce the same result cards.
--->
 <script>
 import { onMount, onDestroy } from 'svelte';
 import { invoke }             from '@tauri-apps/api/core';
@@ -25,32 +20,28 @@ import { buildGradient }      from '../../lib/aerolux/velocity/gradient.js';
 import { gradToText, safeFilename, downloadText } from '../../lib/aerolux/utils.js';
 import { GENERATIVE_GRAMMAR } from '../../lib/aerolux/velocity/airbot-grammars.js';
 import StatusPill             from '../shared/StatusPill.svelte';
+import { t } from '../../stores/locale.svelte.js';
 
 const external = $derived(aiRuntime.provider === 'external');
 const ready    = $derived(runtimeReady());
 
-// local server status ────────────────────────────────────────────────
-// 'idle' | 'downloading-binary' | 'downloading-model' | 'starting' | 'ready' | 'error'
 let serverStatus     = $state('idle');
-let serverStatusText = $state('Not started');
+let serverStatusText = $state(t('airbot.gen.statusNotStarted'));
 let downloadProgress = $state({ binary: 0, model: 0, mmproj: 0 });
 let paths            = $state({ binary_path: null, model_path: null, mmproj_path: null });
 
-// every local status change also reaches the shared store, so the agentic panel reacts
 function setStatus(s) {
     serverStatus = s;
     setLlamaStatus(s);
 }
 
-// image attachment ───────────────────────────────────────────────────
 let attachedImage = $state(null);
-// { dataUrl, mimeType, filename, preview }
 
 async function pickImage() {
     try {
         const selected = await open({
             multiple: false,
-            filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+            filters: [{ name: t('airbot.gen.imageFilterName'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
         });
         if (!selected) return;
 
@@ -72,12 +63,12 @@ async function pickImage() {
         };
 
         if (!external && !paths.mmproj_path) {
-            showToast('Image attached. The vision projector (mmproj) was not found, so the model may ignore the image.', 'warning', 6000);
+            showToast(t('toasts.airbot.imageAttachedNoProj'), 'warning', 6000);
         } else {
-            showToast('Image attached', 'success', 1500);
+            showToast(t('toasts.airbot.imageAttached'), 'success', 1500);
         }
     } catch (e) {
-        showToast('Could not load image: ' + e, 'error');
+        showToast(t('toasts.airbot.imageLoadFailed', { error: e }), 'error');
     }
 }
 
@@ -85,7 +76,6 @@ function clearImage() {
     attachedImage = null;
 }
 
-// generation state ───────────────────────────────────────────────────
 let generating   = $state(false);
 let streamText   = $state('');
 let currentGenId = $state('');
@@ -94,7 +84,7 @@ let tokenCount   = $state(0);
 let genStart     = 0;
 let stopRequested = false;
 let externalAbort = null;
-let genWaiter     = null; // { id, resolve } for the local generation in flight
+let genWaiter     = null; 
 
 function waitForGeneration(id) {
     return new Promise(resolve => { genWaiter = { id, resolve }; });
@@ -106,24 +96,22 @@ function settleGeneration(id) {
     }
 }
 
-// results ────────────────────────────────────────────────────────────
 let results = $state([]);
 
-// prompt / options ───────────────────────────────────────────────────
 let prompt         = $state('');
 let count          = $state(1);
 let stopsOverride  = $state('');
 let lengthOverride = $state('');
 
-const PLACEHOLDERS = [
-    'Desert at sunset, warm oranges and deep reds, 16 steps',
-    'Deep ocean, dark teals fading to black, 12 steps',
-    'Northern lights, greens and purples across a dark sky',
-    'Neon city at night, electric blues and hot pinks',
-    'Autumn forest, burnt oranges yellows and russet browns',
-    'Snowstorm, cold whites and steel greys, 8 steps',
-    'Cherry blossom, soft pinks into pale white, vivid algorithm',
-    'Deep space, navy black with violet and cyan nebulae',
+const PLACEHOLDER_KEYS = [
+    'airbot.gen.phDesert',
+    'airbot.gen.phOcean',
+    'airbot.gen.phAurora',
+    'airbot.gen.phNeon',
+    'airbot.gen.phAutumn',
+    'airbot.gen.phSnow',
+    'airbot.gen.phBlossom',
+    'airbot.gen.phSpace',
 ];
 let phIdx        = $state(0);
 let phVisible    = $state(true);
@@ -135,14 +123,13 @@ onMount(() => {
         if (inputFocused || prompt) return;
         phVisible = false;
         setTimeout(() => {
-            phIdx     = (phIdx + 1) % PLACEHOLDERS.length;
+            phIdx     = (phIdx + 1) % PLACEHOLDER_KEYS.length;
             phVisible = true;
         }, 300);
     }, 4000);
 });
-const placeholder = $derived(PLACEHOLDERS[phIdx]);
+const placeholder = $derived(t(PLACEHOLDER_KEYS[phIdx]));
 
-// system prompt ──────────────────────────────────────────────────────
 
 function buildSystemPrompt(hasImage) {
     const imageNote = hasImage
@@ -189,7 +176,6 @@ Notes:
 - stepped will repeat the colour of a stop until the next stop is reached. if you are using stepped, try to keep the length equal to the number of stops.`;
 }
 
-// user content: a string for text-only, a content array when an image is attached
 function buildUserContent(userPrompt, image) {
     if (!image) return userPrompt;
     return [
@@ -209,7 +195,6 @@ function buildUserText(i, n, image) {
     ].join(' ');
 }
 
-// listeners ──────────────────────────────────────────────────────────
 let unlistenToken, unlistenDone, unlistenError, unlistenProgress, unlistenReady, unlistenFailed;
 
 onMount(async () => {
@@ -217,10 +202,10 @@ onMount(async () => {
     await refreshAiRuntime();
 
     switch (llamaServer.status) {
-        case 'ready':    serverStatus = 'ready';    serverStatusText = 'Airbot ready';            break;
-        case 'starting': serverStatus = 'starting'; serverStatusText = 'Starting Airbot…';        break;
-        case 'failed':   serverStatus = 'error';    serverStatusText = 'Airbot failed to start';  break;
-        default:         serverStatus = 'idle';     serverStatusText = 'Not started';
+        case 'ready':    serverStatus = 'ready';    serverStatusText = t('airbot.gen.statusReady');            break;
+        case 'starting': serverStatus = 'starting'; serverStatusText = t('airbot.gen.statusStarting');        break;
+        case 'failed':   serverStatus = 'error';    serverStatusText = t('airbot.gen.statusFailed');  break;
+        default:         serverStatus = 'idle';     serverStatusText = t('airbot.gen.statusNotStarted');
     }
 
     try { paths = await invoke('get_llama_paths'); } catch {}
@@ -233,14 +218,14 @@ onMount(async () => {
 
     unlistenReady = await listen('llama:server-ready', () => {
         serverStatus     = 'ready';
-        serverStatusText = 'Airbot ready';
-        showToast('Airbot ready', 'success');
+        serverStatusText = t('airbot.gen.statusReady');
+        showToast(t('toasts.airbot.airbotReady'), 'success');
         playSound('aiLoadSuccess');
     });
     unlistenFailed = await listen('llama:server-failed', ({ payload }) => {
         serverStatus     = 'error';
-        serverStatusText = 'Failed to start: ' + (payload?.reason ?? payload?.error ?? 'unknown error');
-        showToast('Airbot failed to start', 'error');
+        serverStatusText = t('airbot.gen.failedToStartReason', { reason: payload?.reason ?? payload?.error ?? t('airbot.gen.unknownError') });
+        showToast(t('toasts.airbot.failedToStartShort'), 'error');
     });
 
     unlistenToken = await listen('llama:token', ({ payload }) => {
@@ -264,7 +249,7 @@ onMount(async () => {
     unlistenError = await listen('llama:generation-error', ({ payload }) => {
         settleGeneration(payload.generation_id);
         if (payload.generation_id !== currentGenId) return;
-        showToast('Generation failed: ' + payload.error, 'error');
+        showToast(t('toasts.airbot.generationFailed', { error: payload.error }), 'error');
         playSound('aiGenerateFail');
     });
 });
@@ -280,7 +265,6 @@ onDestroy(() => {
     externalAbort?.abort();
 });
 
-// local server lifecycle ─────────────────────────────────────────────
 
 async function ensureDownloaded() {
     paths = await invoke('get_llama_paths');
@@ -288,32 +272,32 @@ async function ensureDownloaded() {
     if (!paths.binary_path) {
         const ok = await isAccelerationAvailable();
         if (!ok) {
-            showToast('Hardware acceleration required for Airbot', 'error', 5000);
+            showToast(t('toasts.airbot.hardwareRequired'), 'error', 5000);
             return false;
         }
         setStatus('downloading-binary');
-        serverStatusText = 'Downloading Airbot engine…';
+        serverStatusText = t('airbot.gen.downloadingEngine');
         try {
             await invoke('download_llama_binary');
             paths = await invoke('get_llama_paths');
         } catch (e) {
             setStatus('error');
-            serverStatusText = 'Download failed: ' + e;
-            showToast('Binary download failed: ' + e, 'error');
+            serverStatusText = t('airbot.gen.downloadFailedStatus', { error: e });
+            showToast(t('toasts.airbot.binaryDownloadFailed', { error: e }), 'error');
             return false;
         }
     }
 
     if (!paths.model_path) {
         setStatus('downloading-model');
-        serverStatusText = 'Downloading AI model (~5 GB)…';
+        serverStatusText = t('airbot.gen.downloadingModel');
         try {
             await invoke('download_llama_model');
             paths = await invoke('get_llama_paths');
         } catch (e) {
             setStatus('error');
-            serverStatusText = 'Model download failed: ' + e;
-            showToast('Model download failed: ' + e, 'error');
+            serverStatusText = t('airbot.gen.modelDownloadFailedStatus', { error: e });
+            showToast(t('toasts.airbot.modelDownloadFailed', { error: e }), 'error');
             return false;
         }
     }
@@ -325,7 +309,7 @@ async function startAirbot() {
     if (!(await ensureDownloaded())) return;
 
     setStatus('starting');
-    serverStatusText = 'Starting Airbot…';
+    serverStatusText = t('airbot.gen.statusStarting');
     try {
         await invoke('llama_start_server', {
             binaryPath:      paths.binary_path,
@@ -337,8 +321,8 @@ async function startAirbot() {
         });
     } catch (e) {
         setStatus('error');
-        serverStatusText = 'Failed: ' + e;
-        showToast('Failed to start Airbot: ' + e, 'error');
+        serverStatusText = t('airbot.gen.failedStatus', { error: e });
+        showToast(t('toasts.airbot.failedToStart', { error: e }), 'error');
     }
 }
 
@@ -346,27 +330,26 @@ async function stopAirbot() {
     try {
         await invoke('llama_stop_server');
         setStatus('idle');
-        serverStatusText = 'Stopped';
-        showToast('Airbot stopped', 'info', 1500);
+        serverStatusText = t('airbot.gen.stopped');
+        showToast(t('toasts.airbot.airbotStopped'), 'info', 1500);
     } catch (e) {
-        showToast('Failed to stop: ' + e, 'error');
+        showToast(t('toasts.airbot.failedToStopGeneric', { error: e }), 'error');
     }
 }
 
 async function recheckEndpoint() {
     await refreshAiRuntime();
-    if (aiRuntime.reachable) showToast('Endpoint reachable', 'success', 1500);
-    else showToast(aiRuntime.error || 'Endpoint unreachable', 'error', 4000);
+    if (aiRuntime.reachable) showToast(t('toasts.airbot.endpointReachable'), 'success', 1500);
+    else showToast(aiRuntime.error || t('toasts.airbot.endpointUnreachable'), 'error', 4000);
 }
 
-// generation ─────────────────────────────────────────────────────────
 
 async function generate() {
     if (!ready) {
-        showToast(external ? 'The external endpoint is not reachable' : 'Start Airbot first', 'warning');
+        showToast(external ? t('toasts.airbot.externalNotReachable') : t('toasts.airbot.startAirbotFirst'), 'warning');
         return;
     }
-    if (!prompt.trim() && !attachedImage) { showToast('Enter a theme or attach an image first', 'warning'); return; }
+    if (!prompt.trim() && !attachedImage) { showToast(t('toasts.airbot.enterThemeOrImage'), 'warning'); return; }
 
     const n     = Math.max(1, Math.min(20, count));
     const image = attachedImage;
@@ -387,7 +370,7 @@ async function generate() {
             if (external) await generateExternal(userText, image);
             else          await generateLocal(userText, image, i);
         } catch (e) {
-            if (!stopRequested) showToast(`Generation ${i + 1} failed: ${e?.message ?? e}`, 'error');
+            if (!stopRequested) showToast(t('toasts.airbot.generationNumberFailed', { index: i + 1, error: e?.message ?? e }), 'error');
         }
     }
 
@@ -436,7 +419,7 @@ async function generateExternal(userText, image) {
 function handleGenerationComplete(fullText, finishReason) {
     if (finishReason === 'abort') {
         generating = false;
-        showToast('Generation stopped', 'warning');
+        showToast(t('toasts.airbot.generationStopped'), 'warning');
         return;
     }
 
@@ -484,7 +467,7 @@ function handleGenerationComplete(fullText, finishReason) {
 
         results = [...results, {
             id:          currentGenId,
-            name:        data.name || `Gradient ${results.length + 1}`,
+            name:        data.name || t('airbot.gen.gradientFallback', { number: results.length + 1 }),
             description: data.description || '',
             stops:       data.stops,
             algorithm:   data.algorithm,
@@ -494,9 +477,9 @@ function handleGenerationComplete(fullText, finishReason) {
             _aiStops:    aiStops,
         }];
 
-        showToast(count > 1 ? `Gradient ${results.length} of ${count} done` : 'Gradient generated', 'success', 1500);
+        showToast(count > 1 ? t('toasts.airbot.gradientOfDone', { current: results.length, total: count }) : t('toasts.airbot.gradientGenerated'), 'success', 1500);
     } catch (err) {
-        showToast('Parse error: ' + err.message, 'error', 4000);
+        showToast(t('toasts.airbot.parseError', { error: err.message }), 'error', 4000);
         console.warn('Generation parse error:', err, '\nRaw output:', fullText);
     }
 }
@@ -506,7 +489,7 @@ function abort() {
     if (external) externalAbort?.abort();
     else invoke('llama_abort_generation', { generationId: currentGenId }).catch(() => {});
     generating = false;
-    showToast('Stopping…', 'info', 1000);
+    showToast(t('toasts.airbot.stopping'), 'info', 1000);
 }
 
 function loadResult(result) {
@@ -518,7 +501,7 @@ function loadResult(result) {
     editor.hslDir    = result.hslDir;
     editor.selStop   = newStops[0].id;
     editor.nextId   += newStops.length;
-    showToast(`"${result.name}" loaded`, 'success');
+    showToast(t('toasts.airbot.loadedNamed', { name: result.name }), 'success');
 }
 
 function downloadResult(result) {
@@ -528,7 +511,7 @@ function downloadResult(result) {
     playSound('exportSuccess');
 }
 
-// jszip comes from the app bundle. a CDN script would be blocked by the app's content policy.
+// jszip is in the bundle; a CDN script would clash with the content policy
 async function bulkExport() {
     if (!results.length) return;
     try {
@@ -544,14 +527,13 @@ async function bulkExport() {
         });
         a.click();
         URL.revokeObjectURL(a.href);
-        showToast('Bulk export complete', 'success');
+        showToast(t('toasts.airbot.bulkExportComplete'), 'success');
         playSound('downloadSuccess');
     } catch (err) {
-        showToast('Zip export failed: ' + err.message, 'error');
+        showToast(t('toasts.airbot.zipExportFailed', { error: err.message }), 'error');
     }
 }
 
-// status display ─────────────────────────────────────────────────────
 
 const statusDotState = $derived(
     external
@@ -564,43 +546,42 @@ const statusDotState = $derived(
 
 const statusText = $derived(
     external
-        ? (aiRuntime.probing ? 'Checking endpoint…'
-          : ready            ? `External · ${aiRuntime.external.model || 'model'}`
-          :                    (aiRuntime.error || 'Endpoint not reachable'))
+        ? (aiRuntime.probing ? t('airbot.gen.checkingEndpoint')
+          : ready            ? t('airbot.gen.externalModel', { model: aiRuntime.external.model || t('airbot.gen.progressModel') })
+          :                    (aiRuntime.error || t('airbot.gen.endpointNotReachable')))
         : serverStatusText
 );
 </script>
 
 <div class="al-card-header">
     <h3 class="al-card-title">
-        Airbot <span class="al-logo-sub">Generative</span>
+        Airbot <span class="al-logo-sub">{t('airbot.gen.generative')}</span>
     </h3>
     <StatusPill state={statusDotState} text={statusText} />
 </div>
 
-<!-- provider controls -->
 <div class="al-ai-controls" style="margin-bottom:10px">
     {#if external}
         <span class="al-dim" style="font-size:12px">
-            Using the external endpoint. No local model is started.
+            {t('airbot.gen.usingExternal')}
         </span>
         <button class="al-btn" onclick={recheckEndpoint} disabled={aiRuntime.probing}>
-            {aiRuntime.probing ? 'Checking…' : 'Check connection'}
+            {aiRuntime.probing ? t('airbot.gen.checking') : t('airbot.gen.checkConnection')}
         </button>
     {:else}
         <button class="al-btn" id="ai-compat-btn" onclick={runCompatCheck}>
-            Compatibility check
+            {t('airbot.gen.compatibilityCheck')}
         </button>
 
         {#if serverStatus === 'idle' || serverStatus === 'error'}
-            <button class="al-btn al-btn-blue" onclick={startAirbot}>Start Airbot</button>
+            <button class="al-btn al-btn-blue" onclick={startAirbot}>{t('airbot.gen.startAirbot')}</button>
         {:else if serverStatus === 'ready'}
-            <button class="al-btn" onclick={stopAirbot}>Stop</button>
+            <button class="al-btn" onclick={stopAirbot}>{t('airbot.stop')}</button>
         {:else}
             <button class="al-btn" disabled>
-                {serverStatus === 'downloading-binary' ? 'Downloading engine…'
-                 : serverStatus === 'downloading-model' ? 'Downloading model…'
-                 : 'Starting…'}
+                {serverStatus === 'downloading-binary' ? t('airbot.gen.downloadingEngineShort')
+                 : serverStatus === 'downloading-model' ? t('airbot.gen.downloadingModelShort')
+                 : t('airbot.gen.startingShort')}
             </button>
         {/if}
     {/if}
@@ -616,7 +597,7 @@ const statusText = $derived(
         <div style="margin-bottom:12px">
             {#if serverStatus === 'downloading-binary'}
                 <div class="al-progress-header">
-                    <span class="al-label">Engine</span>
+                    <span class="al-label">{t('airbot.gen.progressEngine')}</span>
                     <span class="al-val">{downloadProgress.binary}%</span>
                 </div>
                 <div class="al-progress-track">
@@ -625,7 +606,7 @@ const statusText = $derived(
             {/if}
             {#if serverStatus === 'downloading-model'}
                 <div class="al-progress-header" style="margin-top:8px">
-                    <span class="al-label">Model</span>
+                    <span class="al-label">{t('airbot.gen.progressModel')}</span>
                     <span class="al-val">{downloadProgress.model}%</span>
                 </div>
                 <div class="al-progress-track">
@@ -633,7 +614,7 @@ const statusText = $derived(
                 </div>
                 {#if downloadProgress.mmproj > 0}
                     <div class="al-progress-header" style="margin-top:4px">
-                        <span class="al-label">Projector</span>
+                        <span class="al-label">{t('airbot.gen.progressProjector')}</span>
                         <span class="al-val">{downloadProgress.mmproj}%</span>
                     </div>
                     <div class="al-progress-track">
@@ -645,7 +626,6 @@ const statusText = $derived(
     {/if}
 {/if}
 
-<!-- image attachment -->
 {#if attachedImage}
     <div class="ab-image-preview">
         <img src={attachedImage.preview} alt={attachedImage.filename} class="ab-image-thumb" />
@@ -653,16 +633,15 @@ const statusText = $derived(
             <span class="ab-image-name">{attachedImage.filename}</span>
             {#if !external}
                 <span class="al-dim" style="font-size:10px">
-                    {paths.mmproj_path ? 'Vision ready' : '⚠ No mmproj'}
+                    {paths.mmproj_path ? t('airbot.gen.visionReady') : t('airbot.gen.noMmproj')}
                 </span>
             {/if}
         </div>
         <button class="al-btn al-btn-ghost ab-image-clear" onclick={clearImage}
-            title="Remove image" disabled={generating}>×</button>
+            title={t('airbot.gen.removeImage')} disabled={generating}>×</button>
     </div>
 {/if}
 
-<!-- prompt row -->
 <div class="al-prompt-row">
     <input
         class="al-text-input ag-prompt-input"
@@ -680,59 +659,56 @@ const statusText = $derived(
         class:ab-attach-btn--active={!!attachedImage}
         onclick={pickImage}
         disabled={!ready || generating}
-        title={attachedImage ? 'Change image' : 'Attach image for colour extraction'}
+        title={attachedImage ? t('airbot.gen.changeImage') : t('airbot.gen.attachImage')}
     >🖼</button>
 
     {#if generating}
-        <button class="al-btn al-btn-danger" onclick={abort}>✕ Stop</button>
+        <button class="al-btn al-btn-danger" onclick={abort}>✕ {t('airbot.stop')}</button>
     {:else}
-        <button class="al-btn al-btn-blue" disabled={!ready} onclick={generate}>Generate</button>
+        <button class="al-btn al-btn-blue" disabled={!ready} onclick={generate}>{t('airbot.action.generate')}</button>
     {/if}
 </div>
 
-<!-- options -->
 <div class="al-ai-options" style="margin-bottom:10px">
     <div class="al-option-group">
-        <span class="al-label">Count</span>
+        <span class="al-label">{t('airbot.gen.countLabel')}</span>
         <input type="number" class="al-num-input" min="1" max="20" bind:value={count}
             disabled={!ready || generating} />
     </div>
     <div class="al-option-group">
-        <span class="al-label">Stops</span>
-        <input type="number" class="al-num-input" min="2" max="8" placeholder="auto"
+        <span class="al-label">{t('airbot.gen.stopsLabel')}</span>
+        <input type="number" class="al-num-input" min="2" max="8" placeholder={t('airbot.gen.autoPlaceholder')}
             bind:value={stopsOverride} disabled={!ready || generating} />
     </div>
     <div class="al-option-group">
-        <span class="al-label">Length</span>
-        <input type="number" class="al-num-input" min="2" max="32" placeholder="auto"
+        <span class="al-label">{t('airbot.gen.lengthLabel')}</span>
+        <input type="number" class="al-num-input" min="2" max="32" placeholder={t('airbot.gen.autoPlaceholder')}
             bind:value={lengthOverride} disabled={!ready || generating} />
     </div>
 </div>
 
-<!-- stream preview -->
 {#if generating && streamText}
     <div style="margin-bottom:8px">
         <div class="al-stream-header">
-            <span class="al-label">Generating</span>
+            <span class="al-label">{t('airbot.gen.generating')}</span>
             <div class="al-tps-badge">
                 <span>{tps ?? '—'}</span>
                 <span class="al-dim">tok/s</span>
-                <span class="al-dim">{tokenCount} tok</span>
+                <span class="al-dim">{t('airbot.gen.tokenCount', { count: tokenCount })}</span>
             </div>
         </div>
         <pre class="al-stream-pre">{streamText}</pre>
     </div>
 {/if}
 
-<!-- results -->
 {#if results.length}
     <div class="al-card-header" style="margin-top:12px">
-        <p class="al-label" style="margin:0">Generated gradients</p>
+        <p class="al-label" style="margin:0">{t('airbot.gen.generatedGradients')}</p>
         <div style="display:flex;gap:6px">
             {#if results.length > 1}
-                <button class="al-btn al-btn-green" onclick={bulkExport}>⬇ Bulk .zip</button>
+                <button class="al-btn al-btn-green" onclick={bulkExport}>{t('airbot.gen.bulkZip')}</button>
             {/if}
-            <button class="al-btn" onclick={() => results = []}>Clear all</button>
+            <button class="al-btn" onclick={() => results = []}>{t('airbot.clearAll')}</button>
         </div>
     </div>
 
@@ -748,20 +724,18 @@ const statusText = $derived(
             <div class="al-ai-name">{result.name}</div>
             <div class="al-ai-desc">{result.description}</div>
             <div class="al-ai-btns">
-                <button class="al-btn" onclick={() => loadResult(result)}>Load into editor</button>
-                <button class="al-btn al-btn-green" onclick={() => downloadResult(result)}>⬇ Download</button>
+                <button class="al-btn" onclick={() => loadResult(result)}>{t('airbot.gen.loadIntoEditor')}</button>
+                <button class="al-btn al-btn-green" onclick={() => downloadResult(result)}>{t('airbot.gen.download')}</button>
             </div>
         </div>
     {/each}
 {/if}
 
 <style>
-/* prompt input */
 .ag-prompt-input { flex: 1; min-width: 0; }
 .ag-prompt-input::placeholder { transition: opacity var(--duration-base) var(--ease-smooth); }
 .ag-prompt-input:not(.ag-ph-visible)::placeholder { opacity: 0; }
 
-/* image attach button */
 .ab-attach-btn {
     flex-shrink: 0;
     font-size:   15px;
@@ -773,7 +747,6 @@ const statusText = $derived(
     box-shadow:   var(--glow-accent)          !important;
 }
 
-/* image preview strip */
 .ab-image-preview {
     display:       flex;
     align-items:   center;

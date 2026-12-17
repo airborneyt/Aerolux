@@ -1,8 +1,4 @@
 <!-- src/components/velocity/PalettePanel.svelte -->
-<!--
-    renders the massive palette tab
-    handles all the sort and filter methods too
--->
 <script>
 import { onMount } from 'svelte';
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
@@ -10,6 +6,7 @@ import { pushUndo, undoState } from '../../stores/velocityActions.svelte.js';
 import { initPalettePanel } from '../../lib/aerolux/velocity/palette-panel.js';
 import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
+import { t, locale } from '../../stores/locale.svelte.js';
 
 let palettePanel = $state(null);
 
@@ -43,7 +40,7 @@ onMount(() => {
             pushUndo;
             editor.tint.ci     = ci;
             editor.pickingTint = false;
-            showToast(`Tint set to palette #${ci}`, 'info', 1500);
+            showToast(t('toasts.velocity.tintSetPalette', { index: ci }), 'info', 1500);
         },
         onSwatchPickChanged: (newOrder) => {
             editor.swatchOrder = newOrder;
@@ -53,9 +50,9 @@ onMount(() => {
     palettePanel.renderDOM();
 });
 
-// re-render swatch highlights when relevant state changes
 $effect(() => {
     const _dep = [
+        locale.resolved,
         editor.palette,
         editor.stops.map(s => s.ci).join(','),
         editor.selStop,
@@ -67,21 +64,22 @@ $effect(() => {
     palettePanel?.render();
 });
 
-// full rebuild only when sort mode changes
 $effect(() => {
-    const _dep = editor.sortMode;
+    const _dep = [editor.sortMode, locale.resolved].join('|');
     palettePanel?.renderDOM();
 });
 
-const sortModes = [
-    { value: 'original', label: 'Original' },
-    { value: 'hue',      label: 'Hue' },
-    { value: 'sat',      label: 'Sat' },
-    { value: 'lum',      label: 'Lum' },
-    { value: 'swatch',   label: 'Pick' },
-];
+const sortModes = $derived([
+    { value: 'original', label: t('velocity.sortOriginal') },
+    { value: 'hue',      label: t('velocity.hue') },
+    { value: 'sat',      label: t('velocity.sortSat') },
+    { value: 'lum',      label: t('velocity.sortLum') },
+    { value: 'swatch',   label: t('velocity.sortPick') },
+]);
 
-// expose public API via bind:api
+const quickHues = $derived(['red','orange','yellow','green','blue','purple','pink'].map(v => ({ v, label: t(`velocity.hue${v[0].toUpperCase()}${v.slice(1)}`) })));
+const quickBrightness = $derived(['bright','muted','dim','dark'].map(v => ({ v, label: t(`velocity.brightness${v[0].toUpperCase()}${v.slice(1)}`) })));
+
 let { api = $bindable(null) } = $props();
 $effect(() => {
     if (palettePanel) api = palettePanel;
@@ -90,7 +88,7 @@ $effect(() => {
 
 <div class="al-card">
     <div class="al-card-header">
-        <h3 class="al-card-title">Palette</h3>
+        <h3 class="al-card-title">{t('velocity.palette')}</h3>
         <div class="al-sort-tabs" id="sort-tabs">
             {#each sortModes as mode}
                 <button
@@ -101,62 +99,55 @@ $effect(() => {
         </div>
     </div>
 
-    <!-- filter indicator, managed by palette-panel.js -->
     <div id="swpick-filter-indicator" style="display:none;align-items:center;gap:8px;
         padding:5px 8px;border-radius:7px;margin-bottom:6px;
         background:rgba(43,127,255,0.1);border:1px solid rgba(43,127,255,0.25)">
         <span class="al-dim" style="font-size:11px" id="swpick-filter-count"></span>
         <button class="al-btn al-btn-ghost" id="swpick-filter-clear"
             style="font-size:11px;padding:1px 7px;opacity:0.6;margin-left:auto">
-            Clear filter
+            {t('velocity.clearFilter')}
         </button>
     </div>
 
-    <!-- swatch pick panel -->
     <div id="swpick-bar" style="display:{editor.sortMode === 'swatch' ? 'block' : 'none'}">
 
-        <!-- quick-select: hue -->
-        <p class="al-label" style="margin-bottom:5px">Hue</p>
+        <p class="al-label" style="margin-bottom:5px">{t('velocity.hue')}</p>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px">
-            {#each ['red','orange','yellow','green','blue','purple','pink'] as hue}
+            {#each quickHues as hue}
                 <button class="al-btn al-btn-sm swpick-quick-btn"
-                    data-type="hue" data-value={hue}
-                    onclick={() => palettePanel?.quickSelect('hue', hue)}
-                >{hue.charAt(0).toUpperCase()+hue.slice(1)}</button>
+                    data-type="hue" data-value={hue.v}
+                    onclick={() => palettePanel?.quickSelect('hue', hue.v)}
+                >{hue.label}</button>
             {/each}
         </div>
 
-        <!-- quick-select: brightness -->
-        <p class="al-label" style="margin-bottom:5px">Brightness</p>
+        <p class="al-label" style="margin-bottom:5px">{t('velocity.brightness')}</p>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px">
-            {#each ['bright','muted','dim','dark'] as b}
+            {#each quickBrightness as b}
                 <button class="al-btn al-btn-sm swpick-quick-btn"
-                    data-type="brightness" data-value={b}
-                    onclick={() => palettePanel?.quickSelect('brightness', b)}
-                >{b.charAt(0).toUpperCase()+b.slice(1)}</button>
+                    data-type="brightness" data-value={b.v}
+                    onclick={() => palettePanel?.quickSelect('brightness', b.v)}
+                >{b.label}</button>
             {/each}
         </div>
 
-        <!-- quick-select: region -->
         <!-- needs to be reworked to calculate actual regions to support custom palettes -->
-        <p class="al-label" style="margin-bottom:5px">Region</p>
+        <p class="al-label" style="margin-bottom:5px">{t('velocity.region')}</p>
         <div style="display:flex;flex-wrap:wrap;gap:4px">
-            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="deep" onclick={() => palettePanel?.quickSelect('region', 'deep')}>Deep (8–67)</button>
-            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="pastel" onclick={() => palettePanel?.quickSelect('region', 'pastel')}>Pastel (68–127)</button>
-            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="grey" onclick={() => palettePanel?.quickSelect('region', 'grey')}>Grey (1–7)</button>
+            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="deep" onclick={() => palettePanel?.quickSelect('region', 'deep')}>{t('velocity.regionDeep', { range: '8–67' })}</button>
+            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="pastel" onclick={() => palettePanel?.quickSelect('region', 'pastel')}>{t('velocity.regionPastel', { range: '68–127' })}</button>
+            <button class="al-btn al-btn-sm swpick-quick-btn" data-type="region" data-value="grey" onclick={() => palettePanel?.quickSelect('region', 'grey')}>{t('velocity.regionGrey', { range: '1–7' })}</button>
         </div>
 
-        <!-- selected colours strip -->
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;margin-bottom:4px">
             <div class="al-swpick-strip" id="swpick-order"></div>
             <span class="al-dim" id="swpick-count" style="font-size:11px;white-space:nowrap">
-                None selected. Click swatches or use quick-select
+                {t('velocity.swatchesNoneSelected')}
             </span>
         </div>
-        <button class="al-link" id="swpick-clear">Clear all</button>
+        <button class="al-link" id="swpick-clear">{t('velocity.clearAll')}</button>
     </div>
 
-    <!-- palette grid, rendered by palette-panel.js -->
     <div id="palette-grid"></div>
 
     <div class="al-palette-info">

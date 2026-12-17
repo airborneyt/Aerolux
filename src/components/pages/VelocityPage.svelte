@@ -4,26 +4,28 @@ import { setDiscordContext } from '../../lib/aerolux/discord.js';
 import { editor } from '../../stores/velocity.svelte.js';
 import { undo, redo, undoState } from '../../stores/velocityActions.svelte.js';
 import { showToast } from '../../lib/aerolux/toast.js';
-import { initKeyboardShortcuts } from '../../lib/aerolux/keyboard.js';
+import { initKeyboardShortcuts } from '../../lib/aerolux/velocity/keyboard.js';
 
-import GradientEditor  from '../velocity/GradientEditor.svelte';
-import HueShiftRow     from '../velocity/HueShiftRow.svelte';
-import PalettePanel    from '../velocity/PalettePanel.svelte';
-import StepsAndCurve   from '../velocity/StepsAndCurve.svelte';
-import AlgorithmPanel  from '../velocity/AlgorithmPanel.svelte';
-import AirbotPanel     from '../velocity/AirbotPanel.svelte';
-import TintPanel       from '../velocity/TintPanel.svelte';
-import OutputCard      from '../velocity/OutputCard.svelte';
-import AutomationPanel from '../velocity/AutomationPanel.svelte';
-import HistoryPanel    from '../velocity/HistoryPanel.svelte';
-import MidiPanel       from '../velocity/MidiPanel.svelte';
-import PresetOverlay   from '../preset/PresetOverlay.svelte';
-import HelpModal       from '../modals/HelpModal.svelte';
-import ImportModal     from '../modals/ImportModal.svelte';
+import GradientEditor       from '../velocity/GradientEditor.svelte';
+import HueShiftRow          from '../velocity/HueShiftRow.svelte';
+import PalettePanel         from '../velocity/PalettePanel.svelte';
+import StepsAndCurve        from '../velocity/StepsAndCurve.svelte';
+import AlgorithmPanel       from '../velocity/AlgorithmPanel.svelte';
+import AirbotPanel          from '../velocity/AirbotPanel.svelte';
+import TintPanel            from '../velocity/TintPanel.svelte';
+import OutputCard           from '../velocity/OutputCard.svelte';
+import ComplementaryPanel   from '../velocity/ComplementaryPanel.svelte';
+import AutomationPanel      from '../velocity/AutomationPanel.svelte';
+import HistoryPanel         from '../velocity/HistoryPanel.svelte';
+import MidiPanel            from '../velocity/MidiPanel.svelte';
+import PresetOverlay        from '../preset/PresetOverlay.svelte';
+import HelpModal            from '../modals/HelpModal.svelte';
+import ImportModal          from '../modals/ImportModal.svelte';
 
 import { gradResult } from '../../stores/velocity.svelte.js';
 import { registerGradient } from '../../stores/kinetic.svelte.js';
 import { setActiveEditor } from '../../stores/projects.svelte.js';
+import { t } from '../../stores/locale.svelte.js';
 
 // $state(null). reactive so keyboard shortcuts see the API after mount
 let palettePanel = $state(null);
@@ -39,8 +41,6 @@ function openPresets(name = '') {
     presetOpen = true;
 }
 
-// push named presets when they are saved:
-// (call this from saveCurrentGradient in preset-manager.js)
 $effect(() => {
     const gr = gradResult();
     registerGradient('current', gr);
@@ -49,8 +49,6 @@ $effect(() => {
 onMount(() => {
     setDiscordContext('velocity');
     setActiveEditor('velocity');
-    // keyboard shortcuts, uses $state palettePanel so closure
-    // sees the real API after PalettePanel.svelte sets it via bind:api
     initKeyboardShortcuts({
         undo,
         redo,
@@ -69,12 +67,12 @@ onDestroy(stop);
 <header class="al-header">
     <div class="al-header-brand">
         <span class="al-logo-text">Velo<span class="al-logo-accent">city</span></span>
-        <span class="al-logo-sub" style="font-size:8px">Gradient editor</span>
+        <span class="al-logo-sub" style="font-size:8px">{t('velocity.pageSubtitle')}</span>
     </div>
     <div class="al-header-actions">
-        <button class="al-btn" onclick={() => presetOpen = true}>Presets</button>
-        <button class="al-btn" onclick={() => importOpen = true}>↑ Import</button>
-        <button class="al-btn" onclick={() => helpOpen = true}>? Help</button>
+        <button class="al-btn" onclick={() => presetOpen = true}>{t('velocity.presetsButton')}</button>
+        <button class="al-btn" onclick={() => importOpen = true}>↑ {t('velocity.import')}</button>
+        <button class="al-btn" onclick={() => helpOpen = true}>? {t('velocity.help')}</button>
     </div>
 </header>
 
@@ -96,6 +94,7 @@ onDestroy(stop);
             <TintPanel />
         </div>
         <OutputCard onOpenPresets={openPresets} {saveGradient} />
+        <ComplementaryPanel />
     </div>
 </div>
 

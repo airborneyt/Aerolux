@@ -1,16 +1,4 @@
 <!-- src/components/velocity/AirbotAgenticPanel.svelte -->
-<!--
-    airbot agentic panel
-    reads live editor state and applies ai generated action sets
-    directly via window.Aerolux.* api calls
-
-    readiness comes from aiRuntime: the local server (started in AirbotPanel)
-    or the external endpoint. external calls take no grammar and stream nothing
-
-    two modes:
-      single: prompt → one action set → applied to editor right away
-      batch: prompt → N named variations → result cards, bulk export
--->
 <script>
 import { onMount, onDestroy } from 'svelte';
 import { invoke }             from '@tauri-apps/api/core';
@@ -26,14 +14,13 @@ import { buildGradient }      from '../../lib/aerolux/velocity/gradient.js';
 import { gradToText, downloadText } from '../../lib/aerolux/utils.js';
 import { AGENTIC_GRAMMAR, AGENTIC_BATCH_GRAMMAR }
     from '../../lib/aerolux/velocity/airbot-grammars.js';
+import { t } from '../../stores/locale.svelte.js';
 
-// derived readiness ─────────────────────────────────────────────────
 
 const external     = $derived(aiRuntime.provider === 'external');
 const serverReady  = $derived(runtimeReady());
 const serverBusy   = $derived(runtimeBusy());
 
-// generation state ──────────────────────────────────────────────────
 
 let prompt       = $state('');
 let isBatch      = $state(false);
@@ -48,7 +35,6 @@ let tokenCount   = $state('');
 let statusMsg    = $state('');
 let results      = $state([]);
 
-// tauri event unsubscribers
 let tokenUnlisten  = null;
 let doneUnlisten   = null;
 let errorUnlisten  = null;
@@ -59,21 +45,20 @@ onDestroy(() => {
     if (errorUnlisten)  { errorUnlisten();  errorUnlisten  = null; }
 });
 
-// placeholder rotation ──────────────────────────────────────────────
 
-const PLACEHOLDERS = [
-    'Make this cooler and shift it toward blue',
-    'Add a warm amber stop in the middle',
-    'Flip to HSL path, longest direction',
-    'Generate 6 hue-rotated variations of this pattern',
-    'Make it more vivid and push the easing to S-curve',
-    'Shorten to 8 steps and make it feel warmer',
-    'Swap the start and end colours',
-    'Add a white tint at 20% strength',
-    'Change algorithm to perceptual LAB',
-    'Give this gradient a deep ocean feel',
-    'Make it feel warmer, more like sunset fire',
-    'Push the saturation up and shorten to 8 steps',
+const PLACEHOLDER_KEYS = [
+    'airbot.ag.placeholder1',
+    'airbot.ag.placeholder2',
+    'airbot.ag.placeholder3',
+    'airbot.ag.placeholder4',
+    'airbot.ag.placeholder5',
+    'airbot.ag.placeholder6',
+    'airbot.ag.placeholder7',
+    'airbot.ag.placeholder8',
+    'airbot.ag.placeholder9',
+    'airbot.ag.placeholder10',
+    'airbot.ag.placeholder11',
+    'airbot.ag.placeholder12',
 ];
 
 let phIdx        = $state(0);
@@ -86,16 +71,15 @@ onMount(() => {
         if (inputFocused || prompt) return;
         phFading = true;
         setTimeout(() => {
-            phIdx    = (phIdx + 1) % PLACEHOLDERS.length;
+            phIdx    = (phIdx + 1) % PLACEHOLDER_KEYS.length;
             phFading = false;
         }, 280);
     }, 4000);
 });
 onDestroy(() => clearInterval(phTimer));
 
-const placeholder = $derived(PLACEHOLDERS[phIdx]);
+const placeholder = $derived(t(PLACEHOLDER_KEYS[phIdx]));
 
-// current editor state → context object for the prompt ──────────────
 
 function buildCurrentState() {
     const api   = window.Aerolux;
@@ -131,8 +115,7 @@ function buildCurrentState() {
     };
 }
 
-// system prompts ────────────────────────────────────────────────────
-// todo: edit this to include more detail for more accurate edits
+// todo: add detail here for more accurate edits
 
 function buildSinglePrompt(cs) {
     return `/nothink
@@ -143,7 +126,7 @@ Actions available:
 - {"action":"setAlgorithm","value":"rgb|lab|hsl|vivid|stepped"}
 - {"action":"setHslDir","value":"shortest|longest"}
 - {"action":"setEasing","value":"linear|easeIn|easeOut|sCurve|cubicIn|cubicOut|sineIn|sineOut|sineBoth|expoIn|expoOut|bounce|elastic"}
-- {"action":"setSteps","value":2-16}
+- {"action":"setSteps","value":2-32}
 - {"action":"setTint","paletteIdx":1,"strength":50}
 - {"action":"clearTint"}
 
@@ -163,7 +146,7 @@ Output ONLY: {"variations":[{"name":"string","actions":[...]}],"string"}
 
 Actions: setStops (2–32 stops, pos 0–1, paletteIdx 1–127), setAlgorithm (rgb|lab|hsl|vivid|stepped),
 setHslDir (shortest|longest), setEasing (linear|easeIn|easeOut|sCurve|cubicIn|cubicOut|sineIn|
-sineOut|sineBoth|expoIn|expoOut|bounce|elastic), setSteps (2–16), setTint (paletteIdx 1–127,
+sineOut|sineBoth|expoIn|expoOut|bounce|elastic), setSteps (2-32), setTint (paletteIdx 1-127,
 strength 0–100), clearTint.
 
 palette: 128 entries. Index 0 invalid. 1–7 grey. 8–67 deep colours. 68–127 pastels.
@@ -172,11 +155,10 @@ Make each variation meaningfully different. Vary hues, algorithm, easing, and le
 current state: ${JSON.stringify(cs)}`;
 }
 
-// action executor ───────────────────────────────────────────────────
 
 function applyActions(actions) {
     const api = window.Aerolux;
-    if (!api) { showToast('Editor API not ready', 'error'); return false; }
+    if (!api) { showToast(t('toasts.airbot.editorApiNotReady'), 'error'); return false; }
 
     for (const act of actions) {
         try {
@@ -209,7 +191,7 @@ function applyActions(actions) {
                     break;
                 }
                 case 'setSteps':
-                    api.gradient.setSteps(Math.max(2, Math.min(16, Math.round(act.value) || 8)));
+                    api.gradient.setSteps(Math.max(2, Math.min(32, Math.round(act.value) || 8)));
                     break;
                 case 'setTint':
                     if (!act.paletteIdx || act.paletteIdx < 1) {
@@ -235,8 +217,6 @@ function applyActions(actions) {
     return true;
 }
 
-// simulate actions (for batch preview bars, no live edits) ──────────
-// api must be declared before use
 
 function simulateActions(actions) {
     const api   = window.Aerolux;
@@ -276,7 +256,7 @@ function simulateActions(actions) {
                 case 'setAlgorithm':  algorithm = act.value; break;
                 case 'setHslDir':     hslDir    = act.value; break;
                 case 'setEasing':     easing    = act.value; break;
-                case 'setSteps':      steps = Math.max(2, Math.min(16, Math.round(act.value) || 8)); break;
+                case 'setSteps':      steps = Math.max(2, Math.min(32, Math.round(act.value) || 8)); break;
                 case 'setTint':
                     tint = act.paletteIdx > 0
                         ? { ci:   Math.max(1, Math.min(127, Math.round(act.paletteIdx))),
@@ -299,7 +279,6 @@ function simulateActions(actions) {
     );
 }
 
-// stream setup ──────────────────────────────────────────────────────
 
 let tokenBuffer = '';
 let tokenStart  = 0;
@@ -315,8 +294,7 @@ async function subscribeEvents() {
     if (doneUnlisten)   { doneUnlisten();   doneUnlisten   = null; }
     if (errorUnlisten)  { errorUnlisten();  errorUnlisten  = null; }
 
-    // llama_chat.rs emits TokenEvent { generation_id, delta, done }
-    // the field is `delta`, not `token`
+    // llama_chat.rs TokenEvent uses `delta`, not `token`
     tokenUnlisten = await listen('llama:token', ({ payload }) => {
         if (payload.generation_id !== generationId) return;
         if (payload.done) return;
@@ -326,7 +304,7 @@ async function subscribeEvents() {
         if (tokensSeen % 5 === 0) {
             const elapsed = (performance.now() - tokenStart) / 1000;
             tps        = elapsed > 0 ? (tokensSeen / elapsed).toFixed(1) : '—';
-            tokenCount = `${tokensSeen} tok`;
+            tokenCount = t('airbot.ag.tokenCount', { count: tokensSeen });
         }
         streamText = tokenBuffer;
     });
@@ -336,7 +314,7 @@ async function subscribeEvents() {
         if (tokensSeen > 0) {
             const e = (performance.now() - tokenStart) / 1000;
             tps        = e > 0 ? (tokensSeen / e).toFixed(1) : '—';
-            tokenCount = `${tokensSeen} tok`;
+            tokenCount = t('airbot.ag.tokenCount', { count: tokensSeen });
         }
         handleDone(tokenBuffer);
     });
@@ -344,12 +322,11 @@ async function subscribeEvents() {
     errorUnlisten = await listen('llama:generation-error', ({ payload }) => {
         if (payload.generation_id !== generationId) return;
         finishGenerating();
-        statusMsg = 'Error: ' + (payload.error ?? 'Unknown');
-        showToast('Airbot generation failed', 'error', 4000);
+        statusMsg = t('airbot.ag.statusError', { error: payload.error ?? t('airbot.ag.unknownError') });
+        showToast(t('toasts.airbot.agenticGenerationFailed'), 'error', 4000);
     });
 }
 
-// parse response ────────────────────────────────────────────────────
 
 function cleanJson(raw) {
     return raw
@@ -370,7 +347,6 @@ function parseResponse(raw) {
     }
 }
 
-// generation done ───────────────────────────────────────────────────
 
 function handleDone(raw) {
     try {
@@ -383,12 +359,11 @@ function handleDone(raw) {
             results = data.variations.map(v => {
                 let gr = [];
                 try { gr = simulateActions(v.actions ?? []); } catch {}
-                return { name: v.name ?? 'Variation', actions: v.actions ?? [], gradResult: gr };
+                return { name: v.name ?? t('airbot.ag.variationFallback'), actions: v.actions ?? [], gradResult: gr };
             });
 
-            statusMsg = `${results.length} variation${results.length !== 1 ? 's' : ''} ready.`
-                + ('');
-            showToast(`Batch done — ${results.length} variations`, 'success');
+            statusMsg = t('airbot.ag.variationsReady', { count: results.length });
+            showToast(t('toasts.airbot.batchDone', { count: results.length }), 'success');
             playSound('aiGenerateSuccess');
 
         } else {
@@ -397,14 +372,14 @@ function handleDone(raw) {
 
             const ok = applyActions(data.actions);
             if (ok) {
-                statusMsg   = 'Done';
-                showToast('Gradient updated by Airbot', 'success');
+                statusMsg   = t('common.done');
+                showToast(t('toasts.airbot.gradientUpdatedByAirbot'), 'success');
                 playSound('aiGenerateSuccess');
             }
         }
     } catch (err) {
-        statusMsg = 'Parse error: ' + err.message;
-        showToast('Could not parse Airbot response', 'error', 4000);
+        statusMsg = t('airbot.ag.parseErrorStatus', { error: err.message });
+        showToast(t('toasts.airbot.agenticParseFailed'), 'error', 4000);
         console.error('[Airbot agentic] Parse error:', err, '\nRaw:', raw);
     } finally {
         finishGenerating();
@@ -416,21 +391,20 @@ function finishGenerating() {
     generationId = null;
 }
 
-// run ───────────────────────────────────────────────────────────────
 
 async function run() {
     if (!serverReady) {
-        showToast(external ? 'The external endpoint is not reachable' : 'Start Airbot from the Airbot panel first', 'warning');
+        showToast(external ? t('toasts.airbot.externalNotReachable') : t('toasts.airbot.startFromPanelFirst'), 'warning');
         return;
     }
-    if (!prompt.trim()) { showToast('Describe what you want first', 'warning'); return; }
+    if (!prompt.trim()) { showToast(t('toasts.airbot.describeFirst'), 'warning'); return; }
     if (generating) return;
 
     const currentState = buildCurrentState();
 
     generating   = true;
     results      = [];
-    statusMsg    = isBatch ? `Generating ${batchCount} variations…` : 'Thinking…';
+    statusMsg    = isBatch ? t('airbot.ag.generatingVariations', { count: batchCount }) : t('airbot.ag.thinking');
     resetStream();
 
     const sysPrompt = isBatch
@@ -459,12 +433,11 @@ async function run() {
         });
     } catch (err) {
         finishGenerating();
-        statusMsg = 'Could not start generation: ' + err;
-        showToast('Generation failed: ' + err, 'error', 5000);
+        statusMsg = t('airbot.ag.couldNotStart', { error: err });
+        showToast(t('toasts.airbot.generationFailed', { error: err }), 'error', 5000);
     }
 }
 
-// abort ─────────────────────────────────────────────────────────────
 
 async function runExternal(sysPrompt) {
     generationId = String(Date.now());
@@ -479,8 +452,8 @@ async function runExternal(sysPrompt) {
     } catch (err) {
         if (err?.name === 'AbortError') return;
         finishGenerating();
-        statusMsg = 'Error: ' + (err.message ?? err);
-        showToast('Airbot generation failed', 'error', 4000);
+        statusMsg = t('airbot.ag.statusError', { error: err.message ?? err });
+        showToast(t('toasts.airbot.agenticGenerationFailed'), 'error', 4000);
     } finally {
         externalAbort = null;
     }
@@ -490,26 +463,25 @@ async function abort() {
     if (external) {
         externalAbort?.abort();
         finishGenerating();
-        statusMsg = 'Stopped';
-        showToast('Stopped', 'warning', 1200);
+        statusMsg = t('airbot.ag.stopped');
+        showToast(t('toasts.airbot.stopped'), 'warning', 1200);
         return;
     }
     if (!generationId) return;
     try { await invoke('llama_abort_generation', { generationId }); } catch {}
     finishGenerating();
-    statusMsg = 'Stopped';
-    showToast('Stopped', 'warning', 1200);
+    statusMsg = t('airbot.ag.stopped');
+    showToast(t('toasts.airbot.stopped'), 'warning', 1200);
 }
 
-// variation actions ─────────────────────────────────────────────────
 
 function loadVariation(result) {
     if (applyActions(result.actions))
-        showToast(`"${result.name}" loaded`, 'success');
+        showToast(t('toasts.airbot.loadedNamed', { name: result.name }), 'success');
 }
 
 function downloadVariation(result) {
-    if (!result.gradResult?.length) { showToast('No gradient to download', 'warning'); return; }
+    if (!result.gradResult?.length) { showToast(t('toasts.airbot.noGradientToDownload'), 'warning'); return; }
     const text = gradToText(result.gradResult);
     const slug = result.name.replace(/[^a-z0-9_\-]/gi, '_').toLowerCase();
     const vels = result.gradResult.map(g => g.velocity).join('_');
@@ -536,30 +508,28 @@ async function bulkExport() {
         });
         a.click();
         URL.revokeObjectURL(a.href);
-        showToast('Bulk export complete', 'success');
+        showToast(t('toasts.airbot.bulkExportComplete'), 'success');
         playSound('downloadSuccess');
     } catch (err) {
-        showToast('Zip export failed: ' + err.message, 'error');
+        showToast(t('toasts.airbot.zipExportFailed', { error: err.message }), 'error');
     }
 }
 </script>
 
-<!-- server not-ready banner -->
 {#if !serverReady}
     <div class="ag-banner" class:ag-banner--busy={serverBusy}>
         <span class="ag-banner-icon">{serverBusy ? '⏳' : '🤖'}</span>
         <div class="ag-banner-copy">
             <p class="ag-banner-title">
-                {external ? 'External endpoint not reachable' : serverBusy ? 'Airbot is starting up…' : 'Airbot isn\'t running yet'}
+                {external ? t('airbot.ag.bannerExternalTitle') : serverBusy ? t('airbot.ag.bannerStartingTitle') : t('airbot.ag.bannerNotRunningTitle')}
             </p>
             <p class="ag-banner-desc">
                 {#if external}
-                    Check the endpoint under Settings → AI Model.
+                    {t('airbot.ag.bannerExternalDesc')}
                 {:else if serverBusy}
-                    This panel will activate automatically once the server is ready.
+                    {t('airbot.ag.bannerBusyDesc')}
                 {:else}
-                    Load the model from the <strong>Airbot</strong> panel at the bottom of
-                    the screen. This panel activates automatically once it's ready.
+                    {@html t('airbot.ag.bannerOfflineDesc')}
                 {/if}
             </p>
         </div>
@@ -567,15 +537,12 @@ async function bulkExport() {
     </div>
 {/if}
 
-<!-- main panel (greyed out while server offline) -->
 <div class="ag-wrap" class:ag-wrap--offline={!serverReady}>
 
     <p class="al-hint-text" style="margin-bottom:10px">
-        Describe a change. 
-        Airbot edits the current gradient directly, rather than generating one from scratch.
+        {t('airbot.ag.hint')}
     </p>
 
-    <!-- prompt row -->
     <div class="al-prompt-row" style="margin-bottom:8px">
         <input
             class="al-text-input ag-prompt"
@@ -594,22 +561,21 @@ async function bulkExport() {
                 class="al-btn al-btn-blue"
                 onclick={run}
                 disabled={!serverReady || !prompt.trim()}
-            >Run</button>
+            >{t('airbot.ag.run')}</button>
         {:else}
-            <button class="al-btn al-btn-danger" onclick={abort}>✕ Stop</button>
+            <button class="al-btn al-btn-danger" onclick={abort}>✕ {t('airbot.stop')}</button>
         {/if}
     </div>
 
-    <!-- mode + options row -->
     <div class="ag-opts">
         <label class="al-checkbox-label" style="font-size:12px;gap:6px">
             <input type="checkbox" bind:checked={isBatch} disabled={generating} />
-            <span>Batch mode</span>
+            <span>{t('airbot.ag.batchMode')}</span>
         </label>
 
         {#if isBatch}
             <div class="al-option-group">
-                <span class="al-label" style="margin:0">Variations</span>
+                <span class="al-label" style="margin:0">{t('airbot.ag.variationsLabel')}</span>
                 <input
                     type="number" class="al-num-input"
                     bind:value={batchCount}
@@ -624,11 +590,10 @@ async function bulkExport() {
         {/if}
     </div>
 
-    <!-- stream preview -->
     {#if generating || streamText}
         <div class="ag-stream">
             <div class="al-stream-header">
-                <span class="al-label">{isBatch ? 'Generating variations' : 'Thinking'}</span>
+                <span class="al-label">{isBatch ? t('airbot.ag.generatingVariationsLabel') : t('airbot.ag.thinkingLabel')}</span>
                 <div class="al-tps-badge">
                     <span>{tps}</span>
                     <span class="al-dim">tok/s</span>
@@ -639,17 +604,16 @@ async function bulkExport() {
         </div>
     {/if}
 
-    <!-- batch result cards -->
     {#if results.length}
         <div class="ag-results-header">
-            <p class="al-label" style="margin:0">Variations ({results.length})</p>
+            <p class="al-label" style="margin:0">{t('airbot.ag.variationsCount', { count: results.length })}</p>
             <div style="display:flex;gap:6px">
                 <button class="al-btn al-btn-green al-btn-sm" onclick={bulkExport}>
-                    ⬇ Bulk .zip
+                    {t('airbot.gen.bulkZip')}
                 </button>
                 <button class="al-btn al-btn-sm" onclick={() => {
                     results = []; statusMsg = '';
-                }}>Clear</button>
+                }}>{t('airbot.clear')}</button>
             </div>
         </div>
 
@@ -662,23 +626,23 @@ async function bulkExport() {
                             <div style="background:{toHex(c.r, c.g, c.b)};flex:1"></div>
                         {/each}
                         {#if !result.gradResult?.length}
-                            <div class="ag-card-bar-empty">No preview</div>
+                            <div class="ag-card-bar-empty">{t('airbot.ag.noPreview')}</div>
                         {/if}
                     </div>
 
                     <div class="ag-card-body">
                         <span class="ag-card-name">{result.name}</span>
-                        <span class="ag-card-meta">{result.gradResult.length || '?'} steps</span>
+                        <span class="ag-card-meta">{result.gradResult.length ? t('airbot.ag.stepsCount', { count: result.gradResult.length }) : '?'}</span>
                     </div>
 
                     <div class="ag-card-footer">
                         <button class="al-btn al-btn-sm al-btn-blue" onclick={() => loadVariation(result)}>
-                            Load
+                            {t('airbot.load')}
                         </button>
                         <button class="al-btn al-btn-sm al-btn-green"
                             onclick={() => downloadVariation(result)}
                             disabled={!result.gradResult?.length}
-                            title="Download as .txt"
+                            title={t('airbot.ag.downloadTxtTitle')}
                         >⬇</button>
                     </div>
                 </div>
@@ -689,7 +653,6 @@ async function bulkExport() {
 </div>
 
 <style>
-/* not-ready banner */
 .ag-banner {
     display:       flex;
     align-items:   flex-start;
@@ -723,7 +686,6 @@ async function bulkExport() {
     animation:  al-pulse 1.2s ease-in-out infinite;
 }
 
-/* main panel */
 .ag-wrap { transition: opacity var(--duration-base) var(--ease-smooth); }
 .ag-wrap--offline { opacity: 0.35; pointer-events: none; user-select: none; }
 
@@ -744,7 +706,6 @@ async function bulkExport() {
 
 .ag-stream { margin-bottom: 10px; }
 
-/* result cards */
 .ag-results-header {
     display: flex; align-items: center;
     justify-content: space-between; gap: 8px;

@@ -1,21 +1,17 @@
 <!-- src/components/velocity/GradientEditor.svelte -->
-<!--
-    gradient panel
-    renders the gradient preview within velocity
-    also handles quick action functions and calculations
--->
 <script>
 import { onMount, onDestroy } from 'svelte';
 import { editor, gradResult, repeatSteps, sortStopsInPlace } from '../../stores/velocity.svelte.js';
 import { pushUndo, undoState } from '../../stores/velocityActions.svelte.js';
 import { initRepeatPanel } from '../../lib/aerolux/velocity/repeat-panel.js';
 import { findNearest, lerpRgb } from '../../lib/aerolux/velocity/gradient.js';
-import { toHex, toHSL, hslToRgb63 } from '../../lib/aerolux/velocity/palette.js';
+import { toHSL, hslToRgb63 } from '../../lib/aerolux/velocity/palette.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { rgbToLab } from '../../lib/aerolux/velocity/palette.js';
 import { hapticSnap } from '../../lib/aerolux/haptics.js';
+import { t } from '../../stores/locale.svelte.js';
+import GradientTrack from './GradientTrack.svelte';
 
-// canUndo/canRedo come from the store directly
 const canUndo = $derived(undoState.canUndo);
 const canRedo = $derived(undoState.canRedo);
 
@@ -24,30 +20,25 @@ const repeats = $derived(repeatSteps());
 
 let { onUndo, onRedo } = $props();
 
-let stopsTrack;
 let dragging = null;
 let lastSnapPoint = null;
 let disposeRepeatPanel = () => {};
 
-// repeat toast ──────────────────────────────────────────────────────
-// fire a toast when anti-repeat is toggled
 let prevAntiRepeat = editor.antiRepeat;
 $effect(() => {
     if (editor.antiRepeat !== prevAntiRepeat) {
         showToast(
-            editor.antiRepeat ? 'Anti-repetition on' : 'Anti-repetition off',
+            editor.antiRepeat ? t('toasts.velocity.antiRepeatOn') : t('toasts.velocity.antiRepeatOff'),
             'info', 1500
         );
         prevAntiRepeat = editor.antiRepeat;
     }
 });
 
-// auto-fix wiring ───────────────────────────────────────────────────
 onMount(() => {
     disposeRepeatPanel = initRepeatPanel({
         getPalette:     () => editor.palette,
         getLabCache:    () => {
-            // ensure cache is populated
             if (!editor.paletteLabCache) {
                 editor.paletteLabCache = editor.palette.map(c =>
                     rgbToLab(c.r, c.g, c.b)
@@ -106,39 +97,16 @@ onMount(() => {
     };    
 });
 
-// gradient bar CSS ──────────────────────────────────────────────────
-const gradBarCss = $derived.by(() => {
-    if (!gr.length) return 'transparent';
-    const parts = gr.map(g => {
-        const c = editor.palette[g.velocity] ?? editor.palette[0];
-        return toHex(c.r, c.g, c.b);
-    });
-    return `linear-gradient(to right, ${
-        parts.map((h, i) =>
-            `${h} ${(i / parts.length * 100).toFixed(1)}%,` +
-            `${h} ${((i + 1) / parts.length * 100).toFixed(1)}%`
-        ).join(',')
-    })`;
-});
-
-const selectedStop = $derived.by(() => {
-    const stop =
-        editor.stops.find(s => s.id === editor.selStop);
-
-    return stop ? { ...stop } : null;
-});
-
-// stop drag ─────────────────────────────────────────────────────────
 function onTrackMousedown(e) {
     const mk = e.target.closest('.al-stop-mk');
     if (mk) {
         pushUndo();
         editor.selStop = parseInt(mk.dataset.id);
-        dragging = { id: editor.selStop, rect: stopsTrack.getBoundingClientRect() };
+        dragging = { id: editor.selStop, rect: e.currentTarget.getBoundingClientRect() };
         e.preventDefault();
         return;
     }
-    const rect = stopsTrack.getBoundingClientRect();
+    const rect = e.currentTarget.getBoundingClientRect();
     let pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     if (e.shiftKey) {
         pos = Math.round(pos / 0.05) * 0.05;
@@ -174,18 +142,18 @@ function setPosFromInput(e) {
 }
 
 function deleteStop() {
-    if (editor.stops.length <= 2) { showToast('Need at least 2 stops', 'warning'); return; }
+    if (editor.stops.length <= 2) { showToast(t('toasts.velocity.needAtLeastStops', { count: 2 }), 'warning'); return; }
     pushUndo();
     editor.stops   = editor.stops.filter(s => s.id !== editor.selStop);
     editor.selStop = editor.stops[0].id;
-    showToast('Stop deleted', 'info', 1500);
+    showToast(t('toasts.velocity.stopDeleted'), 'info', 1500);
 }
 
 function reverse() {
     pushUndo();
     editor.stops = editor.stops.map(s => ({ ...s, pos: 1 - s.pos }));
     sortStopsInPlace();
-    showToast('Gradient reversed', 'info', 1500);
+    showToast(t('toasts.velocity.gradientReversed'), 'info', 1500);
 }
 
 function randomise() {
@@ -198,7 +166,7 @@ function randomise() {
     }));
     sortStopsInPlace();
     editor.selStop = editor.stops[0].id;
-    showToast('Randomised!', 'info', 1500);
+    showToast(t('toasts.velocity.randomised'), 'info', 1500);
 }
 
 function invert() {
@@ -209,7 +177,7 @@ function invert() {
         const compRgb = hslToRgb63((h + 0.5) % 1.0, s, l);
         return { ...stop, ci: findNearest(compRgb, editor.palette, 'rgb') };
     });
-    showToast('Colours inverted', 'info', 1500);
+    showToast(t('toasts.velocity.coloursInverted'), 'info', 1500);
 }
 
 function isTyping(e) {
@@ -236,86 +204,44 @@ onDestroy(() => window.removeEventListener('keydown', onKeyDown));
 </script>
 
 <div class="al-card-header">
-    <h3 class="al-card-title">Gradient editor</h3>
+    <h3 class="al-card-title">{t('velocity.gradientEditor')}</h3>
     <div style="display:flex;gap:6px;align-items:center">
-        <label class:al-btn-blue={editor.antiRepeat === true} class="al-btn" title="Minimise repeated colours">
+        <label class:al-btn-blue={editor.antiRepeat === true} class="al-btn" title={t('velocity.minimiseRepeats')}>
             <input type="checkbox" bind:checked={editor.antiRepeat} style="display:none" />♤
         </label>
-        <button class="al-icon-btn" disabled={!canUndo} onclick={onUndo}   title="Undo (Ctrl+Z)">↩</button>
-        <button class="al-icon-btn" disabled={!canRedo} onclick={onRedo}   title="Redo (Ctrl+Y)">↪</button>
-        <button class="al-icon-btn" onclick={reverse}   title="Reverse gradient">⇄</button>
-        <button class="al-icon-btn" onclick={invert}    title="Invert colours">⊕</button>
-        <button class="al-icon-btn" onclick={randomise} title="Randomise stops">⚄</button>
+        <button class="al-icon-btn" disabled={!canUndo} onclick={onUndo}   title={t('velocity.undoShortcut')}>↩</button>
+        <button class="al-icon-btn" disabled={!canRedo} onclick={onRedo}   title={t('velocity.redoShortcut')}>↪</button>
+        <button class="al-icon-btn" onclick={reverse}   title={t('velocity.reverseGradient')}>⇄</button>
+        <button class="al-icon-btn" onclick={invert}    title={t('velocity.invertColours')}>⊕</button>
+        <button class="al-icon-btn" onclick={randomise} title={t('velocity.randomiseStops')}>⚄</button>
     </div>
 </div>
 
 <p class="al-hint-text">
-    Click bar to add stop · drag marker to move · select stop then click swatch to recolour
+    {t('velocity.gradientHint')}
 </p>
 
-<!-- gradient bar -->
-<div id="grad-bar">
-    <div id="grad-bar-inner" style="background:{gradBarCss}"></div>
-    <div id="grad-bar-repeats">
-        {#if editor.antiRepeat}
-            {#each repeats as i}
-                <div class="al-repeat-tick"
-                     style="left:{(i / gr.length * 100)}%"
-                     title="Steps {i}→{i+1} repeat">
-                </div>
-            {/each}
-        {/if}
-    </div>
-</div>
+<GradientTrack
+    gradResult={gr}
+    palette={editor.palette}
+    stops={editor.stops}
+    selStop={editor.selStop}
+    {repeats}
+    antiRepeat={editor.antiRepeat}
+    interactive
+    onTrackMousedown={onTrackMousedown}
+    onStopPosChange={setPosFromInput}
+    onStopDelete={deleteStop}
+/>
 
-<!-- stop markers track -->
-<div id="stops-track" bind:this={stopsTrack} onmousedown={onTrackMousedown}>
-    {#each editor.stops as stop (stop.id)}
-        {@const c = editor.palette[stop.ci] ?? editor.palette[0]}
-        <div
-            class="al-stop-mk {stop.id === editor.selStop ? 'selected' : ''}"
-            data-id={stop.id}
-            style="left:{stop.pos * 100}%; --tc:{toHex(c.r, c.g, c.b)}"
-            title="Stop: palette #{stop.ci} @ {Math.round(stop.pos * 100)}%"
-        >
-            <div class="al-tri"></div>
-            <div class="al-body"></div>
-        </div>
-    {/each}
-</div>
-
-<!-- selected stop info -->
-{#if selectedStop}
-    {@const c = editor.palette[selectedStop.ci] ?? editor.palette[0]}
-    <div class="al-stop-info">
-        <div class="al-stop-dot" style="background:{toHex(c.r, c.g, c.b)}"></div>
-        <span class="al-dim">Stop</span>
-        <input
-            class="al-num-input"
-            type="number" min="0" max="100" step="1"
-            value={Math.round(selectedStop.pos * 100)}
-            onchange={setPosFromInput}
-            title="Position 0–100%"
-        />
-        <span class="al-dim">%</span>
-        <button class="al-btn al-btn-danger" onclick={deleteStop}>Delete</button>
-        <span class="al-dim" style="margin-left:auto;font-size:11px">
-            Palette #{selectedStop.ci}
-        </span>
-    </div>
-{/if}
-
-<!-- repeat warning -->
 <div class="al-warning"
      style="display:{editor.antiRepeat && repeats.length ? 'flex' : 'none'}">
     <span>⚠</span>
     <span>
-        Consecutive repeated colours at step{repeats.length > 1 ? 's' : ''}
-        {repeats.map(i => `${i}→${i+1}`).join(', ')}.
-        Try fewer steps, more stops, or a different algorithm.
+        {t('velocity.repeatedColoursWarning', { count: repeats.length, steps: repeats.map(i => `${i}→${i+1}`).join(', ') })}
     </span>
     <button class="al-btn al-btn-sm al-btn-warning"
         id="repeat-autofix-btn"
         style="margin-left:auto;white-space:nowrap"
-    >Auto-fix</button>
+    >{t('velocity.autoFix')}</button>
 </div>
