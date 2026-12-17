@@ -1,35 +1,25 @@
 <script>
-// ════════════════════════════════════════════════════════════════════
-// VirtualLP.svelte — WebGL2 Launchpad preview
-// Colour pipeline: sRGB 6-bit palette → linear light → P3 (if avail)
-// Instanced rendering: one draw call for all pads per frame.
-// ════════════════════════════════════════════════════════════════════
 import { onMount, onDestroy } from 'svelte';
+import { scheduleVlpFrame, cancelVlpFrame, disposeVlpInstance } from '../../lib/aerolux/vlpScheduler.js';
 import { getCachedGrid } from '../../lib/aerolux/midi-layout.js';
 import { subscribeFrame } from '../../lib/aerolux/frameTicker.js';
-import { unrotatePoint } from '../../lib/aerolux/kinetic/mirrorLayout.js';
 import { GAP, FRAME_RATIO } from '../../lib/aerolux/vlpMetrics.js';
+import { t, formatPercent } from '../../stores/locale.svelte.js';
 
-// ── Props ─────────────────────────────────────────────────────────
 let {
-    sysexColors   = new Map(),   // Map<sysexPad, [r6,g6,b6]>
+    sysexColors   = new Map(),  
     size          = 300,
     interactive   = true,
     progmenu      = true,
     pressedPads   = new Set(),
-    onPadPress    = (/** @type {number} */ _sx) => {},
-    onPadRelease  = (/** @type {number} */ _sx) => {},
-    onPadCancel   = (/** @type {number} */ _sx) => {},
-    rotation      = 0,           // CSS rotation applied by the parent, for hit-testing
-    brightness    = 0.55,        // 0.0–1.0 off-pad level; active LED colours stay unchanged
+    onPadPress    = ( _sx) => {},
+    onPadRelease  = ( _sx) => {},
+    onPadCancel   = ( _sx) => {},
+    rotation      = 0,          
+    brightness    = 0.55,       
 } = $props();
 
-// ── Layout math ───────────────────────────────────────────────────
-// The display grid is 10 columns × 10 rows (x=0..9, y=0..9, top-left origin
-// in display space), plus a short mode-light row below.
-// y=9 in coord space → display row 0 (top); y=0 → display row 9 (bottom).
-// x=0..9 in coord space → display col 0..9.
-//
+// Mirrors cellToPixel() in vlp_wgpu.rs; this copy drives hit-testing, so keep in sync.
 function layoutMetrics(sz) {
     const frame = sz * FRAME_RATIO;
     const face = sz - frame * 2;
@@ -40,25 +30,21 @@ function layoutMetrics(sz) {
     return { frame, face, padW, padH, modeH, modeW };
 }
 
-// Convert a cell's (x,y) coord to canvas pixel (top-left of the pad).
-// x,y in Launchpad coord space (x=0..9, y=-1..9; y=9=top; y=-1=mode row).
 function cellToPixel(cell, sz) {
-    const { frame, face, padW, padH, modeH, modeW } = layoutMetrics(sz);
+    const { frame, padW, padH, modeH, modeW } = layoutMetrics(sz);
 
+    // y=-1 is only the MODE preview light now: the two Mk3 bottom rows are
+    // merged into the one logical bottom row (y=0).
     if (cell.y === -1) {
-        // Launchpad Pro MK2 mode indicator, set into the bottom-edge notch.
         const px = (sz - modeW) / 2;
         const py = sz - modeH;
         return { px, py, pw: modeW, ph: modeH };
     }
 
-    // Normal grid rows: y=9 → dispRow=0 (top), y=0 → dispRow=9 (bottom)
     const dispRow = 9 - cell.y;
     const dispCol = cell.x;
 
-    // Fractional x (e.g. logo at x=4.5) — centre the pad
     let pw = padW, ph = padH;
-    // Four corner controls use the same outlined style, at a smaller scale.
     if ([0, 9].includes(cell.x) && [0, 9].includes(cell.y)) {
         pw *= 0.68;
         ph *= 0.68;
@@ -76,133 +62,34 @@ function centerBevelFor(cell) {
     return 0;
 }
 
-// ── WebGL state ───────────────────────────────────────────────────
+const instanceId = (() => {
+    try {
+        if (globalThis.crypto?.randomUUID) return `vlp-${globalThis.crypto.randomUUID()}`;
+    } catch { }
+    return `vlp-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+})();
+
 let canvas  = $state(null);
-let gl      = null;
-let prog    = null;
-let vao     = null;
-let colTex  = null;      // 128×1 RGBA texture, one texel per SysEx pad
-let colData = null;      // Float32Array (128*4)
+let ctx2d   = null;
 let dpr     = 1;
 let dirty   = true;
+let destroyed = false;
 let unsubscribeFrame = null;
-let pressedData = new Float32Array(0);
 let fallback2d = false;
-let ctx2d = null;
-let hasGLContext = false;
+let padEntries = [];
 
-// Uniform locations
-let uRes, uOffBrightness, uColTex;
-// Attribute locations (per-instance)
-let aRect, aColIdx, aPressed, aCenterBevel;
-
-// ── Programmer menu state ─────────────────────────────────────────
-let progMenuOpen  = $state(false);
-let labelMode     = $state('none');   // 'none'|'sysex'|'note'|'xy'
-
-// ── GLSL shaders ─────────────────────────────────────────────────
-// Vertex: receives per-instance rect (x,y,w,h in CSS px), colour-texture
-//         index, and pressed flag. Outputs UV for colour lookup.
-
-const VS = `#version 300 es
-precision highp float;
-
-// Per-instance attributes
-in vec4  aRect;     // x, y, w, h  (CSS pixels, top-left origin)
-in float aColIdx;   // SysEx pad index 0-127; -1 = unlit/virtual
-in float aPressed;  // 0 or 1
-in float aCenterBevel; // inward-facing central corner: 1 TL, 2 TR, 3 BL, 4 BR
-
-uniform vec2 uRes;  // canvas CSS size in px
-
-out vec2  vUV;      // 0..1 within the pad
-flat out float vColIdx;
-flat out float vPressed;
-flat out float vCenterBevel;
-
-void main() {
-    // Expand unit quad [-0.5..0.5] to pad rect
-    vec2 quad[4];
-    quad[0] = vec2(0.0, 0.0);
-    quad[1] = vec2(1.0, 0.0);
-    quad[2] = vec2(0.0, 1.0);
-    quad[3] = vec2(1.0, 1.0);
-
-    vec2 q = quad[gl_VertexID];
-    vec2 pos = vec2(aRect.x, aRect.y) + q * vec2(aRect.z, aRect.w);
-
-    // Convert to clip space (y-flip: CSS y=0 is top, GL y=0 is bottom)
-    vec2 clip = (pos / uRes) * 2.0 - 1.0;
-    clip.y = -clip.y;
-
-    gl_Position = vec4(clip, 0.0, 1.0);
-    vUV         = q;
-    vColIdx     = aColIdx;
-    vPressed    = aPressed;
-    vCenterBevel = aCenterBevel;
+function hasTauri() {
+    return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
-`;
 
-// Fragment: samples colour texture.
-// brightness, and pressed highlight.
-const FS = `#version 300 es
-precision highp float;
+function ensureCtx2d() {
+    if (!ctx2d && canvas) ctx2d = canvas.getContext('2d');
+    return ctx2d;
+}
 
-uniform sampler2D uColTex;
-uniform float     uOffBrightness;
+let progMenuOpen  = $state(false);
+let labelMode     = $state('none');  
 
-in vec2  vUV;
-flat in float vColIdx;
-flat in float vPressed;
-flat in float vCenterBevel;
-
-out vec4 fragColor;
-
-void main() {
-    vec3 bg  = vec3(0.58 * uOffBrightness);
-    vec3 col = bg;
-    bool lit = false;
-
-    if (vColIdx >= 0.0) {
-        float u   = (vColIdx + 0.5) / 128.0;
-        vec4  tex = texture(uColTex, vec2(u, 0.5));
-        vec3 raw = tex.rgb;
-        lit = dot(raw, vec3(1.0)) > 0.001;
-        col = lit ? raw : bg;
-    }
-
-    // Fine bevel line gives the unlit pads the engraved outline of hardware keys.
-    float edge = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
-    if (edge < 0.035) col = mix(col, lit ? vec3(0.075) : bg * 0.72, 0.72);
-
-    // Chamfer the inward-facing corner of each of the four central pads.
-    float alpha = 1.0;
-    if (vCenterBevel > 0.5) {
-        vec2 corner = vUV;
-        if (vCenterBevel > 1.5 && vCenterBevel < 2.5) corner = vec2(1.0 - vUV.x, vUV.y);
-        else if (vCenterBevel > 2.5 && vCenterBevel < 3.5) corner = vec2(vUV.x, 1.0 - vUV.y);
-        else if (vCenterBevel > 3.5) corner = vec2(1.0 - vUV.x, 1.0 - vUV.y);
-
-        float diagonal = corner.x + corner.y;
-        if (diagonal < 0.19) {
-            alpha = 0.0;
-        } else {
-            float bevelRidge = 1.0 - smoothstep(0.012, 0.032, abs(diagonal - 0.19));
-            vec3 bevelLight = lit ? vec3(0.30) : min(bg + vec3(0.12), vec3(0.85));
-            col = mix(col, bevelLight, bevelRidge * 0.6);
-        }
-    }
-
-    // pointerdown reads as an immediate, unmistakable white flash regardless
-    // of the pad's own colour (or lack of one); vPressed decays from 1 -> 0
-    // after release (computed per-frame in JS, see uploadPressed/FADE_MS),
-    // so letting go reads as a soft glow fading out rather than a hard cut.
-    col = mix(col, vec3(1.0), vPressed * 0.94);
-
-    fragColor = vec4(col, alpha);
-}`;
-
-// ── Canvas sizing ─────────────────────────────────────────────────
 function applyCanvasSize(sz) {
     const displayDpr = window.devicePixelRatio || 1;
     dpr = Math.min(displayDpr, sz < 120 ? 1 : sz < 240 ? 1.5 : 2);
@@ -210,177 +97,18 @@ function applyCanvasSize(sz) {
     canvas.height = sz * dpr;
 }
 
-// ── WebGL init ────────────────────────────────────────────────────
-function initGL() {
-    applyCanvasSize(size);
-    gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: true, depth: false, stencil: false });
-    if (!gl) {
-        // circumvent browser webgl limit cap through a 2d fallback
-        fallback2d = true;
-        ctx2d = canvas.getContext('2d');
-        if (!ctx2d) return false;
-        buildInstanceBuffers(size);
-        return true;
-    }
-    hasGLContext = true;
-    function compile(type, src) {
-        const shader = gl.createShader(type);
-        gl.shaderSource(shader, src);
-        gl.compileShader(shader);
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) console.error('VirtualLP shader error:', gl.getShaderInfoLog(shader));
-        return shader;
-    }
-    prog = gl.createProgram();
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) console.error('VirtualLP link error:', gl.getProgramInfoLog(prog));
-
-    // Uniform locations
-    uRes        = gl.getUniformLocation(prog, 'uRes');
-    uOffBrightness = gl.getUniformLocation(prog, 'uOffBrightness');
-    uColTex     = gl.getUniformLocation(prog, 'uColTex');
-
-    // Attribute locations
-    aRect    = gl.getAttribLocation(prog, 'aRect');
-    aColIdx  = gl.getAttribLocation(prog, 'aColIdx');
-    aPressed = gl.getAttribLocation(prog, 'aPressed');
-    aCenterBevel = gl.getAttribLocation(prog, 'aCenterBevel');
-
-    // VAO + instance buffers — populated in buildInstanceBuffers()
-    vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-
-    // Colour texture — 128×1 RGBA32F (linear light)
-    colTex  = gl.createTexture();
-    colData = new Float32Array(128 * 4); // rgba per pad
-    gl.bindTexture(gl.TEXTURE_2D, colTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 128, 1, 0,
-                  gl.RGBA, gl.FLOAT, colData);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-    gl.bindVertexArray(null);
-
-    buildInstanceBuffers(size);
-    return true;
-}
-
-// ── Instance buffers ──────────────────────────────────────────────
-// Each pad = one instance. Instance data: rect(4f) + colIdx(1f) + pressed(1f)
-// Rebuilt only when `size` changes now.
-
-let instanceCount  = 0;
-let rectBuf        = null;
-let colIdxBuf      = null;
-let pressedBuf     = null;
-let centerBevelBuf = null;
-let padEntries     = []; // { cell, px, py, pw, ph } — for hit testing
-
-function buildInstanceBuffers(sz) {
-    if (!gl && !fallback2d) return;
-
-    const cells = getCachedGrid();
-    padEntries  = [];
-
-    const rects    = [];
-    const colIdxs  = [];
-    const presseds = [];
-    const centerBevels = [];
-
-    for (const cell of cells) {
-        const pix = cellToPixel(cell, sz);
-        if (!pix) continue;
-
-        const { px, py, pw, ph } = pix;
+function buildPadEntries(sz) {
+    padEntries = [];
+    for (const cell of getCachedGrid()) {
+        const { px, py, pw, ph } = cellToPixel(cell, sz);
         padEntries.push({ cell, px, py, pw, ph });
-
-        rects.push(px, py, pw, ph);
-        colIdxs.push(cell.sysexPad !== null ? cell.sysexPad : -1);
-        presseds.push(0);
-        centerBevels.push(centerBevelFor(cell));
     }
-
-    instanceCount = padEntries.length;
-    pressedData = new Float32Array(instanceCount);
-
-    if (fallback2d) { dirty = true; draw2d(); return; }
-    gl.bindVertexArray(vao);
-
-    // Rect buffer — vec4, per instance
-    if (!rectBuf) rectBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, rectBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rects), gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(aRect);
-    gl.vertexAttribPointer(aRect, 4, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(aRect, 1);
-
-    // ColIdx buffer — float, per instance
-    if (!colIdxBuf) colIdxBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, colIdxBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colIdxs), gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(aColIdx);
-    gl.vertexAttribPointer(aColIdx, 1, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(aColIdx, 1);
-
-    // Pressed buffer — float, per instance, updated each frame
-    if (!pressedBuf) pressedBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, pressedBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(presseds), gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(aPressed);
-    gl.vertexAttribPointer(aPressed, 1, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(aPressed, 1);
-
-    if (!centerBevelBuf) centerBevelBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, centerBevelBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(centerBevels), gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(aCenterBevel);
-    gl.vertexAttribPointer(aCenterBevel, 1, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(aCenterBevel, 1);
-
-    gl.bindVertexArray(null);
     dirty = true;
 }
 
-// ── Colour texture upload ─────────────────────────────────────────
-function uploadColours() {
-    if (!gl || !colTex) return;
-
-    colData.fill(0);
-
-    const map = sysexColors instanceof Map ? sysexColors : new Map();
-
-    for (const [pad, rgb] of map) {
-        if (pad < 0 || pad > 127) continue;
-        const r6 = rgb[0] ?? 0;
-        const g6 = rgb[1] ?? 0;
-        const b6 = rgb[2] ?? 0;
-        // RGB63 values are already the device/display channel values used by
-        // the rest of the app. Keep them encoded directly so the preview
-        // matches the palette and physical Launchpad output.
-        const i = pad * 4;
-        colData[i + 0] = r6 / 63;
-        colData[i + 1] = g6 / 63;
-        colData[i + 2] = b6 / 63;
-        colData[i + 3] = 1.0;
-    }
-
-    gl.bindTexture(gl.TEXTURE_2D, colTex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 128, 1,
-                     gl.RGBA, gl.FLOAT, colData);
-    dirty = true;
-}
-
-// ── Pressed buffer update ───────────────────────────────────────────
-// A pad's press intensity is 1 while actually held (instant, no attack —
-// a button press should read as immediate, not eased in), then decays
-// linearly to 0 over FADE_MS once released, so letting go still feels like
-// a deliberate, visible action rather than the light just vanishing.
 const FADE_MS = 170;
-let pressFade = new Map();      // sysexPad -> release timestamp (performance.now())
-let prevHeldKeySet = new Set(); // held set as of the last uploadPressed() call
+let pressFade = new Map();     
+let prevHeldKeySet = new Set();
 
 function intensityFor(sx, now) {
     if (pressedPads.has(sx)) return 1;
@@ -391,59 +119,76 @@ function intensityFor(sx, now) {
     return 1 - elapsed / FADE_MS;
 }
 
-/** diffs the held set against last time so a released pad starts fading
-    from full intensity, then (re)uploads every pad's current intensity. */
-function uploadPressed(now = performance.now()) {
-    if (!gl || !pressedBuf || !padEntries.length) return;
-
-    // Reuse the prior held set to detect releases without allocating per frame.
+/* Must run before intensities are sampled; ticker and collect() both call it. */
+function updatePressFade(now = performance.now()) {
     for (const sx of prevHeldKeySet) {
         if (!pressedPads.has(sx) && !pressFade.has(sx)) pressFade.set(sx, now);
     }
     for (const sx of pressedPads) pressFade.delete(sx);
     prevHeldKeySet.clear();
     for (const sx of pressedPads) prevHeldKeySet.add(sx);
-
-    for (let i = 0; i < padEntries.length; i++) {
-        const sx = padEntries[i].cell.sysexPad;
-        pressedData[i] = sx !== null ? intensityFor(sx, now) : 0;
-    }
-    gl.bindBuffer(gl.ARRAY_BUFFER, pressedBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pressedData);
-    dirty = true;
 }
 
-// ── Draw ──────────────────────────────────────────────────────────
+// Snapshots props at flush time (not schedule time), so coalesced requests render latest state.
+const vlpEntry = {
+    id: instanceId,
+    collect: () => {
+        if (destroyed) return null;
+        if (!ensureCtx2d()) { fallback2d = true; draw2d(); return null; }
+
+        // Flat [pad, r6, g6, b6]... Rust normalises /63 (as the old
+        // texture upload did).
+        const colors = [];
+        const map = sysexColors instanceof Map ? sysexColors : new Map();
+        for (const [pad, rgb] of map) {
+            if (pad < 0 || pad > 127) continue;
+            colors.push(pad, rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0);
+        }
+
+        const now = performance.now();
+        updatePressFade(now);
+        const pressed = [];
+        for (const { cell } of padEntries) {
+            if (cell.sysexPad == null) continue;
+            const v = intensityFor(cell.sysexPad, now);
+            if (v > 0) pressed.push(cell.sysexPad, v);
+        }
+
+        return {
+            instanceId,
+            size,
+            width: canvas.width,
+            height: canvas.height,
+            brightness,
+            colors,
+            pressed,
+        };
+    },
+    apply: ( bytes, W, H) => {
+        if (destroyed) return;
+        if (canvas.width !== W || canvas.height !== H) { dirty = true; return; }
+        // Zero-copy view over the scheduler response buffer; putImageData still copies into the canvas.
+        const view = new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        ctx2d.putImageData(new ImageData(view, W, H), 0, 0);
+        dirty = false;
+    },
+    fail: ( e) => {
+        if (destroyed) return;
+        console.warn('VirtualLP wgpu render failed, using 2d fallback:', e);
+        fallback2d = true;
+        draw2d();
+    },
+};
+
 function draw() {
+    if (destroyed) return;
     if (fallback2d) return draw2d();
-    if (!gl || !prog || !vao) return;
-
-    const W = canvas.width;
-    const H = canvas.height;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, W, H);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-
-    gl.useProgram(prog);
-    gl.uniform2f(uRes, size, size);  // CSS px
-    gl.uniform1f(uOffBrightness, brightness);
-    gl.uniform1i(uColTex, 0);
-
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, colTex);
-
-    gl.bindVertexArray(vao);
-    // 4 vertices per quad (triangle strip), instanceCount instances
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instanceCount);
-    gl.bindVertexArray(null);
-
-    dirty = false;
+    scheduleVlpFrame(vlpEntry);
 }
 
 function draw2d() {
-    if (!ctx2d) return;
-    const ctx = ctx2d;
+    const ctx = ensureCtx2d();
+    if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save(); ctx.scale(dpr, dpr);
     const map = sysexColors instanceof Map ? sysexColors : new Map();
@@ -468,7 +213,6 @@ function draw2d() {
     ctx.restore(); dirty = false;
 }
 
-// ── Hit testing ───────────────────────────────────────────────────
 function hitTest(cx, cy) {
     const rect = canvas.getBoundingClientRect();
     const centerX = rect.left + rect.width / 2;
@@ -481,7 +225,7 @@ function hitTest(cx, cy) {
 
     const rad = (Number(rotation) || 0) * Math.PI / 180;
     const cosR = Math.cos(rad), sinR = Math.sin(rad);
-    const localX = relX * cosR + relY * sinR;   // R(rad)^T == R(-rad) for a rotation matrix
+    const localX = relX * cosR + relY * sinR;  
     const localY = -relX * sinR + relY * cosR;
 
     const lx = localX + size / 2;
@@ -503,7 +247,6 @@ function hitTest(cx, cy) {
     return null;
 }
 
-// held pads are tracked per pointer, so each finger/pointer releases only its own pads
 let _held = new Map();
 const isHeld = sx => { for (const set of _held.values()) if (set.has(sx)) return true; return false; };
 
@@ -546,85 +289,79 @@ function onPointerUp(e) {
     for (const sx of mine) onPadRelease(sx);
 }
 
-// ── Programmer menu (Alt key) ─────────────────────────────────────
-function onKeyDown(e) { 
+function onKeyDown(e) {
     if (!progmenu) return;
-    if (e.key === 'Alt') { 
-        e.preventDefault(); 
-        progMenuOpen = !progMenuOpen;  
-    } 
+    if (e.key === 'Alt') {
+        e.preventDefault();
+        progMenuOpen = !progMenuOpen;
+    }
 }
 function onKeyUp(e)   { if (e.key === 'Shift') releaseLatched(); }
 
-// ── Lifecycle ─────────────────────────────────────────────────────
 onMount(() => {
-    if (initGL()) {
-        if (!fallback2d) uploadColours();
-        else draw2d();
-        unsubscribeFrame = subscribeFrame(now => {
-            if (pressFade.size && !fallback2d) uploadPressed(now);
-            if (dirty) draw();
-        });
-    }
+    applyCanvasSize(size);
+    buildPadEntries(size);
+    fallback2d = !hasTauri();
+    dirty = true;
+    unsubscribeFrame = subscribeFrame(now => {
+        // Every frame: gating on pressFade.size would mean releases are never seen.
+        updatePressFade(now);
+        if (pressFade.size) dirty = true;
+        if (dirty) draw();
+    });
+    if (fallback2d) draw2d();
+    else draw();
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup',   onKeyUp);
     window.addEventListener('blur',    releaseLatched);
 });
 
 onDestroy(() => {
+    destroyed = true;
     unsubscribeFrame?.();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup',   onKeyUp);
     window.removeEventListener('blur',    releaseLatched);
-    if (gl && hasGLContext) {
-        gl.deleteProgram(prog);
-        gl.deleteTexture(colTex);
-        gl.deleteBuffer(rectBuf);
-        gl.deleteBuffer(colIdxBuf);
-        gl.deleteBuffer(pressedBuf);
-        gl.deleteBuffer(centerBevelBuf);
-        gl.deleteVertexArray(vao);
-    }
+    cancelVlpFrame(instanceId);
+    if (hasTauri()) disposeVlpInstance(instanceId);
 });
 
-// ── Reactive effects ──────────────────────────────────────────────
 
-// Size change → full rebuild.
 $effect(() => {
     void size;
-    if (gl || fallback2d) {
-        applyCanvasSize(size);
-        buildInstanceBuffers(size);
-        if (!fallback2d) uploadColours();
-        else draw2d();
-    }
+    if (!canvas) return;
+    applyCanvasSize(size);
+    buildPadEntries(size);
+    if (fallback2d) draw2d();
 });
 
-// Colour map change → texture upload only (dirty flag set inside)
-let _prevColRef = null;
+// Fingerprint covers membership AND values, so same-reference in-place mutations are caught.
+function colorsFingerprint( map) {
+    let h = map.size >>> 0;
+    for (const [pad, rgb] of map) {
+        h = (Math.imul(h, 31) + pad * 131 + (rgb?.[0] ?? 0) * 17 + (rgb?.[1] ?? 0) * 7 + (rgb?.[2] ?? 0)) >>> 0;
+    }
+    return h;
+}
+let _prevColSig = null;
 $effect(() => {
     const ref = sysexColors instanceof Map ? sysexColors : null;
-    // Track both reference change and Map size change
-    const sig = ref ? ref.size : 0;
-    void sig;
-    if (fallback2d) { draw2d(); }
-    else if (gl && (ref !== _prevColRef || sig !== _prevColRef?.size)) {
-        _prevColRef = ref;
-        uploadColours();
+    const sig = ref ? colorsFingerprint(ref) : 0;
+    if (sig !== _prevColSig) {
+        _prevColSig = sig;
+        dirty = true;
+        if (fallback2d) draw2d();
     }
 });
 
-// Pressed pads change → pressed buffer only. Keyed on actual membership
-// (sorted + joined) rather than .size, so e.g. a chord swap that adds one
-// pad and drops another in the same tick (same size) still re-triggers.
+// Keyed on membership, not .size, so a same-size chord swap still re-triggers.
 $effect(() => {
     const key = [...pressedPads].sort((a, b) => a - b).join(',');
     void key;
+    dirty = true;
     if (fallback2d) draw2d();
-    else if (gl) uploadPressed();
 });
 
-// Brightness change → just mark dirty, uniform is set each draw
 $effect(() => {
     void brightness;
     dirty = true;
@@ -632,7 +369,6 @@ $effect(() => {
 });
 </script>
 
-<!-- ── Canvas shell ──────────────────────────────────────────────── -->
 <div class="vlp-shell" style="width:{size}px;height:{size}px;position:relative">
     <canvas
         bind:this={canvas}
@@ -652,37 +388,35 @@ $effect(() => {
             fill="none" stroke="rgba(0,0,0,0.24)" stroke-width="1" />
     </svg>
 
-    <!-- Programmer menu overlay (Alt held) -->
     {#if progMenuOpen}
         <div class="vlp-prog-menu" onclick={e => e.stopPropagation()}>
-            <p class="vlp-prog-title">Programmer</p>
+            <p class="vlp-prog-title">{t('shared.virtualLp.programmer')}</p>
 
             <label class="vlp-prog-row">
-                <span>Labels</span>
+                <span>{t('shared.virtualLp.labels')}</span>
                 <select bind:value={labelMode} class="vlp-prog-select">
-                    <option value="none">None</option>
-                    <option value="sysex">SysEx pad</option>
-                    <option value="note">Export note</option>
+                    <option value="none">{t('shared.none')}</option>
+                    <option value="sysex">{t('shared.virtualLp.sysexPadOption')}</option>
+                    <option value="note">{t('shared.virtualLp.exportNoteOption')}</option>
                     <option value="xy">x,y</option>
                 </select>
             </label>
 
             <label class="vlp-prog-row">
-                <span>Off brightness</span>
+                <span>{t('shared.virtualLp.offBrightness')}</span>
                 <input
                     type="range" min="0" max="1" step="0.01"
                     value={brightness}
                     oninput={e => brightness = parseFloat(e.target.value)}
                     class="vlp-prog-slider"
                 />
-                <span class="vlp-prog-val">{Math.round(brightness * 100)}%</span>
+                <span class="vlp-prog-val">{formatPercent(brightness)}</span>
             </label>
 
-            <p class="vlp-prog-hint">Press Alt to toggle</p>
+            <p class="vlp-prog-hint">{t('shared.virtualLp.pressAltToToggle')}</p>
         </div>
     {/if}
 
-    <!-- Canvas label overlay (SVG, zero-cost when labelMode=none) -->
     {#if labelMode !== 'none'}
         <svg class="vlp-labels"
              width={size} height={size}
@@ -721,9 +455,7 @@ $effect(() => {
 
 .vlp-canvas {
     image-rendering: pixelated;
-    /* the canvas itself stays square-cornered (WebGL can't clip to a
-       radius); the shell's own border-radius + overflow:hidden crops it,
-       so the rounding still reads correctly from the outside. */
+    /* Renderer can't clip to a radius; shell border-radius + overflow:hidden crops it. */
 }
 
 .vlp-hardware-edge {
@@ -733,7 +465,6 @@ $effect(() => {
     overflow: visible;
 }
 
-/* ── Programmer menu ─────────────────────────────────────────── */
 .vlp-prog-menu {
     position:        absolute;
     top:             8px;
@@ -779,7 +510,7 @@ $effect(() => {
 }
 
 .vlp-prog-row span:first-child {
-    min-width: 60px;
+    min-width:   60px;
     opacity:   0.6;
 }
 
@@ -816,6 +547,5 @@ $effect(() => {
     margin-top: 2px;
 }
 
-/* ── SVG label overlay ────────────────────────────────────────── */
 .vlp-labels { overflow: visible; }
 </style>
