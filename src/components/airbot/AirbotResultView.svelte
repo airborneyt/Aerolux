@@ -1,8 +1,10 @@
-<!-- src/components/airbot/AirbotResultView.svelte -->
 <script>
 import { airbotView, airbot } from '../../stores/airbot/airbot.svelte.js';
 import { fixPreviewModel, completionModel, adviseView, alternativesModel } from '../../lib/aerolux/airbot/airbotViewModel.js';
 import AirbotLoopPreview from './AirbotLoopPreview.svelte';
+import AirbotReferences from './AirbotReferences.svelte';
+import AirbotActionList from './AirbotActionList.svelte';
+import { t } from '../../stores/locale.svelte.js';
 
 const v = $derived(airbotView.value);
 const fix = $derived(fixPreviewModel(v.fix));
@@ -10,27 +12,30 @@ const run = $derived(completionModel(v.autonomous));
 const adv = $derived(adviseView(v.advise));
 const alts = $derived(alternativesModel(v.autonomous));
 const previewFrames = $derived(v.autonomousPreview?.ok ? v.autonomousPreview.frames.map(f => f.pixels) : []);
+const actions = $derived(v.actions ?? []);
 </script>
 
 {#if v.mode === 'fix'}
     {#if v.fix}
         <div class="rv">
-            <h4 class="rv-title">{fix.headline}</h4>
+            <h4 class="rv-title">{fix.headlineKey ? t(fix.headlineKey, fix.headlineParams) : fix.headline}</h4>
             {#if fix.modelSummary}<p class="rv-note">{fix.modelSummary}</p>{/if}
-            <ul class="rv-list">{#each fix.repairs as r}<li>{r}</li>{/each}</ul>
-            <pre class="rv-well rv-diff">{fix.diffLines.join('\n')}</pre>
-            <p class="rv-note">{fix.validationLine}</p>
+            <ul class="rv-list">{#each fix.repairEntries as r}<li>{r.key ? t(r.key, r.params) : r.text}</li>{/each}</ul>
+            <pre class="rv-well rv-diff">{fix.diffEntries.map(e => e.key ? t(e.key, e.params) : e.text).join('\n')}</pre>
+            <p class="rv-note">{fix.validationKey ? t(fix.validationKey, fix.validationParams) : fix.validationLine}</p>
             {#each fix.errors as e}<p class="rv-error">{e}</p>{/each}
             {#if !fix.canApply}
-                <p class="rv-note">Fix could not resolve every error, so Apply is disabled. Correct the remaining error in the graph, then run Fix again.</p>
+                <p class="rv-note">{t('airbot.result.fixDisabledNote')}</p>
             {/if}
             <div class="rv-actions">
-                <button class="rv-primary" disabled={!fix.canApply} title={fix.applyReason ?? ''} onclick={() => airbot().applyCurrentFix()}>Apply fix</button>
-                <button class="rv-ghost" onclick={() => airbot().dismissFix()}>Dismiss</button>
+                <button class="rv-primary" disabled={!fix.canApply} title={fix.applyReason ?? ''} onclick={() => airbot().applyCurrentFix()}>{t('airbot.result.applyFix')}</button>
+                <button class="rv-ghost" onclick={() => airbot().dismissFix()}>{t('airbot.dismiss')}</button>
             </div>
+            {#if fix.references?.length}<AirbotReferences references={fix.references} />{/if}
+            {#if actions.length}<AirbotActionList {actions} />{/if}
         </div>
     {:else}
-        <p class="rv-note">Use Fix to check the graph for problems and propose repairs.</p>
+        <p class="rv-note">{t('airbot.result.fixHint')}</p>
     {/if}
 {:else if v.mode === 'autonomous'}
     {#if run}
@@ -39,16 +44,16 @@ const previewFrames = $derived(v.autonomousPreview?.ok ? v.autonomousPreview.fra
                 <div class="rv-preview"><AirbotLoopPreview frames={previewFrames} size={132} /></div>
             {/if}
             <div class="rv-main">
-                <h4 class="rv-title">{run.headline}</h4>
-                <ul class="rv-list">{#each run.lines as l}<li>{l}</li>{/each}</ul>
+                <h4 class="rv-title">{run.headlineKey ? t(run.headlineKey, run.headlineParams) : run.headline}</h4>
+                <ul class="rv-list">{#each run.lineEntries as l}<li>{l.key ? t(l.key, l.params) : l.text}</li>{/each}</ul>
                 {#each run.blocking as b}<p class="rv-error">{b}</p>{/each}
                 {#if alts.length}
-                    <p class="rv-note">Explored alternatives</p>
+                    <p class="rv-note">{t('airbot.result.exploredAlternatives')}</p>
                     <ul class="rv-alts">
                         {#each alts as a (a.forkIndex + ':' + a.branchIndex)}
                             <li>
-                                <span>{a.label}{a.isWinner ? ' · best' : ''} · {a.scoreText}</span>
-                                <button class="rv-ghost" disabled={!a.canLoad} title={a.loadReason ?? ''} onclick={() => airbot().loadAlternative(a.forkIndex, a.branchIndex)}>Load</button>
+                                <span>{t(a.isWinner ? 'airbot.result.altLineBest' : 'airbot.result.altLine', { label: a.label, score: a.scoreText })}</span>
+                                <button class="rv-ghost" disabled={!a.canLoad} title={a.loadReason ?? ''} onclick={() => airbot().loadAlternative(a.forkIndex, a.branchIndex)}>{t('airbot.load')}</button>
                             </li>
                         {/each}
                     </ul>
@@ -57,22 +62,28 @@ const previewFrames = $derived(v.autonomousPreview?.ok ? v.autonomousPreview.fra
                     <button class="rv-primary" disabled={!run.canLoad} title={run.loadReason ?? ''} onclick={() => airbot().loadRun()}>{run.loadLabel}</button>
                     <button class="rv-ghost" onclick={() => airbot().dismissRun()}>{run.dismissLabel}</button>
                 </div>
+                {#if actions.length}<AirbotActionList {actions} />{/if}
             </div>
         </div>
     {:else}
-        <p class="rv-note">Give Autonomous a goal. It will work on a copy and present the result(s) when it's done.</p>
+        <p class="rv-note">{t('airbot.result.autonomousHint')}</p>
     {/if}
 {:else}
     {#if adv}
         <div class="rv">
-            <p class="rv-answer">{adv.answer ?? 'The model returned no answer.'}</p>
+            <p class="rv-answer">{adv.answer ?? t('airbot.result.noAnswer')}</p>
+            {#if adv.insufficient && adv.insufficient.message && adv.insufficient.message !== adv.answer}
+                <p class="rv-insufficient">{adv.insufficient.message}</p>
+            {/if}
             {#if adv.findings.length}
-                <p class="rv-note">Validator findings</p>
+                <p class="rv-note">{t('airbot.result.validatorFindings')}</p>
                 {#each adv.findings as f}<p class="rv-note">{f}</p>{/each}
             {/if}
+            {#if adv.references?.length}<AirbotReferences references={adv.references} />{/if}
+            {#if actions.length}<AirbotActionList {actions} />{/if}
         </div>
     {:else}
-        <p class="rv-note">Ask a question about the graph.</p>
+        <p class="rv-note">{t('airbot.result.adviseHint')}</p>
     {/if}
 {/if}
 
@@ -97,6 +108,7 @@ const previewFrames = $derived(v.autonomousPreview?.ok ? v.autonomousPreview.fra
 }
 .rv-diff { font-family: 'Syne', monospace; font-size: 11px; line-height: 1.5; }
 .rv-error { margin: 0; color: var(--color-danger); font-size: 11px; line-height: 1.5; }
+.rv-insufficient { margin: 0; padding: 7px 10px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface-0); color: var(--color-text-secondary); font-size: 11px; line-height: 1.5; }
 .rv-actions { display: flex; gap: 8px; padding-top: 2px; }
 .rv-primary, .rv-ghost {
     height: 32px;

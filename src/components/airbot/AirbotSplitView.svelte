@@ -1,10 +1,10 @@
-<!-- src/components/airbot/AirbotSplitView.svelte -->
 <script>
 import { airbotView, airbot } from '../../stores/airbot/airbot.svelte.js';
 import { splitRatioFor, clampSplit, activityCollapsedFor, hasResultFor } from '../../lib/aerolux/airbot/layoutPlan.js';
 import AirbotCandidateRow from './AirbotCandidateRow.svelte';
 import AirbotResultView from './AirbotResultView.svelte';
 import AirbotChangeSummary from './AirbotChangeSummary.svelte';
+import { t, formatTime } from '../../stores/locale.svelte.js';
 
 const v = $derived(airbotView.value);
 let root = $state(null);
@@ -22,18 +22,17 @@ const hasActivity = $derived(!!v && (v.running || (v.activity?.length ?? 0) > 0 
 const hasWork = $derived(hasActivity || hasResult);
 const leftStyle = $derived(collapsed ? 'flex: 1 1 0' : `flex: 0 0 ${ratio * 100}%`);
 
-const EMPTY = {
-    advise: { title: 'Ask about this graph', hint: 'Advise reads the graph and answers. It never changes anything.' },
-    ideate: { title: 'Explore a look', hint: 'Describe a look above, then generate a set of candidates to compare here.' },
-    fix: { title: 'Check the graph', hint: 'Run Fix to find problems and propose repairs, or describe one above.' },
-    autonomous: { title: 'Set a goal', hint: 'Autonomous works on a copy. You load the result when it is done.' },
+const EMPTY_KEYS = {
+    advise: { title: 'airbot.split.empty.adviseTitle', hint: 'airbot.split.empty.adviseHint' },
+    ideate: { title: 'airbot.split.empty.ideateTitle', hint: 'airbot.split.empty.ideateHint' },
+    fix: { title: 'airbot.split.empty.fixTitle', hint: 'airbot.split.empty.fixHint' },
+    autonomous: { title: 'airbot.split.empty.autonomousTitle', hint: 'airbot.split.empty.autonomousHint' },
 };
-const empty = $derived(EMPTY[v?.mode] ?? EMPTY.advise);
-const leftTitle = $derived(v?.mode === 'ideate' ? 'Candidates' : v?.mode === 'fix' ? 'Fix' : v?.mode === 'autonomous' ? 'Run' : 'Answer');
+const empty = $derived(EMPTY_KEYS[v?.mode] ?? EMPTY_KEYS.advise);
+const leftTitle = $derived(t(v?.mode === 'ideate' ? 'airbot.candidates' : v?.mode === 'fix' ? 'airbot.effort.fix' : v?.mode === 'autonomous' ? 'airbot.split.titleRun' : 'airbot.split.titleAnswer'));
 const leftMeta = $derived(v?.mode === 'ideate' ? `${v.candidates?.length ?? 0}` : '');
 const activeTab = $derived(tab === 'summary' && hasSummary ? 'summary' : 'activity');
 
-// A run starting or finishing returns the splitter to its default and reopens the activity log.
 $effect(() => { void v?.running; userRatio = null; });
 $effect(() => { if (v?.running) reopened = false; });
 $effect(() => { void v?.activity?.length; void v?.liveThinking; if (logEl) logEl.scrollTop = logEl.scrollHeight; });
@@ -60,8 +59,8 @@ function nudgeSplit(e) {
 
 {#if !hasWork}
     <div class="sv-empty">
-        <h4>{empty.title}</h4>
-        <p>{empty.hint}</p>
+        <h4>{t(empty.title)}</h4>
+        <p>{t(empty.hint)}</p>
     </div>
 {:else}
 <div class="sv" bind:this={root}>
@@ -71,7 +70,7 @@ function nudgeSplit(e) {
             {#if v.mode === 'ideate'}
                 {#if v.candidates.length}<span class="sv-count">{leftMeta}</span>{/if}
                 {#if v.candidates.length}
-                    <button class="sv-action" onclick={() => (replayPaused = !replayPaused)}>{replayPaused ? 'Play previews' : 'Pause previews'}</button>
+                    <button class="sv-action" onclick={() => (replayPaused = !replayPaused)}>{replayPaused ? t('airbot.chat.playPreviews') : t('airbot.chat.pausePreviews')}</button>
                 {/if}
             {/if}
         </header>
@@ -86,24 +85,24 @@ function nudgeSplit(e) {
 
     {#if collapsed}
         <aside class="sv-strip">
-            <button class="sv-reopen" onclick={() => (reopened = true)} aria-label="Show the activity log">Activity ▶</button>
+            <button class="sv-reopen" onclick={() => (reopened = true)} aria-label={t('airbot.split.showActivityLog')}>{t('airbot.split.activity')} ▶</button>
         </aside>
     {:else}
-        <div class="sv-split" role="separator" aria-orientation="vertical" aria-label="Resize result and activity"
+        <div class="sv-split" role="separator" aria-orientation="vertical" aria-label={t('airbot.split.resizeAria')}
             aria-valuenow={Math.round(ratio * 100)} aria-valuemin={25} aria-valuemax={75} tabindex="0"
             onpointerdown={startSplit} onkeydown={nudgeSplit}></div>
 
-        <aside class="sv-right" aria-label="Activity and summary">
+        <aside class="sv-right" aria-label={t('airbot.split.activitySummaryAria')}>
             <div class="sv-head sv-head-tabs">
-                <div class="sv-tabs" role="tablist" aria-label="Run details">
+                <div class="sv-tabs" role="tablist" aria-label={t('airbot.split.runDetailsAria')}>
                     <button class="sv-tab {activeTab === 'activity' ? 'on' : ''}" role="tab" aria-selected={activeTab === 'activity'} onclick={() => (tab = 'activity')}>
-                        Activity <span class="sv-count">{v.activity.length}</span>
+                        {t('airbot.split.activity')} <span class="sv-count">{v.activity.length}</span>
                     </button>
                     <button class="sv-tab {activeTab === 'summary' ? 'on' : ''}" role="tab" aria-selected={activeTab === 'summary'}
-                        disabled={!hasSummary} title={hasSummary ? 'What this run changes' : 'No changes yet'} onclick={() => (tab = 'summary')}>Summary</button>
+                        disabled={!hasSummary} title={hasSummary ? t('airbot.split.summaryTitleHas') : t('airbot.split.summaryTitleNone')} onclick={() => (tab = 'summary')}>{t('airbot.split.summary')}</button>
                 </div>
                 {#if !v.running && hasResult}
-                    <button class="sv-collapse" onclick={() => (reopened = false)} aria-label="Hide the activity log" title="Hide activity">›</button>
+                    <button class="sv-collapse" onclick={() => (reopened = false)} aria-label={t('airbot.split.hideActivityLog')} title={t('airbot.split.hideActivity')}>›</button>
                 {/if}
             </div>
 
@@ -111,7 +110,7 @@ function nudgeSplit(e) {
                 <div class="sv-log" bind:this={logEl}>
                     {#if v.liveThinking}
                         <div class="sv-think">
-                            <span class="sv-think-label">Thinking{v.running ? '…' : ''}</span>
+                            <span class="sv-think-label">{v.running ? t('airbot.split.thinkingEllipsis') : t('airbot.split.thinking')}</span>
                             <pre>{v.liveThinking}</pre>
                         </div>
                     {/if}
@@ -120,15 +119,15 @@ function nudgeSplit(e) {
                             {#each v.activity as a (a.id)}
                                 <li>
                                     <span class="sv-dot tone-{a.tone}" aria-hidden="true">●</span>
-                                    <span class="sv-time">{a.time}</span>
-                                    <span>{a.label}</span>
+                                    <span class="sv-time">{a.timestamp ? formatTime(a.timestamp) : a.time}</span>
+                                    <span>{a.labelKey ? t(a.labelKey, a.labelParams) : a.label}</span>
                                     {#if a.detail}<em>{a.detail}</em>{/if}
                                     {#if a.text}<pre class="sv-text">{a.text}</pre>{/if}
                                 </li>
                             {/each}
                         </ol>
                     {:else if !v.liveThinking}
-                        <p class="sv-empty-line">No activity yet. Airbot's steps will appear here as it works.</p>
+                        <p class="sv-empty-line">{t('airbot.split.noActivityYet')}</p>
                     {/if}
                 </div>
             {:else}

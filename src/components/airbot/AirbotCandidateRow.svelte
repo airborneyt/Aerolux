@@ -1,8 +1,8 @@
-<!-- src/components/airbot/AirbotCandidateRow.svelte -->
 <script>
 import { airbotView, airbot } from '../../stores/airbot/airbot.svelte.js';
 import { candidateRowModel, candidateCardModel } from '../../lib/aerolux/airbot/airbotViewModel.js';
 import AirbotCandidateCard from './AirbotCandidateCard.svelte';
+import { t } from '../../stores/locale.svelte.js';
 
 let { paused = false, compact = false } = $props();
 
@@ -16,7 +16,7 @@ const row = $derived(candidateRowModel(v.candidates.length, { scrollLeft, viewpo
 </script>
 
 {#if v.candidates.length === 0}
-    <p class="cr-empty">{v.running ? 'Generating candidates…' : 'No candidates yet. Generate a set to compare them here.'}</p>
+    <p class="cr-empty">{v.running ? t('airbot.candidates.generating') : t('airbot.candidates.empty')}</p>
 {:else}
     <div class="cr-scroll" bind:this={scroller} bind:clientWidth={viewportWidth}
         onscroll={e => { scrollLeft = e.currentTarget.scrollLeft; }}>

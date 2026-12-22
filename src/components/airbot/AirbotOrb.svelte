@@ -1,4 +1,3 @@
-<!-- src/components/airbot/AirbotOrb.svelte -->
 <script module>
 const VERT = `#version 300 es
 in vec2 aPos;
@@ -355,6 +354,10 @@ let {
     impulses = 0,
     light = false,
     sleepAfter = 60,
+    // still: draw one frame and never subscribe to the rAF loop. For
+    // decorative placements (the home tutorial orb) where a continuous
+    // WebGL render at display refresh is pure heat with no payoff.
+    still = false,
 } = $props();
 
 const canvasPx = $derived(Math.round(size * 1.25));
@@ -423,7 +426,6 @@ function compile(type, src) {
     return sh;
 }
 
-// shape textures
 let starTex = null, chevTex = null;
 
 function uploadShape(tex, size, data) {
@@ -624,12 +626,34 @@ function frame(now) {
     else draw2d(pose);
 }
 
+function drawStill() {
+    if (!canvas || canvas.width === 0) return;
+    if (mode === 'gl' && !gl) return;
+    if (mode === '2d' && !ctx2d) return;
+    const face = faceFor(status);
+    const stillCur = {};
+    for (const k of Object.keys(SPRING)) stillCur[k] = face[k] ?? start[k] ?? 0;
+    time = 1.7;
+    pulse = 0;
+    actWait = 0;
+    const pose = composePose(stillCur, { blink: 0, beat: 0.5, gaze: { x: 0, y: 0 }, breath: 0, prev: null, dt: 0 });
+    if (mode === 'gl') drawGL(pose);
+    else draw2d(pose);
+}
+
 $effect(() => {
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(canvasPx * dpr);
     canvas.height = Math.round(canvasPx * dpr);
     canvas.dataset.dirty = '1';
+    if (still) queueMicrotask(() => drawStill());
+});
+
+$effect(() => {
+    status;
+    light;
+    if (still) drawStill();
 });
 
 onMount(() => {
@@ -637,6 +661,7 @@ onMount(() => {
         mode = '2d';
         ctx2d = canvas.getContext('2d');
     }
+    if (still) { drawStill(); return; }
     unsub = subscribeFrame(frame);
     window.addEventListener('pointermove', onPointerMove);
     for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(ev, noteInput, { passive: true });

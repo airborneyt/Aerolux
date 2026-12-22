@@ -1,4 +1,3 @@
-<!-- src/components/airbot/AirbotLoopPreview.svelte -->
 <script>
 import VirtualLP from '../shared/VirtualLP.svelte';
 import { subscribeFrame } from '../../lib/aerolux/frameTicker.js';
@@ -11,7 +10,6 @@ let el = $state(null);
 let visible = $state(false);
 let i = $state(0);
 
-// viewport culling
 $effect(() => {
     if (!el) return;
     if (typeof IntersectionObserver === 'undefined') { visible = true; return; }

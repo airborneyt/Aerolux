@@ -1,48 +1,75 @@
-// src/stores/aiRuntime.svelte.js
-// one place that knows the active AI provider and whether it can answer now
-// local readiness comes from the llama server; external readiness comes from a probe
 import { invoke } from '@tauri-apps/api/core';
 import { settingsStore } from '../../lib/aerolux/store.js';
 import { llamaServer } from '../llama-server.svelte.js';
 import { loadAiSettings, createAiProvider, localRuntimeRequired, validateExternal } from '../../lib/aerolux/airbot/aiProvider.js';
 import { createExternalTransport } from '../../lib/aerolux/airbot/externalTransport.js';
 import { listenEvent } from './airbotEvents.js';
+import { t } from '../locale.svelte.js';
 
 export const aiRuntime = $state({
     provider: 'local',
     external: { model: '', baseUrl: '' },
     probing: false,
+    connecting: false,
     reachable: false,
     toolCalling: false,
+    modelReady: false,
     error: '',
+    modelError: '',
 });
 
 let externalProvider = null;
+let externalProviderKey = null;
 
-export async function refreshAiRuntime() {
-    const settings = await loadAiSettings(settingsStore);
+function providerKey(settings) {
+    return `${settings.external.baseUrl.replace(/\/+$/, '')}|${settings.external.model}`;
+}
+
+export async function refreshAiRuntime({ settings: providedSettings = null, lightweight = false } = {}) {
+    const settings = providedSettings ?? await loadAiSettings(settingsStore);
     aiRuntime.provider = settings.provider;
     aiRuntime.external = { model: settings.external.model, baseUrl: settings.external.baseUrl };
     aiRuntime.reachable = false;
     aiRuntime.toolCalling = false;
     aiRuntime.error = '';
-    externalProvider = null;
+    aiRuntime.probing = false;
 
-    if (localRuntimeRequired(settings)) return;
+    if (localRuntimeRequired(settings)) {
+        externalProvider = null;
+        externalProviderKey = null;
+        return { settings, local: true, provider: null, probe: null, full: false };
+    }
 
     const check = validateExternal(settings.external);
-    if (!check.ok) { aiRuntime.error = check.errors.join(' '); return; }
+    if (!check.ok) {
+        externalProvider = null;
+        externalProviderKey = null;
+        aiRuntime.error = check.errors.join(' ');
+        return { settings, local: false, provider: null, probe: null, error: aiRuntime.error, full: false };
+    }
+
+    const key = providerKey(settings);
+    if (!externalProvider || externalProviderKey !== key) {
+        externalProvider = createAiProvider(settings, { transport: createExternalTransport(invoke, listenEvent) });
+        externalProviderKey = key;
+    }
 
     aiRuntime.probing = true;
     try {
-        const provider = createAiProvider(settings, { transport: createExternalTransport(invoke, listenEvent) });
-        const probe = await provider.probe();
+        const probe = await externalProvider.probe({ lightweight });
         aiRuntime.reachable = probe.reachable;
         aiRuntime.toolCalling = probe.toolCalling;
-        if (!probe.reachable) aiRuntime.error = 'Could not reach the external endpoint.';
-        externalProvider = provider;
+        if (!probe.reachable) {
+            aiRuntime.error = t('airbot.error.endpointUnreachable');
+            externalProvider = null;
+            externalProviderKey = null;
+        }
+        return { settings, local: false, provider: probe.reachable ? externalProvider : null, probe, error: aiRuntime.error, full: !lightweight };
     } catch {
-        aiRuntime.error = 'The connection check failed.';
+        aiRuntime.error = t('airbot.error.connectionCheckFailed');
+        externalProvider = null;
+        externalProviderKey = null;
+        return { settings, local: false, provider: null, probe: null, error: aiRuntime.error, full: false };
     } finally {
         aiRuntime.probing = false;
     }
@@ -56,10 +83,9 @@ export function runtimeBusy() {
     return aiRuntime.provider === 'external' ? aiRuntime.probing : llamaServer.busy;
 }
 
-// plain text completion for prompt-driven panels
 export async function externalGenerate(messages, { signal } = {}) {
     if (!externalProvider) await refreshAiRuntime();
-    if (!externalProvider) throw new Error(aiRuntime.error || 'The external endpoint is not ready.');
+    if (!externalProvider) throw new Error(aiRuntime.error || t('airbot.error.endpointNotReady'));
     const turn = await externalProvider.generateTurn({ messages, tools: null, signal, mode: 'plain' });
     return turn.text ?? '';
 }

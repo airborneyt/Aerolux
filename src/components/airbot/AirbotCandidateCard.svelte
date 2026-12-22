@@ -1,6 +1,6 @@
-<!-- src/components/airbot/AirbotCandidateCard.svelte -->
 <script>
 import AirbotLoopPreview from './AirbotLoopPreview.svelte';
+import { t } from '../../stores/locale.svelte.js';
 
 let { model, frames = [], onLoad, onDismiss, paused = false, compact = false } = $props();
 
@@ -15,28 +15,29 @@ function stripFrom(frame) {
 }
 
 const strip = $derived(stripFrom(frames[0]));
+const displayLabel = $derived(model.labelKey ? t(model.labelKey) : model.label);
 </script>
 
-<article class="cc" class:cc-compact={compact} aria-label="Candidate {model.label}">
+<article class="cc" class:cc-compact={compact} aria-label={t('airbot.candidate.ariaLabel', { label: displayLabel })}>
     <div class="cc-strip" style:background={strip ?? 'var(--color-surface-2)'}></div>
     <div class="cc-body">
         <header class="cc-head">
-            <span class="cc-name">{model.label}</span>
+            <span class="cc-name">{displayLabel}</span>
             <span class="cc-status tone-{model.status === 'ok' ? 'ok' : 'error'}">{model.statusText}</span>
         </header>
         <div class="cc-preview"><AirbotLoopPreview {frames} size={compact ? 96 : 132} {paused} /></div>
         {#if !compact}
-            <ul class="cc-diff" title={model.diffLines.join('\n')}>{#each model.diffLines as line}<li>{line}</li>{/each}</ul>
+            <ul class="cc-diff" title={model.diffEntries.map(e => e.key ? t(e.key, e.params) : e.text).join('\n')}>{#each model.diffEntries as entry}<li>{entry.key ? t(entry.key, entry.params) : entry.text}</li>{/each}</ul>
         {/if}
-        <p class="cc-meta">{model.litPercent}% lit{model.looksConstant ? ' · looks constant' : ''}</p>
+        <p class="cc-meta">{model.looksConstant ? t('airbot.candidate.litPercentConstant', { percent: model.litPercent }) : t('airbot.candidate.litPercent', { percent: model.litPercent })}</p>
         {#if !compact}
             {#if model.error}<p class="cc-issue">{model.error}</p>{/if}
             {#each model.issues as issue}<p class="cc-issue">{issue}</p>{/each}
-            {#if model.moreIssues}<p class="cc-issue">+{model.moreIssues} more</p>{/if}
+            {#if model.moreIssues}<p class="cc-issue">{t('airbot.candidate.moreIssues', { count: model.moreIssues })}</p>{/if}
         {/if}
         <div class="cc-actions">
-            <button class="cc-load" disabled={!model.canLoad} title={model.loadReason ?? ''} onclick={onLoad}>Load</button>
-            <button class="cc-dismiss" onclick={onDismiss}>Dismiss</button>
+            <button class="cc-load" disabled={!model.canLoad} title={model.loadReason ?? ''} onclick={onLoad}>{t('airbot.load')}</button>
+            <button class="cc-dismiss" onclick={onDismiss}>{t('airbot.dismiss')}</button>
         </div>
     </div>
 </article>

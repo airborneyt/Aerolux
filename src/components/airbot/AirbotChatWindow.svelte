@@ -1,17 +1,19 @@
-<!-- src/components/airbot/AirbotChatWindow.svelte -->
 <script>
 import { airbotView, airbot, airbotReady } from '../../stores/airbot/airbot.svelte.js';
 import { buildThread } from '../../lib/aerolux/airbot/threadModel.js';
 import { orbStatusFor } from '../../lib/aerolux/airbot/airbotOrbStatus.js';
 import { minimiseAirbotWindow } from '../../stores/airbot/airbotWindow.svelte.js';
-import { overrideWarning } from '../../lib/aerolux/airbot/airbotViewModel.js';
+import { overrideWarning, renderReasonKeys } from '../../lib/aerolux/airbot/airbotViewModel.js';
 import AirbotOrb from './AirbotOrb.svelte';
 import AirbotServerControls from './AirbotServerControls.svelte';
 import AirbotCandidateRow from './AirbotCandidateRow.svelte';
 import AirbotResultView from './AirbotResultView.svelte';
 import AirbotChangeSummary from './AirbotChangeSummary.svelte';
+import AirbotReferences from './AirbotReferences.svelte';
+import AirbotActionList from './AirbotActionList.svelte';
+import AirbotDocViewer from './AirbotDocViewer.svelte';
+import { t } from '../../stores/locale.svelte.js';
 
-// gated modes can be overridden here too
 function pickMode(o) {
     if (o.enabled) return airbot().setMode(o.effort);
     if (!o.canOverride) return;
@@ -23,12 +25,11 @@ function pickMode(o) {
 const v = $derived(airbotView.value);
 const ready = $derived(airbotReady());
 let goal = $state('');
-let sent = $state(null);
 let scroller = $state(null);
 let replayPaused = $state(false);
 let showChanges = $state(false);
 
-const thread = $derived(v ? buildThread(v, { goal: sent }) : []);
+const thread = $derived(v ? buildThread(v) : []);
 const orb = $derived(v ? orbStatusFor(v, { ready }) : 'offline');
 const stateTone = $derived(v?.running ? 'busy' : ready ? 'ok' : 'offline');
 
@@ -40,7 +41,6 @@ $effect(() => {
 function send() {
     const text = goal.trim();
     if (!text || v?.running || !ready) return;
-    sent = text;
     goal = '';
     airbot().start(text, {});
 }
@@ -60,16 +60,19 @@ function onKey(e) {
             <AirbotOrb status={orb} size={32} waiting={v.signal?.waiting ?? false} impulses={v.signal?.impulseCount ?? 0} />
             <div class="cw-title">
                 <strong>Airbot</strong>
-                <span class="cw-state"><span class="cw-state-dot tone-{stateTone}" aria-hidden="true"></span>{v.running ? 'Working…' : ready ? 'Ready' : 'Model offline'}</span>
+                <span class="cw-state"><span class="cw-state-dot tone-{stateTone}" aria-hidden="true"></span>{v.running ? t('airbot.chat.working') : ready ? t('airbot.chat.ready') : t('airbot.chat.modelOffline')}</span>
             </div>
-            <button class="al-icon-btn cw-icon" onclick={minimiseAirbotWindow} aria-label="Minimise to the orb" title="Minimise to the orb">–</button>
+            {#if (v.history?.length ?? 0) > 1 && !v.running}
+                <button class="cw-clear" onclick={() => airbot().clearHistory()} title={t('airbot.chat.clearHistory')}>{t('airbot.chat.clearHistory')}</button>
+            {/if}
+            <button class="al-icon-btn cw-icon" onclick={minimiseAirbotWindow} aria-label={t('airbot.minimiseToOrb')} title={t('airbot.minimiseToOrb')}>–</button>
         </div>
 
-        <div class="cw-modes" role="radiogroup" aria-label="Mode">
+        <div class="cw-modes" role="radiogroup" aria-label={t('airbot.modeAria')}>
             {#each v.effortOptions as o (o.effort)}
                 <button class="cw-mode {v.mode === o.effort ? 'on' : ''}" role="radio" aria-checked={v.mode === o.effort}
-                    disabled={!o.enabled && !o.canOverride} title={o.enabled ? o.label : o.reason}
-                    onclick={() => pickMode(o)}>{o.label}</button>
+                    disabled={!o.enabled && !o.canOverride} title={o.enabled ? (o.labelKey ? t(o.labelKey) : o.label) : (o.reasonKeys?.length ? renderReasonKeys(o.reasonKeys) : o.reason)}
+                    onclick={() => pickMode(o)}>{o.labelKey ? t(o.labelKey) : o.label}</button>
             {/each}
         </div>
 
@@ -79,27 +82,37 @@ function onKey(e) {
     <div class="cw-scroll" bind:this={scroller}>
         <div class="cw-thread">
             {#each thread as item, i (i)}
-                {#if item.kind === 'goal'}
+                {#if item.kind === 'goal' || item.kind === 'history-user'}
                     <div class="cw-msg me"><p>{item.text}</p></div>
+                {:else if item.kind === 'history-assistant'}
+                    <div class="cw-msg them">
+                        <p>{item.text}</p>
+                        {#if item.insufficient}<span class="cw-badge">{t('airbot.chat.notInDocs')}</span>{/if}
+                        {#if item.findings?.length}
+                            <ul class="cw-findings">{#each item.findings as f}<li>{f}</li>{/each}</ul>
+                        {/if}
+                        {#if item.references?.length}<AirbotReferences references={item.references} />{/if}
+                        {#if item.actions?.length}<AirbotActionList actions={item.actions} />{/if}
+                    </div>
                 {:else if item.kind === 'thinking'}
                     <details class="cw-think" open={item.live}>
-                        <summary>{item.live ? 'Thinking…' : 'Thought process'}</summary>
+                        <summary>{item.live ? t('airbot.chat.thinking') : t('airbot.chat.thoughtProcess')}</summary>
                         <pre>{item.text}</pre>
                     </details>
                 {:else if item.kind === 'step'}
                     <div class="cw-step tone-{item.tone}">
                         <span class="cw-dot" aria-hidden="true">●</span>
-                        <span class="cw-step-label">{item.label}</span>
+                        <span class="cw-step-label">{item.labelKey ? t(item.labelKey, item.labelParams) : item.label}</span>
                         {#if item.detail}<em>{item.detail}</em>{/if}
                         {#if item.text}<pre>{item.text}</pre>{/if}
                     </div>
                 {:else if item.kind === 'candidates'}
                     <section class="cw-card">
                         <header class="cw-card-head">
-                            <strong>{item.count} {item.count === 1 ? 'candidate' : 'candidates'}</strong>
+                            <strong>{t('airbot.chat.candidateCount', { count: item.count })}</strong>
                             <span class="cw-card-tools">
-                                <button class="cw-link" onclick={() => (showChanges = !showChanges)}>{showChanges ? 'Hide changes' : 'Show changes'}</button>
-                                <button class="cw-link" onclick={() => (replayPaused = !replayPaused)}>{replayPaused ? 'Play previews' : 'Pause previews'}</button>
+                                <button class="cw-link" onclick={() => (showChanges = !showChanges)}>{showChanges ? t('airbot.chat.hideChanges') : t('airbot.chat.showChanges')}</button>
+                                <button class="cw-link" onclick={() => (replayPaused = !replayPaused)}>{replayPaused ? t('airbot.chat.playPreviews') : t('airbot.chat.pausePreviews')}</button>
                             </span>
                         </header>
                         <AirbotCandidateRow paused={replayPaused} />
@@ -113,8 +126,8 @@ function onKey(e) {
             {/each}
             {#if !thread.length}
                 <div class="cw-empty">
-                    <h3>Start a conversation</h3>
-                    <p>Describe what you want Airbot to do, and its work will appear here.</p>
+                    <h3>{t('airbot.chat.emptyTitle')}</h3>
+                    <p>{t('airbot.chat.emptyBody')}</p>
                 </div>
             {/if}
         </div>
@@ -122,10 +135,11 @@ function onKey(e) {
 
     <form class="cw-composer" onsubmit={e => { e.preventDefault(); send(); }}>
         <textarea rows="2" bind:value={goal} onkeydown={onKey}
-            placeholder={v.running ? 'Airbot is working…' : ready ? 'Describe what you want' : 'Connect the model to start'}
+            placeholder={v.running ? t('airbot.chat.placeholderWorking') : ready ? t('airbot.chat.placeholderReady') : t('airbot.chat.placeholderOffline')}
             disabled={v.running || !ready}></textarea>
-        <button class="cw-send" disabled={!goal.trim() || v.running || !ready} aria-label="Send">↑</button>
+        <button class="cw-send" disabled={!goal.trim() || v.running || !ready} aria-label={t('airbot.chat.sendLabel')}>↑</button>
     </form>
+    <AirbotDocViewer />
 </div>
 {/if}
 
@@ -179,6 +193,12 @@ function onKey(e) {
 .cw-thread { box-sizing: border-box; width: 100%; max-width: 760px; margin: 0 auto; padding: 18px 16px 12px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .cw-msg.me { align-self: flex-end; max-width: 85%; min-width: 0; }
 .cw-msg.me p { margin: 0; padding: 9px 13px; border-radius: 15px 15px 4px 15px; background: var(--color-accent-subtle); border: 1px solid var(--color-accent-border); color: var(--color-accent-text); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.cw-msg.them { align-self: flex-start; max-width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 15px 15px 15px 4px; border: 1px solid var(--color-border); background: var(--color-surface-1); }
+.cw-msg.them p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.cw-badge { align-self: flex-start; padding: 2px 7px; border-radius: var(--radius-full); background: var(--color-warning-subtle, var(--color-surface-2)); color: var(--color-warning); font-size: 10px; font-weight: 600; }
+.cw-findings { margin: 0; padding-left: 17px; font-size: 11px; line-height: 1.5; color: var(--color-text-secondary); }
+.cw-clear { background: none; border: 0; padding: 0; color: var(--color-text-secondary); font: inherit; font-size: 10px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.cw-clear:hover { color: var(--color-text); }
 .cw-think { border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface-0); padding: 8px 12px; font-size: 11px; color: var(--color-text-secondary); min-width: 0; }
 .cw-think summary { cursor: pointer; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-text-secondary); }
 .cw-think pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 'Syne', monospace; color: var(--color-text-secondary); max-height: 240px; overflow: auto; }
@@ -214,7 +234,7 @@ function onKey(e) {
 .cw-send:hover:not(:disabled) { box-shadow: var(--glow-accent); }
 .cw-send:active:not(:disabled) { transform: scale(0.94); }
 .cw-send:disabled { opacity: 0.35; cursor: default; }
-.cw-icon:focus-visible, .cw-mode:focus-visible, .cw-link:focus-visible, .cw-send:focus-visible, .cw-composer textarea:focus-visible, .cw-think summary:focus-visible {
+.cw-icon:focus-visible, .cw-clear:focus-visible, .cw-mode:focus-visible, .cw-link:focus-visible, .cw-send:focus-visible, .cw-composer textarea:focus-visible, .cw-think summary:focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
 }

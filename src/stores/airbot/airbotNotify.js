@@ -1,8 +1,7 @@
-// src/stores/airbot/airbotNotify.js
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import { audio } from '../../lib/aerolux/audio/index.js';
+import { t } from '../locale.svelte.js';
 
-// sound per airbot event
 const AIRBOT_SOUNDS = {
     start: 'airbot_processing',
     success: 'airbot_success',
@@ -15,14 +14,13 @@ export function playAirbotSound(kind) {
     if (name) audio.sfx.play(name);
 }
 
-// skip this if the app is in focus
 export async function notifyAirbot(notice) {
     if (!notice) return;
     if (typeof document !== 'undefined' && document.hasFocus()) return;
     try {
         let granted = await isPermissionGranted();
         if (!granted) granted = (await requestPermission()) === 'granted';
-        if (granted) sendNotification({ title: `Airbot: ${notice.title}`, body: notice.body });
+        if (granted) sendNotification({ title: t('toasts.airbot.notificationTitle', { title: notice.title }), body: notice.body });
     } catch (err) {
         console.warn('Airbot notification not sent:', err);
     }

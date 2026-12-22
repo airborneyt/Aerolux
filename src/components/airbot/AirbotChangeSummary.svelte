@@ -1,5 +1,5 @@
-<!-- src/components/airbot/AirbotChangeSummary.svelte -->
 <script>
+import { t } from '../../stores/locale.svelte.js';
 let { summaries = [] } = $props();
 let picked = $state(null);
 let showAll = $state(false);
@@ -7,24 +7,24 @@ const current = $derived(summaries.find(s => s.variationId === picked) ?? summar
 </script>
 
 {#if !summaries.length}
-    <p class="cs-empty">Generate candidates to see what each one changes.</p>
+    <p class="cs-empty">{t('airbot.summary.emptyGenerate')}</p>
 {:else if current}
-    <div class="cs-tabs" role="tablist" aria-label="Candidate changes">
+    <div class="cs-tabs" role="tablist" aria-label={t('airbot.summary.candidateChangesAria')}>
         {#each summaries as s (s.variationId)}
             <button class="cs-tab {current.variationId === s.variationId ? 'on' : ''}" role="tab"
                 aria-selected={current.variationId === s.variationId}
-                onclick={() => (picked = s.variationId)}>{s.label}</button>
+                onclick={() => (picked = s.variationId)}>{s.labelKey ? t(s.labelKey) : s.label}</button>
         {/each}
     </div>
 
-    <h5 class="cs-h">Graph changes</h5>
+    <h5 class="cs-h">{t('airbot.summary.graphChanges')}</h5>
     {#if current.lines.length}
-        <ul class="cs-list">{#each current.lines as line}<li>{line}</li>{/each}</ul>
+        <ul class="cs-list">{#each current.lines as line}<li>{line.key ? t(line.key, line.params) : line.text ?? line}</li>{/each}</ul>
     {:else}
-        <p class="cs-empty">No graph changes.</p>
+        <p class="cs-empty">{t('airbot.summary.noGraphChanges')}</p>
     {/if}
 
-    <h5 class="cs-h">Parameters changed</h5>
+    <h5 class="cs-h">{t('airbot.summary.parametersChanged')}</h5>
     {#if current.paramRows.length}
         <div class="cs-rows">
             {#each current.paramRows as r}
@@ -36,10 +36,10 @@ const current = $derived(summaries.find(s => s.variationId === picked) ?? summar
             {/each}
         </div>
     {:else}
-        <p class="cs-empty">No parameters changed.</p>
+        <p class="cs-empty">{t('airbot.summary.noParametersChanged')}</p>
     {/if}
 
-    <button class="cs-link" onclick={() => (showAll = !showAll)}>{showAll ? 'Hide' : 'Show'} every node's parameters</button>
+    <button class="cs-link" onclick={() => (showAll = !showAll)}>{showAll ? t('airbot.summary.hideEveryNode') : t('airbot.summary.showEveryNode')}</button>
     {#if showAll}
         {#each current.nodes as node}
             <div class="cs-block">

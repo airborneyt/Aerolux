@@ -1,4 +1,3 @@
-<!-- src/components/airbot/AirbotWindow.svelte -->
 <script>
 import AirbotChatWindow from './AirbotChatWindow.svelte';
 import AirbotOrb from './AirbotOrb.svelte';
@@ -6,6 +5,7 @@ import { airbotView, airbotReady } from '../../stores/airbot/airbot.svelte.js';
 import { windowMode, restoreAirbotWindow, fitMinimisedWindow, dragAirbotWindow } from '../../stores/airbot/airbotWindow.svelte.js';
 import { orbStatusFor } from '../../lib/aerolux/airbot/airbotOrbStatus.js';
 import { pillHeadline } from '../../lib/aerolux/airbot/airbotViewModel.js';
+import { t } from '../../stores/locale.svelte.js';
 
 const v = $derived(airbotView.value);
 const ready = $derived(airbotReady());
@@ -45,7 +45,7 @@ $effect(() => {
             <div class="fp-pill" bind:this={pillEl}>
                 <AirbotOrb status={orb} size={56} {waiting} {impulses} light={isLight} />
                 <span class="fp-text"><strong>Airbot</strong><span class="fp-state">· {headline}</span></span>
-                <button class="fp-chevron" onclick={restoreAirbotWindow} aria-label="Restore Airbot" title="Restore Airbot">▲</button>
+                <button class="fp-chevron" onclick={restoreAirbotWindow} aria-label={t('airbot.restoreAirbot')} title={t('airbot.restoreAirbot')}>▲</button>
             </div>
         </div>
     {:else}
@@ -95,7 +95,6 @@ $effect(() => {
 }
 .fp-chevron:hover { background: var(--color-surface-2); color: var(--color-text); }
 .fp-chevron:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-/* The detached window must paint nothing behind the pill, so every page-level background is cleared. */
 :global(html.airbot-window),
 :global(html.airbot-window body),
 :global(html.airbot-window #app) {

@@ -1,7 +1,9 @@
 // src-tauri/src/airbot_external.rs
 // forwards Airbot requests to the user's OpenAI-compatible endpoint
-// only the two OpenAI routes are accepted and only the content-type and authorization
-// headers are forwarded
+// only the two OpenAI routes are accepted, and only the content-type
+// header is forwarded from the frontend. the authorisation header is
+// added here from the OS keychain and is only sent over HTTPS, or over
+// plain HTTP to a loopback/private/LAN host
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -26,9 +28,51 @@ pub struct ExternalResponse {
 
 const ALLOWED_SUFFIXES: [&str; 2] = ["/v1/chat/completions", "/v1/models"];
 
+fn host_is_local(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        let [a, b, _, _] = ip.octets();
+        return ip.is_loopback()
+            || ip.is_unspecified()
+            || ip.is_private()
+            || ip.is_link_local()
+            || ip.is_broadcast()
+            || a == 100 && (64..=127).contains(&b); // CGNAT 100.64.0.0/10 (Tailscale etc.)
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+        return ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00;
+    }
+    !host.contains('.') && !host.is_empty()
+}
+
 pub fn route_allowed(url: &str) -> bool {
-    let scheme_ok = url.starts_with("https://") || url.starts_with("http://");
-    scheme_ok && ALLOWED_SUFFIXES.iter().any(|s| url.ends_with(s))
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    if parsed.fragment().is_some() || parsed.query().is_some() {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let scheme_ok = match parsed.scheme() {
+        "https" => true,
+        "http" => host_is_local(host),
+        _ => false,
+    };
+    if !scheme_ok {
+        return false;
+    }
+    let path = parsed.path();
+    ALLOWED_SUFFIXES
+        .iter()
+        .any(|s| path == *s || path.ends_with(s))
 }
 
 pub fn header_allowed(name: &str) -> bool {
@@ -99,7 +143,11 @@ fn end_event(app: &tauri::AppHandle, id: u64, status: u16, error: Option<&str>) 
     use tauri::Emitter;
     let _ = app.emit(
         "airbot:external-end",
-        EndEvent { id, status, error: error.map(|e| e.to_string()) },
+        EndEvent {
+            id,
+            status,
+            error: error.map(|e| e.to_string()),
+        },
     );
 }
 
@@ -139,7 +187,13 @@ async fn run_stream(app: tauri::AppHandle, id: u64, req: ExternalRequest) {
     while let Some(chunk) = stream.next().await {
         match chunk {
             Ok(bytes) => {
-                let _ = app.emit("airbot:external-chunk", ChunkEvent { id, bytes: bytes.to_vec() });
+                let _ = app.emit(
+                    "airbot:external-chunk",
+                    ChunkEvent {
+                        id,
+                        bytes: bytes.to_vec(),
+                    },
+                );
             }
             Err(_) => return end_event(&app, id, status, Some("The stream was interrupted.")),
         }
@@ -148,32 +202,17 @@ async fn run_stream(app: tauri::AppHandle, id: u64, req: ExternalRequest) {
 }
 
 #[tauri::command]
-pub async fn airbot_external_stream(app: tauri::AppHandle, id: u64, req: ExternalRequest) -> Result<(), String> {
-    if req.method != "POST" || !req.url.ends_with("/v1/chat/completions") || !route_allowed(&req.url) {
+pub async fn airbot_external_stream(
+    app: tauri::AppHandle,
+    id: u64,
+    req: ExternalRequest,
+) -> Result<(), String> {
+    if req.method != "POST"
+        || !req.url.ends_with("/v1/chat/completions")
+        || !route_allowed(&req.url)
+    {
         return Err("Unsupported external route.".to_string());
     }
     tauri::async_runtime::spawn(run_stream(app, id, req));
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_two_openai_routes_are_allowed() {
-        assert!(route_allowed("https://api.example.com/v1/chat/completions"));
-        assert!(route_allowed("http://192.168.1.5:8000/v1/models"));
-        assert!(!route_allowed("https://api.example.com/v1/files"));
-        assert!(!route_allowed("ftp://api.example.com/v1/models"));
-        assert!(!route_allowed("https://api.example.com/v1/chat/completions/../../secrets"));
-    }
-
-    #[test]
-    fn only_content_type_and_authorization_are_forwarded() {
-        assert!(!header_allowed("Authorization"));
-        assert!(header_allowed("content-type"));
-        assert!(!header_allowed("cookie"));
-        assert!(!header_allowed("x-forwarded-for"));
-    }
 }

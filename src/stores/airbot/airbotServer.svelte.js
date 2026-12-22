@@ -1,14 +1,12 @@
-// src/stores/airbotServer.svelte.js
-// home for server set up, start, stop and deletion (local airbot server and model)
-// rust broadcasts server events to every window to stay in sync
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { llamaServer, initLlamaServerStore } from '../llama-server.svelte.js';
-import { resetAirbotModel } from './airbot.svelte.js';
+import { syncAirbotModel } from './airbot.svelte.js';
 import { showToast } from '../../lib/aerolux/toast.js';
+import { t } from '../locale.svelte.js';
 
 export const airbotServer = $state({
-    step: null, // 'engine' | 'model' while a download runs
+    step: null, 
     progress: { binary: 0, model: 0, mmproj: 0 },
     paths: null,
     installed: false,
@@ -26,21 +24,20 @@ export async function refreshAirbotInstall() {
     return airbotServer.installed;
 }
 
-async function runStep(step, fn, failMsg) {
+async function runStep(step, fn, failKey) {
     airbotServer.step = step;
     airbotServer.progress = { binary: 0, model: 0, mmproj: 0 };
     try {
         await fn();
         return true;
     } catch (e) {
-        showToast(`${failMsg}: ${e}`, 'error', 6000);
+        showToast(t(failKey, { error: e }), 'error', 6000);
         return false;
     } finally {
         airbotServer.step = null;
     }
 }
 
-// download whatever is missing
 async function ensureInstalled() {
     await refreshAirbotInstall();
     if (airbotServer.installed) return true;
@@ -48,19 +45,19 @@ async function ensureInstalled() {
     if (!airbotServer.paths?.binary_path) {
         const hardware = await invoke('get_hardware_info').catch(() => null);
         if (!hardware?.acceleration_available) {
-            showToast('Hardware acceleration is required for Airbot.', 'error', 5000);
+            showToast(t('toasts.airbot.hardwareRequired'), 'error', 5000);
             return false;
         }
-        if (!(await runStep('engine', () => invoke('download_llama_binary'), 'Engine download failed'))) return false;
+        if (!(await runStep('engine', () => invoke('download_llama_binary'), 'toasts.airbot.engineDownloadFailed'))) return false;
     }
     if (!airbotServer.paths?.model_path) {
-        if (!(await runStep('model', () => invoke('download_llama_model'), 'Model download failed'))) return false;
+        if (!(await runStep('model', () => invoke('download_llama_model'), 'toasts.airbot.modelDownloadFailed'))) return false;
     }
     return refreshAirbotInstall();
 }
 
 export async function setupAirbotModel() {
-    if (await ensureInstalled()) showToast('Airbot model is set up', 'success', 2500);
+    if (await ensureInstalled()) showToast(t('toasts.airbot.modelSetUp'), 'success', 2500);
 }
 
 export async function startAirbotServer() {
@@ -76,7 +73,7 @@ export async function startAirbotServer() {
             reasoningBudget: 0,
         });
     } catch (e) {
-        showToast(`Failed to start Airbot: ${e}`, 'error', 6000);
+        showToast(t('toasts.airbot.failedToStart', { error: e }), 'error', 6000);
     }
 }
 
@@ -84,7 +81,7 @@ export async function stopAirbotServer() {
     try {
         await invoke('llama_stop_server');
     } catch (e) {
-        showToast(`Failed to stop Airbot: ${e}`, 'error', 4000);
+        showToast(t('toasts.airbot.failedToStop', { error: e }), 'error', 4000);
     }
 }
 
@@ -92,15 +89,14 @@ export async function deleteAirbotModel() {
     try {
         await invoke('delete_llama_model');
         await refreshAirbotInstall();
-        showToast('Airbot model deleted', 'info', 2500);
+        showToast(t('toasts.airbot.modelDeleted'), 'info', 2500);
     } catch (e) {
-        showToast(`Could not delete the model: ${e}`, 'error', 6000);
+        showToast(t('toasts.airbot.deleteFailed', { error: e }), 'error', 6000);
     }
 }
 
 let started = false;
 
-// safe to call everywhere, only the first call sets up listeners
 export async function initAirbotServer() {
     if (started) return;
     started = true;
@@ -108,6 +104,13 @@ export async function initAirbotServer() {
     await listen('llama:download-progress', ({ payload }) => {
         if (payload.target in airbotServer.progress) airbotServer.progress[payload.target] = payload.percent;
     });
-    await listen('llama:server-stopped', () => { resetAirbotModel().catch(() => {}); });
+    const onServerChange = () => { syncAirbotModel({ force: true, quiet: true }).catch(() => {}); };
+    for (const event of [
+        'llama:server-ready', 'llama:server-failed', 'llama:server-crashed',
+        'llama:server-starting', 'llama:server-stopped',
+    ]) {
+        await listen(event, onServerChange);
+    }
     await refreshAirbotInstall();
+    onServerChange();
 }

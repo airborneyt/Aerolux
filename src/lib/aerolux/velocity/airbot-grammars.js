@@ -1,24 +1,6 @@
-// ════════════════════════════════════════════════════════════════════
-// lib/aerolux/airbot-grammars.js
-//
-// GBNF grammar strings for llama.cpp grammar-constrained decoding.
-//
-// When a grammar is passed to llama_generate, the model physically
-// cannot produce output that doesn't match the schema — eliminating
-// the entire class of JSON parse failures that require the fallback
-// cleanup logic in the panels.
-//
+// GBNF grammars are self-contained (no imports), so shared rules are inlined into each grammar.
+// Passing a grammar to llama.cpp constrains output to the schema, so no JSON fallback cleanup is needed.
 // Reference: https://github.com/ggerganov/llama.cpp/blob/master/grammars/README.md
-//
-// Three grammars are exported:
-//   GENERATIVE_GRAMMAR     — used by AirbotPanel (new gradient from description)
-//   AGENTIC_GRAMMAR        — used by AirbotAgenticPanel single mode
-//   AGENTIC_BATCH_GRAMMAR  — used by AirbotAgenticPanel batch mode
-// ════════════════════════════════════════════════════════════════════
-
-// ── Shared terminal rules ─────────────────────────────────────────
-// Inlined into each grammar string rather than referenced, because
-// GBNF grammars are self-contained — there is no import mechanism.
 
 const _PRIMITIVES = `
 ws      ::= [ \\t\\n]*
@@ -42,19 +24,6 @@ palette-idx ::= "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
               | "12" [0-7]
 `;
 
-// ── Generative grammar ────────────────────────────────────────────
-// AirbotPanel: model describes a brand-new gradient as RGB stops.
-//
-// Expected shape:
-// {
-//   "name": "...",
-//   "description": "...",
-//   "stops": [{"pos": 0.0, "r": 0, "g": 0, "b": 0}, ...],
-//   "length": 16,
-//   "algorithm": "lab",
-//   "hslDir": "shortest",
-//   "easing": "linear"
-// }
 
 export const GENERATIVE_GRAMMAR = `
 root ::= "{" ws
@@ -78,15 +47,6 @@ gen-stop  ::= "{" ws
 ${_PRIMITIVES}
 `.trim();
 
-// ── Agentic grammar — single mode ─────────────────────────────────
-// AirbotAgenticPanel: model outputs a list of editor actions to apply
-// to the current gradient, plus a plain-text explanation.
-//
-// Expected shape:
-// {
-//   "actions": [...],
-//   "explanation": "..."
-// }
 
 export const AGENTIC_GRAMMAR = `
 root ::= "{" ws
@@ -148,15 +108,6 @@ action-clear-tint ::= "{" ws
 ${_PRIMITIVES}
 `.trim();
 
-// ── Agentic batch grammar ─────────────────────────────────────────
-// AirbotAgenticPanel batch mode: model outputs N named variations,
-// each with its own action list.
-//
-// Expected shape:
-// {
-//   "variations": [{"name": "...", "actions": [...]}, ...],
-//   "explanation": "..."
-// }
 
 export const AGENTIC_BATCH_GRAMMAR = `
 root ::= "{" ws

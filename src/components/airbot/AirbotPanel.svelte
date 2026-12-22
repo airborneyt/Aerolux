@@ -1,8 +1,9 @@
-<!-- src/components/airbot/AirbotPanel.svelte -->
 <script>
 import { onMount } from 'svelte';
-import { airbotView, airbot, airbotReady, connectLocal, measureSpeed, autoConnectExternal } from '../../stores/airbot/airbot.svelte.js';
-import { statusPill, primaryAction, clampPanelHeight, clampLimit, overrideWarning, clampPillPosition } from '../../lib/aerolux/airbot/airbotViewModel.js';
+import { airbotView, airbot, airbotReady, measureSpeed, refreshAirbotRuntime } from '../../stores/airbot/airbot.svelte.js';
+import { initAirbotServer } from '../../stores/airbot/airbotServer.svelte.js';
+import { statusPill, pillHeadline, primaryAction, renderReasonKeys, clampPanelHeight, clampLimit, overrideWarning, clampPillPosition } from '../../lib/aerolux/airbot/airbotViewModel.js';
+import { t } from '../../stores/locale.svelte.js';
 import { hasResultFor } from '../../lib/aerolux/airbot/layoutPlan.js';
 import { orbStatusFor } from '../../lib/aerolux/airbot/airbotOrbStatus.js';
 import { currentInstances } from '../../stores/kinetic.svelte.js';
@@ -10,15 +11,15 @@ import AirbotOrb from './AirbotOrb.svelte';
 import AirbotServerControls from './AirbotServerControls.svelte';
 import { detachAirbot, redockAirbot, closeAirbotWindow, airbotWindow, dismissAwayBar } from '../../stores/airbot/airbotWindow.svelte.js';
 import AirbotSplitView from './AirbotSplitView.svelte';
+import AirbotDocViewer from './AirbotDocViewer.svelte';
 
 let { mode = 'dock' } = $props();
 
-const TERMINATIONS = { maxTurns: 'Turn limit reached', noProgress: 'No progress', budget: 'Budget used up', unresolved: 'Could not finish' };
-const PLACEHOLDERS = {
-    advise: 'Ask about this graph',
-    ideate: 'Describe the look to explore',
-    fix: 'Describe a problem, or leave blank to check the graph',
-    autonomous: 'Describe the goal for the graph',
+const PLACEHOLDER_KEYS = {
+    advise: 'airbot.placeholder.advise',
+    ideate: 'airbot.placeholder.ideate',
+    fix: 'airbot.placeholder.fix',
+    autonomous: 'airbot.placeholder.autonomous',
 };
 
 let goal = $state('');
@@ -77,8 +78,8 @@ const gatedOptions = $derived(v?.effortOptions?.filter(o => !o.enabled && o.canO
 
 const effortHint = $derived.by(() => {
     if (!gatedOptions.length) return null;
-    if (!airbotReady()) return 'Fix checks this machine when the Airbot model connects.';
-    return gatedOptions.map(o => `${o.label}: ${o.reason}`).join(' ');
+    if (!airbotReady()) return t('airbot.hint.fixChecksWhenConnected');
+    return gatedOptions.map(o => t('airbot.hint.gatedReason', { label: o.labelKey ? t(o.labelKey) : o.label, reason: o.reasonKeys?.length ? renderReasonKeys(o.reasonKeys) : o.reason })).join(' ');
 });
 
 function onOverride(o, e) {
@@ -103,7 +104,7 @@ const pill = $derived(v ? statusPill(v) : null);
 const action = $derived(v ? primaryAction(v.mode, v) : null);
 const orb = $derived(v ? orbStatusFor(v, { ready }) : 'offline');
 const orbShown = $derived(orb === 'idle' && doneFlash ? 'done' : orb);
-const headline = $derived(!pill ? '' : v.runStatus === 'stopped' ? (TERMINATIONS[v.termination] ?? 'Stopped') : pill.text);
+const headline = $derived(v ? pillHeadline(v) : '');
 const waiting = $derived(v?.signal?.waiting ?? false);
 const impulses = $derived(v?.signal?.impulseCount ?? 0);
 
@@ -127,7 +128,8 @@ $effect(() => {
 });
 
 onMount(() => {
-    autoConnectExternal();
+    initAirbotServer();
+    refreshAirbotRuntime({ recheck: false });
     const sync = () => { isLight = document.body.classList.contains('light'); };
     sync();
     const observer = new MutationObserver(sync);
@@ -138,7 +140,16 @@ onMount(() => {
 async function run() {
     if (action.kind === 'stop') { airbot().stop(); return; }
     if (!airbotReady() && mode === 'dock') {
-        try { await connectLocal(); } catch (e) { airbot().note(e.message); return; }
+        try {
+            const result = await refreshAirbotRuntime({ recheck: true });
+            if (!airbotReady()) {
+                airbot().note(result?.error ?? t('airbot.error.startModelFromPanel'));
+                return;
+            }
+        } catch (e) {
+            airbot().note(e.message);
+            return;
+        }
     }
     const budgetLimits = Object.fromEntries(Object.keys(limits).map(k => [k, clampLimit(k, limits[k]) ?? clampLimit(k, 1)]));
     airbot().start(goal, { count, budgetLimits, branching: explore });
@@ -162,9 +173,9 @@ function nudgeHeight(e) {
 
 {#if v?.open && boundExists && mode === 'dock' && airbotWindow.detached && !airbotWindow.barHidden}
     <div class="ap-away" role="status">
-        <span>Airbot is in its own window</span>
-        <button class="ap-link" onclick={redockAirbot}>Re-dock</button>
-        <button class="ap-away-x" onclick={dismissAwayBar} aria-label="Dismiss">✕</button>
+        <span>{t('airbot.awayInOwnWindow')}</span>
+        <button class="ap-link" onclick={redockAirbot}>{t('airbot.redock')}</button>
+        <button class="ap-away-x" onclick={dismissAwayBar} aria-label={t('airbot.dismiss')}>✕</button>
     </div>
 {/if}
 {#if v?.open && boundExists && (mode === 'window' || !airbotWindow.detached)}
@@ -172,7 +183,7 @@ function nudgeHeight(e) {
     style={mode === 'window' ? '' : v.collapsed ? (pillPos ? `position:fixed;left:${pillPos.x}px;top:${pillPos.y}px;bottom:auto;right:auto` : '') : `height:${height}px`}
     onpointerdown={v.collapsed && mode === 'dock' ? startPillDrag : undefined} aria-label="Airbot">
     {#if v.collapsed && mode === 'dock'}
-        <button class="ap-pill" onclick={expandPill} aria-label="Expand Airbot">
+        <button class="ap-pill" onclick={expandPill} aria-label={t('airbot.expandAirbot')}>
             <AirbotOrb status={orbShown} size={56} {waiting} {impulses} light={isLight} />
             <span class="ap-pill-text"><strong>Airbot</strong><span class="ap-pill-state">· {headline}</span></span>
             <span class="ap-chevron" aria-hidden="true">▲</span>
@@ -190,19 +201,19 @@ function nudgeHeight(e) {
                 </div>
             </div>
 
-            <div class="ap-modes" role="radiogroup" aria-label="Effort">
+            <div class="ap-modes" role="radiogroup" aria-label={t('airbot.effortAria')}>
                 {#each v.effortOptions as o (o.effort)}
                     <button class="ap-mode" class:on={v.mode === o.effort} role="radio" aria-checked={v.mode === o.effort}
-                        disabled={!o.enabled} title={o.reason ?? o.label} onclick={() => airbot().setMode(o.effort)}>{o.label}</button>
+                        disabled={!o.enabled} title={o.reasonKeys?.length ? renderReasonKeys(o.reasonKeys) : (o.reason ?? (o.labelKey ? t(o.labelKey) : o.label))} onclick={() => airbot().setMode(o.effort)}>{o.labelKey ? t(o.labelKey) : o.label}</button>
                 {/each}
             </div>
 
             <div class="ap-head-actions">
                 {#if mode === 'dock'}
-                    <button class="al-icon-btn ap-icon" onclick={detachAirbot} aria-label="Open in its own window" title="Open in its own window">⧉</button>
-                    <button class="al-icon-btn ap-icon" onclick={() => airbot().setCollapsed(true)} aria-label="Collapse" title="Collapse">▼</button>
+                    <button class="al-icon-btn ap-icon" onclick={detachAirbot} aria-label={t('airbot.openOwnWindow')} title={t('airbot.openOwnWindow')}>⧉</button>
+                    <button class="al-icon-btn ap-icon" onclick={() => airbot().setCollapsed(true)} aria-label={t('airbot.collapse')} title={t('airbot.collapse')}>▼</button>
                 {/if}
-                <button class="al-icon-btn ap-icon" onclick={mode === 'window' ? closeAirbotWindow : () => airbot().close()} aria-label={mode === 'window' ? 'Close window' : 'Close'} title={mode === 'window' ? 'Close window' : 'Close'}>✕</button>
+                <button class="al-icon-btn ap-icon" onclick={mode === 'window' ? closeAirbotWindow : () => airbot().close()} aria-label={mode === 'window' ? t('airbot.closeWindow') : t('common.close')} title={mode === 'window' ? t('airbot.closeWindow') : t('common.close')}>✕</button>
             </div>
         </header>
 
@@ -211,11 +222,11 @@ function nudgeHeight(e) {
 
             <div class="ap-compose">
                 <div class="ap-prompt">
-                    <input class="ap-input" bind:value={goal} placeholder={PLACEHOLDERS[v.mode]} aria-label="Goal" />
+                    <input class="ap-input" bind:value={goal} placeholder={t(PLACEHOLDER_KEYS[v.mode])} aria-label={t('airbot.goalLabel')} />
                     {#if v.mode === 'ideate'}
                         <label class="ap-count-field">
-                            <span class="ap-count-label">Candidates</span>
-                            <input class="ap-count" type="number" min="1" max="8" bind:value={count} aria-label="Number of candidates" />
+                            <span class="ap-count-label">{t('airbot.candidates')}</span>
+                            <input class="ap-count" type="number" min="1" max="8" bind:value={count} aria-label={t('airbot.candidatesCountLabel')} />
                         </label>
                     {/if}
                     <button class="ap-go {action.kind === 'stop' ? 'stop' : ''}" disabled={!action.enabled} onclick={run}>{action.label}</button>
@@ -223,30 +234,30 @@ function nudgeHeight(e) {
 
                 {#if v.mode === 'autonomous'}
                     <div class="ap-limits">
-                        <label class="ap-limit"><span>Turns</span><input class="al-num-input ap-num" type="number" min="1" max="24" bind:value={limits.maxTurns} aria-label="Maximum turns" /></label>
-                        <label class="ap-limit"><span>Branches</span><input class="al-num-input ap-num" type="number" min="1" max="3" bind:value={limits.maxBranchesPerFork} aria-label="Maximum branches per fork" /></label>
-                        <label class="ap-limit"><span>Evaluations</span><input class="al-num-input ap-num" type="number" min="1" max="48" bind:value={limits.maxTotalEvaluations} aria-label="Maximum total evaluations" /></label>
-                        <label class="al-checkbox-label ap-check"><input type="checkbox" bind:checked={explore} /> Explore alternatives</label>
-                        <button class="ap-link" onclick={() => (showAdvanced = !showAdvanced)}>{showAdvanced ? 'Hide advanced' : 'Advanced'}</button>
+                        <label class="ap-limit"><span>{t('airbot.limit.turns')}</span><input class="al-num-input ap-num" type="number" min="1" max="24" bind:value={limits.maxTurns} aria-label={t('airbot.limit.maxTurns')} /></label>
+                        <label class="ap-limit"><span>{t('airbot.limit.branches')}</span><input class="al-num-input ap-num" type="number" min="1" max="3" bind:value={limits.maxBranchesPerFork} aria-label={t('airbot.limit.maxBranches')} /></label>
+                        <label class="ap-limit"><span>{t('airbot.limit.evaluations')}</span><input class="al-num-input ap-num" type="number" min="1" max="48" bind:value={limits.maxTotalEvaluations} aria-label={t('airbot.limit.maxEvaluations')} /></label>
+                        <label class="al-checkbox-label ap-check"><input type="checkbox" bind:checked={explore} /> {t('airbot.exploreAlternatives')}</label>
+                        <button class="ap-link" onclick={() => (showAdvanced = !showAdvanced)}>{showAdvanced ? t('airbot.hideAdvanced') : t('airbot.advanced')}</button>
                         {#if showAdvanced}
-                            <label class="ap-limit"><span>No-progress patience</span><input class="al-num-input ap-num" type="number" min="1" max="5" bind:value={limits.noProgressPatience} aria-label="No-progress patience" /></label>
+                            <label class="ap-limit"><span>{t('airbot.limit.noProgressPatience')}</span><input class="al-num-input ap-num" type="number" min="1" max="5" bind:value={limits.noProgressPatience} aria-label={t('airbot.limit.noProgressPatience')} /></label>
                         {/if}
                     </div>
                 {/if}
 
                 {#if v.message || effortHint || v.warning}
                     <div class="ap-notices">
-                        {#if v.message}<p class="ap-msg" role="status">{v.message}</p>{/if}
+                        {#if v.message}<p class="ap-msg" role="status">{v.messageReasonKeys?.length ? renderReasonKeys(v.messageReasonKeys) : v.messageKey ? t(v.messageKey, v.messageParams ?? undefined) : v.message}</p>{/if}
                         {#if effortHint}
                             <p class="ap-hint">
                                 <span>{effortHint}</span>
-                                {#if airbotReady() && mode === 'dock'}<button class="ap-link" onclick={speedCheck}>Check speed</button>{/if}
+                                {#if airbotReady() && mode === 'dock'}<button class="ap-link" onclick={speedCheck}>{t('airbot.checkSpeed')}</button>{/if}
                                 {#each gatedOptions as o (o.effort)}
-                                    <label class="ap-override"><input type="checkbox" onchange={e => onOverride(o, e)} /> Override</label>
+                                    <label class="ap-override"><input type="checkbox" onchange={e => onOverride(o, e)} /> {t('airbot.overrideLabel')}</label>
                                 {/each}
                             </p>
                         {/if}
-                        {#if v.warning}<p class="ap-warn">{v.warning}</p>{/if}
+                        {#if v.warning}<p class="ap-warn">{v.warningKey ? t(v.warningKey, v.warningParams?.effortKey ? { effort: t(v.warningParams.effortKey) } : v.warningParams ?? undefined) : v.warning}</p>{/if}
                     </div>
                 {/if}
             </div>
@@ -255,12 +266,13 @@ function nudgeHeight(e) {
         </div>
 
         {#if mode === 'dock'}
-            <div class="ap-resize" role="separator" aria-orientation="horizontal" aria-label="Resize Airbot panel"
+            <div class="ap-resize" role="separator" aria-orientation="horizontal" aria-label={t('airbot.resizePanel')}
                 aria-valuenow={height} aria-valuemin={160} aria-valuemax={520} tabindex="0"
                 onpointerdown={startResize} onkeydown={nudgeHeight}><span></span></div>
         {/if}
     {/if}
 </section>
+<AirbotDocViewer />
 {/if}
 
 <style>
@@ -326,7 +338,6 @@ function nudgeHeight(e) {
 .ap-away-x:hover { background: var(--color-surface-2); color: var(--color-text); }
 :global(body.no-transparency) .ap-dock { background: var(--color-bg-solid); backdrop-filter: none; -webkit-backdrop-filter: none; }
 
-/* collapsed pill */
 .ap-pill {
     display: flex;
     align-items: center;
@@ -352,7 +363,6 @@ function nudgeHeight(e) {
 }
 .ap-pill:hover .ap-chevron { background: var(--color-surface-2); color: var(--color-text); }
 
-/* header */
 .ap-head {
     flex: none;
     display: flex;
@@ -411,7 +421,6 @@ function nudgeHeight(e) {
 .ap-head-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .ap-icon { font-size: 12px; line-height: 1; }
 
-/* body */
 .ap-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
 .ap-compose { flex: none; display: flex; flex-direction: column; gap: 8px; }
 
@@ -516,7 +525,6 @@ function nudgeHeight(e) {
     outline-offset: 2px;
 }
 
-/* resize grip */
 .ap-resize {
     position: absolute;
     left: 0; right: 0; top: 0;

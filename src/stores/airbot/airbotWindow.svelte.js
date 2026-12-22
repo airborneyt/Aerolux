@@ -1,9 +1,8 @@
-// src/stores/airbot/airbotWindow.svelte.js
 import { emit, listen } from '@tauri-apps/api/event';
 import { WebviewWindow, getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { LogicalSize } from '@tauri-apps/api/dpi';
 import { createHostBridge, createRemoteController } from '../../lib/aerolux/airbot/bridgeProtocol.js';
-import { airbot, airbotReady, airbotView, attachRemote } from './airbot.svelte.js';
+import { airbot, airbotHostSnapshot, airbotReady, airbotView, attachRemote, applyAirbotRuntimeSnapshot } from './airbot.svelte.js';
 
 const LABEL = 'airbot';
 export const airbotWindow = $state({ detached: false, barHidden: false });
@@ -21,7 +20,7 @@ export function pushAirbotSnapshot(snap) {
     host?.pushSnapshot(snap);
 }
 
-// run stays in the owner window, new window only renders and sends commands
+// Run stays in the owner window; this window only renders and sends commands
 export async function detachAirbot() {
     const existing = await WebviewWindow.getByLabel(LABEL);
     if (existing) { await existing.setFocus(); return; }
@@ -30,7 +29,7 @@ export async function detachAirbot() {
     const win = new WebviewWindow(LABEL, { url: 'airbot.html', title: 'Airbot', width: 480, height: 720, minWidth: 400, minHeight: 480, transparent: true });
     airbotWindow.detached = true;
     airbotWindow.barHidden = false;
-    pushAirbotSnapshot({ ...airbot().snapshot(), modelReady: airbotReady() });
+    pushAirbotSnapshot(airbotHostSnapshot() ?? { ...airbot().snapshot(), modelReady: airbotReady() });
     win.once('tauri://destroyed', () => {
         host?.dispose();
         host = null;
@@ -47,9 +46,14 @@ export async function redockAirbot() {
     await existing?.close();
 }
 
-// detached window only
 export function attachRemoteWindow() {
-    const ctrl = createRemoteController({ bus, onSnapshot: snap => { airbotView.value = snap; } });
+    const ctrl = createRemoteController({
+        bus,
+        onSnapshot: snap => {
+            airbotView.value = snap;
+            applyAirbotRuntimeSnapshot(snap?.runtime);
+        },
+    });
     attachRemote(ctrl);
     ctrl.requestSnapshot();
     return ctrl;
@@ -59,7 +63,6 @@ export async function closeAirbotWindow() {
     await getCurrentWebviewWindow().close();
 }
 
-// minimise to a small always-on-top window showing only the orb
 const FULL_MIN = { width: 400, height: 480 };
 const FULL_DEFAULT = { width: 480, height: 720 };
 const PILL = { width: 240, height: 64 };
@@ -91,7 +94,6 @@ export async function restoreAirbotWindow() {
     await win.setSize(new LogicalSize(size.width, size.height));
 }
 
-// called by the floating pill whenever its size changes
 export async function fitMinimisedWindow(width, height) {
     if (!windowMode.minimised || !width || !height) return;
     const win = getCurrentWebviewWindow();
@@ -99,7 +101,6 @@ export async function fitMinimisedWindow(width, height) {
     await win.setSize(new LogicalSize(width, height));
 }
 
-// for native window drag used by the pill
 export async function dragAirbotWindow() {
     await getCurrentWebviewWindow().startDragging();
 }

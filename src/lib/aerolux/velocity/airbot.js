@@ -1,5 +1,3 @@
-// src/lib/aerolux/airbot.js
-// shared airbot helpers used by the Velocity panels.
 import { findNearest } from './gradient.js';
 
 export const AI_MODEL = 'Gemma_4_E4B_it-Q4';

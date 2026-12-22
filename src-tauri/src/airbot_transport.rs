@@ -16,7 +16,10 @@ pub async fn airbot_chat<R: Runtime>(app: AppHandle<R>, body: Value) -> Result<V
         let state = app.state::<Mutex<LlamaServerState>>();
         let guard = state.lock().map_err(|e| e.to_string())?;
         if !guard.is_ready() {
-            return Err("The Airbot model is not running. Start it from the Airbot panel first.".to_string());
+            return Err(
+                "The Airbot model is not running. Start it from the Airbot panel first."
+                    .to_string(),
+            );
         }
         guard
             .port()
