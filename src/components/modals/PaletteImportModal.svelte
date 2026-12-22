@@ -1,19 +1,16 @@
 <!-- src/components/modals/PaletteImportModal.svelte -->
-<!--
-    houses the dragover zone and button zone for palette imports in settings
--->
 <script>
 import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { onMount } from "svelte";
-import { parseImportedPalette } from "../../lib/aerolux/import-logic";
-import { DEFAULT_PALETTE } from "../../lib/aerolux/palette";
+import { parseImportedPalette } from "../../lib/aerolux/velocity/import-logic";
+import { DEFAULT_PALETTE } from "../../lib/aerolux/velocity/palette";
 import { showToast } from "../../lib/aerolux/toast";
+import { t } from "../../stores/locale.svelte.js";
 
 let { open:modalOpen = $bindable(false), onImport = () => {} } = $props();
 
-// state
 let status              = $state('');
 let statusOk            = $state(false);
 let confirmDisabled   = $state(true);
@@ -32,7 +29,7 @@ onMount(() => {
         const name = path.split(/[\\/]/).pop() ?? '';
         try { handleText(await readTextFile(path), name); }
         catch (err) {
-            status = '✗ Could not read file: ' + err.message;
+            status = t('modals.import.couldNotReadFile', { error: err.message });
             statusOk = false;
             confirmDisabled = true;
         }
@@ -40,7 +37,6 @@ onMount(() => {
     return () => { disposed = true; unlisten?.(); };
 });
 
-// parse text
 function normalizePalette(palette) {
     const out = new Array(128);
 
@@ -56,7 +52,7 @@ function handleText(text, filename = '') {
         const result = parseImportedPalette(text);
         pendingPalette = normalizePalette(result.palette);
         pendingPaletteIndex = result.id;
-        status          = `✓ ${filename ? filename + ' · ' : ''}Palette parsed.`;
+        status          = filename ? t('modals.palette.paletteParsedNamed', { name: filename }) : t('modals.palette.paletteParsed');
         statusOk        = true;
         confirmDisabled = false;
     } catch(err) {
@@ -68,7 +64,6 @@ function handleText(text, filename = '') {
     }
 }
 
-// file dialog
 async function browse() {
     const path = await open({
         multiple: false,
@@ -79,13 +74,12 @@ async function browse() {
         const name = path.split('/').pop() ?? path.split('\\').pop() ?? '';
         handleText(text, name);
     } catch (err) {
-        status   = '✗ Could not read file: ' + err.message;
+        status   = t('modals.import.couldNotReadFile', { error: err.message });
         statusOk = false;
         confirmDisabled = true;
     }
 }
 
-// drag and drop
 function onDragover(e) { e.preventDefault(); isDragging = true; }
 function onDragLeave() { isDragging = false; }
 async function onDrop(e) {
@@ -97,18 +91,16 @@ async function onDrop(e) {
     handleText(text, file.name);
 }
 
-// confirm
 function confirm() {
     if (!pendingPalette) return;
 
-    showToast("Palette imported", "success");
+    showToast(t('modals.palette.paletteImported'), 'success');
     onImport?.(pendingPalette);
     closeModal();
 
     pendingPalette = null;
 }
 
-// importing custom palettes
 export function resetPalette() {
   onImport?.(DEFAULT_PALETTE);
   closeModal();
@@ -124,18 +116,16 @@ function closeModal() {
 </script>
 
 {#if modalOpen}
-    <!-- overlay -->
     <div class="al-modal-overlay" onclick={closeModal}>
         <div class="al-modal" onclick={e => e.stopPropagation()}>
 
             <button class="al-modal-close" onclick={closeModal}>×</button>
 
-            <h2 style="margin-bottom:4px">Import Palette</h2>
+            <h2 style="margin-bottom:4px">{t('modals.palette.title')}</h2>
             <p class="al-dim" style="margin-bottom:20px;font-size:12px">
-                Load a custom palette
+                {t('modals.palette.subtitle')}
             </p>
 
-            <!-- dropzone -->
             <div
                 class="import-dropzone {isDragging ? 'drag-active' : ''}"
                 onclick={browse}
@@ -148,28 +138,26 @@ function closeModal() {
             >
                 <div style="font-size:32px;margin-bottom:8px">📂</div>
                 <p style="font-size:13px;margin-bottom:4px;color:var(--color-text-secondary)">
-                    Drop your palette file here
+                    {t('modals.palette.dropHere')}
                 </p>
-                <p class="al-dim" style="margin-bottom:16px">or</p>
+                <p class="al-dim" style="margin-bottom:16px">{t('shared.or')}</p>
                 <button class="al-btn al-btn-blue"
                     onclick={e => { e.stopPropagation(); browse(); }}>
-                    Browse files
+                    {t('shared.browseFiles')}
                 </button>
             </div>
 
-            <!-- status -->
             <p class="import-status {statusOk ? 'ok' : status ? 'err' : ''}">
                 {status}
             </p>
 
-            <!-- actions -->
             <div style="display:flex;gap:8px;margin-top:16px">
                 <button class="al-btn al-btn-blue"
                     disabled={confirmDisabled}
                     onclick={confirm}>
-                    Load palette
+                    {t('modals.palette.loadPalette')}
                 </button>
-                <button class="al-btn" onclick={closeModal}>Cancel</button>
+                <button class="al-btn" onclick={closeModal}>{t('common.cancel')}</button>
             </div>
 
         </div>

@@ -1,15 +1,12 @@
 <!-- src/components/modals/RecoveryModal.svelte -->
-<!--
-    single global instance, mounted once in App.svelte alongside unsavedChangesModal
-    reads recoveryPrompt from crash-recovery.svelte.js, resolved via resolveRecoveryPrompt()
--->
 <script>
 import { recoveryPrompt, resolveRecoveryPrompt } from '../../lib/aerolux/crash-recovery.svelte.js';
+import { t, formatTime } from '../../stores/locale.svelte.js';
 
-const projectName = $derived(recoveryPrompt.data?.name ?? 'Untitled');
+const projectName = $derived(recoveryPrompt.data?.name ?? t('modals.recovery.untitled'));
 const savedAtLabel = $derived(
     recoveryPrompt.data?.savedAt
-        ? new Date(recoveryPrompt.data.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        ? formatTime(new Date(recoveryPrompt.data.savedAt), { hour: '2-digit', minute: '2-digit' })
         : ''
 );
 </script>
@@ -18,19 +15,19 @@ const savedAtLabel = $derived(
 <div class="rcm-overlay">
     <div class="rcm-modal">
         <span class="rcm-icon">⚠</span>
-        <h2 class="rcm-title">Aerolux didn't close properly</h2>
+        <h2 class="rcm-title">{t('modals.recovery.title')}</h2>
         <p class="rcm-subtitle">
-            There were unsaved changes to <strong>"{projectName}"</strong> from your last session
-            {#if savedAtLabel}(autosaved around {savedAtLabel}){/if}.
-            Would you like to recover this work?
+            {t('modals.recovery.unsavedChangesTo')} <strong>"{projectName}"</strong> {t('modals.recovery.fromLastSession')}
+            {#if savedAtLabel}({t('modals.recovery.autosavedAround')} {savedAtLabel}){/if}.
+            {t('modals.recovery.recoverQuestion')}
         </p>
 
         <div class="rcm-actions">
             <button class="al-btn al-btn-ghost" onclick={() => resolveRecoveryPrompt('discard')}>
-                Discard
+                {t('modals.recovery.discard')}
             </button>
             <button class="al-btn al-btn-blue" onclick={() => resolveRecoveryPrompt('restore')}>
-                Restore
+                {t('modals.recovery.restore')}
             </button>
         </div>
     </div>
@@ -61,7 +58,7 @@ const savedAtLabel = $derived(
     -webkit-backdrop-filter: blur(20px) saturate(1.4);
     box-shadow:              var(--shadow-modal);
     animation:               al-modal-in var(--duration-enter) var(--ease-spring) both;
-    text-align:              center;
+    text-align:              left;
 }
 
 .rcm-icon {
@@ -86,7 +83,7 @@ const savedAtLabel = $derived(
 
 .rcm-actions {
     display:         flex;
-    justify-content: center;
+    justify-content: right;
     gap:             var(--space-2);
 }
 </style>

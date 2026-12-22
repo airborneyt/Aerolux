@@ -1,13 +1,11 @@
 <!-- src/components/modals/NewProjectModal.svelte -->
-<!-- 
-    houses the velocity/kinetic selector in the home page when creating a new project
--->
 <script>
 import { startNewProject } from '../../lib/aerolux/menu.svelte.js';
 import VelocityPreviewCard from './previews/VelocityPreviewCard.svelte';
 import KineticPreviewCard  from './previews/KineticPreviewCard.svelte';
 import { hapticConfirm } from '../../lib/aerolux/haptics.js';
 import { settings } from '../../stores/settings.svelte.js';
+import { t } from '../../stores/locale.svelte.js';
 
 let { open = $bindable(false) } = $props();
 const defaultEditor = $derived(settings.constants?.defaultEditor ?? null);
@@ -36,39 +34,37 @@ async function handleKinetic() {
     <div class="npm-modal" onclick={e => e.stopPropagation()}>
 
         <div class="npm-header">
-            <h2 class="npm-title">New Project</h2>
-            <p class="npm-subtitle">Choose a workspace to start in.</p>
+            <h2 class="npm-title">{t('modals.newProject.title')}</h2>
+            <p class="npm-subtitle">{t('modals.newProject.subtitle')}</p>
         </div>
 
         <div class="npm-cards">
 
-            <!-- Velocity -->
                 <button class="npm-card {defaultEditor === 'velocity' ? 'npm-card-default' : ''}" onclick={handleVelocity}>
                 <div class="npm-card-preview">
                     <VelocityPreviewCard />
                 </div>
                 <div class="npm-card-body">
                     <span class="npm-card-icon">◈</span>
-                    <span class="npm-card-name">Velocity</span>
-                    <span class="npm-card-desc">Gradient editor for Launchpad colour design.</span>
+                    <span class="npm-card-name">{t('nav.velocity')}</span>
+                    <span class="npm-card-desc">{t('modals.newProject.velocityDescription')}</span>
                 </div>
             </button>
 
-            <!-- Kinetic -->
                 <button class="npm-card {defaultEditor === 'kinetic' ? 'npm-card-default' : ''}" onclick={handleKinetic}>
                 <div class="npm-card-preview">
                     <KineticPreviewCard />
                 </div>
                 <div class="npm-card-body">
                     <span class="npm-card-icon">⟁</span>
-                    <span class="npm-card-name">Kinetic</span>
-                    <span class="npm-card-desc">MIDI effect studio. Generate and transform light effects.</span>
+                    <span class="npm-card-name">{t('nav.kinetic')}</span>
+                    <span class="npm-card-desc">{t('modals.newProject.kineticDescription')}</span>
                 </div>
             </button>
 
         </div>
 
-        <button class="al-btn al-btn-ghost npm-cancel" onclick={close}>Cancel</button>
+        <button class="al-btn al-btn-ghost npm-cancel" onclick={close}>{t('common.cancel')}</button>
 
     </div>
 </div>
@@ -140,10 +136,6 @@ async function handleKinetic() {
     opacity: 0.5;
 }
 
-/* Fixed height (not min-height) so the divider between preview and
-   body lands at the exact same spot on every card regardless of each
-   preview component's own internal content height. overflow:hidden
-   clips anything that doesn't fit rather than pushing the card taller. */
 .npm-card-preview {
     border-bottom: 1px solid var(--color-border);
     height:        140px;
@@ -164,4 +156,23 @@ async function handleKinetic() {
 .npm-card-desc { font-size: var(--font-size-xs); color: var(--color-text-dim); line-height: var(--line-height-base); }
 
 .npm-cancel { display: block; margin: 0 auto; }
+
+@keyframes npm-fade-in {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+:global(body.motion-reduced) .npm-overlay { animation-duration: 160ms; }
+:global(body.motion-reduced) .npm-modal {
+    animation-name: npm-fade-in;
+    animation-duration: 180ms;
+    animation-timing-function: linear;
+}
+:global(body.motion-reduced) .npm-card:hover:not(:disabled),
+:global(body.motion-none) .npm-card:hover:not(:disabled) { transform: none; }
+:global(body.motion-none) .npm-overlay,
+:global(body.motion-none) .npm-modal { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+    .npm-card:hover:not(:disabled) { transform: none; }
+}
 </style>

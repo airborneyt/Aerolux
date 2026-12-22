@@ -1,39 +1,35 @@
 <!-- src/components/modals/UnsavedChangesModal.svelte -->
-<!--
-    single global instance, mounted once in App.svelte
-    reads unsavedPrompt from menu.svelte.js and resolves it via resolveUnsavedPrompt()
-    used by file → new, file → open, and the app quit (Cmd+Q / Alt+F4 / window close) flows alike
--->
 <script>
 import { unsavedPrompt, resolveUnsavedPrompt } from '../../lib/aerolux/menu.svelte.js';
 import { projects } from '../../stores/projects.svelte.js';
+import { t } from '../../stores/locale.svelte.js';
 
 const triggerCopy = {
-    new:  'starting a new project',
-    open: 'opening another project',
-    exit: 'quitting Aerolux',
+    new:  'modals.unsaved.startingNew',
+    open: 'modals.unsaved.openingAnother',
+    exit: 'modals.unsaved.quitting',
 };
 
 const subtitle = $derived(
-    `You have unsaved changes. They'll be lost if you continue ${triggerCopy[unsavedPrompt.pending] ?? 'this action'} without saving.`
+    t('modals.unsaved.subtitle', { action: t(triggerCopy[unsavedPrompt.pending] ?? 'modals.unsaved.thisAction') })
 );
 </script>
 
 {#if unsavedPrompt.open}
 <div class="ucm-overlay">
     <div class="ucm-modal">
-        <h2 class="ucm-title">Save changes to "{projects.currentName}"?</h2>
+        <h2 class="ucm-title">{t('modals.unsaved.title', { name: projects.currentName })}</h2>
         <p class="ucm-subtitle">{subtitle}</p>
 
         <div class="ucm-actions">
             <button class="al-btn al-btn-ghost" onclick={() => resolveUnsavedPrompt('cancel')}>
-                Cancel
+                {t('common.cancel')}
             </button>
             <button class="al-btn al-btn-danger" onclick={() => resolveUnsavedPrompt('discard')}>
-                Don't Save
+                {t('modals.unsaved.dontSave')}
             </button>
             <button class="al-btn al-btn-blue" onclick={() => resolveUnsavedPrompt('save')}>
-                Save
+                {t('common.save')}
             </button>
         </div>
     </div>

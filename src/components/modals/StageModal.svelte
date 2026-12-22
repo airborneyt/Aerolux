@@ -1,28 +1,11 @@
 <!-- src/components/modals/StageModal.svelte -->
-<!--
-    opened on demand instead of being a persistent panel. the ONLY place
-    kinetic.devices gets mutated. everywhere else in Kinetic only 
-    reads devices[].
-
-    tiled per-device previews here are a lightweight CSS colour-grid, not a
-    full VirtualLP/WebGL instance. WebGL quality is unnecessary at the 
-    thumbnail scale a device-arrangement overview needs, and 
-    MultiDevicePreview.svelte already covers the full-fidelity always-visible 
-    hero view. it is noted that at large device counts, the stage can become
-    sluggish during live-playback, but that will be an intentional compromise.
-
-    the mode light is not shown in the mini grid. it is positioned outside
-    the clean 0..9 x/y range this thumbnail renders. adding it here would mean
-    the mini grid will have to take an awkward rectangular shape in a space
-    created to hold squares. MultiDevicePreview.svelte's full-quality VirtualLP
-    instances already show both logo and mode distinctively, and that will be 
-    the place to look at both of them.
--->
+<!-- The ONLY place kinetic.devices is mutated. Mode light is outside the 0..9 grid, so not shown here. -->
 <script>
 import {
     kinetic, addDevice, removeDevice, setPrimaryDevice, updateDevice, renameDevice, pushKineticUndo,
     reorderDeviceLayer, deviceLayerPosition,
     connectDeviceOutput, disconnectDeviceOutput, setDeviceDisplayMode,
+    connectDeviceInput, disconnectDeviceInput,
 } from '../../stores/kinetic.svelte.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { invoke } from '@tauri-apps/api/core';
@@ -31,19 +14,20 @@ import { computeAutoPosition, DEVICE_FOOTPRINT } from '../../lib/aerolux/kinetic
 import { getDeviceGrid } from '../../lib/aerolux/kinetic/sampleDevice.js';
 import { LIVE_PUSH_RATE_PRESETS, getLivePushRateHz, setLivePushRateHz, invalidateDeviceAddresses } from '../../lib/aerolux/kinetic/livePush.js';
 import { hapticSnap } from '../../lib/aerolux/haptics.js'
+import { t, formatNumber } from '../../stores/locale.svelte.js';
 
 let pushRateHz = $state(getLivePushRateHz());
 function onPushRateChange(hz) {
     pushRateHz = hz;
     setLivePushRateHz(hz);
 }
-function rateLabel(hz) { return hz === 0 ? 'Unlimited' : `${hz} fps`; }
+function rateLabel(hz) { return hz === 0 ? t('modals.stage.unlimited') : t('modals.stage.fps', { fps: formatNumber(hz) }); }
 
 let { open = $bindable(false) } = $props();
 
-const SCALE = 16; // px per canvas unit, for the stage's own mini-map
-const MINI_GRID_SIZE = 10; // matches the shared grid's x/y range (0..9 on each axis)
-const GRID_SIZE = 1; // canvas units, for snapping to grid when dragging devices
+const SCALE = 16;
+const MINI_GRID_SIZE = 10;
+const GRID_SIZE = 1;
 
 function footprintFor(device) {
     const rad = (Number(device.rotation) || 0) * Math.PI / 180;
@@ -51,15 +35,12 @@ function footprintFor(device) {
     return { width: DEVICE_FOOTPRINT.width * c + DEVICE_FOOTPRINT.height * s, height: DEVICE_FOOTPRINT.width * s + DEVICE_FOOTPRINT.height * c };
 }
 
-// single shared grid, indexed by "x,y" for O(1) lookup while rendering the
-// mini grid below.
 const gridIndex = (() => {
     const byCoord = new Map();
     for (const cell of getDeviceGrid()) byCoord.set(`${cell.x},${cell.y}`, cell);
     return byCoord;
 })();
 
-// drag to reposition –––––––––––––––––––––––––––––––––––––––––––––––
 let dragging = null;
 let lastSnapPoint = null;
 
@@ -83,7 +64,6 @@ function onDragMove(e) {
     if (!dragging) return;
     const rawDx = (e.clientX - dragging.startX) / SCALE;
     const rawDy = (e.clientY - dragging.startY) / SCALE;
-    // shift = free movement
     const dx = e.shiftKey ? rawDx : snapToGrid(rawDx);
     const dy = e.shiftKey ? rawDy : snapToGrid(rawDy);
     updateDevice(dragging.deviceId, {
@@ -103,7 +83,6 @@ function onDragUp() {
     window.removeEventListener('pointerup', onDragUp);
 }
 
-// actions ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 function setRotation(device, value) {
     const rotation = ((Number(value) || 0) % 360 + 360) % 360;
     if (rotation === device.rotation) return;
@@ -126,13 +105,15 @@ function handleAddDevice() {
     addDevice({ position, rotation: 0 });
 }
 
-// output port selection (live push) ––––––––––––––––––––––––––––––––
+let availableInputs = $state([]);
 let availablePorts = $state([]);
 
 async function refreshPorts() {
     try {
+        availableInputs = await invoke('midi_list_inputs');
         availablePorts = await invoke('midi_list_outputs');
     } catch {
+        availableInputs = [];
         availablePorts = [];
     }
 }
@@ -154,22 +135,45 @@ async function handlePortChange(device, portName) {
     try {
         await connectDeviceOutput(device.id, portName);
     } catch (err) {
-        showToast?.(`Could not connect: ${err.message ?? err}`, 'error');
+        showToast?.(t('modals.stage.couldNotConnect', { error: err.message ?? err }), 'error');
+    }
+}
+
+async function handleDeviceChange(device, portName) {
+    try {
+        if (portName) { 
+            await connectDeviceInput(device.id, portName);
+            await connectDeviceOutput(device.id, portName);
+        } else { 
+            await disconnectDeviceInput(device.id);
+            await disconnectDeviceOutput(device.id);
+        }
+    } catch (err) {
+        showToast(t('modals.stage.couldNotConnect', { error: err.message ?? err }), 'error');
     }
 }
 
 function handleRemove(deviceId) {
-    if (kinetic.devices.length <= 1) return; // always keep at least one device
+    if (kinetic.devices.length <= 1) return;
     removeDevice(deviceId);
 }
 
-// display mode (palette-quantised vs full sysex)
 function handleDisplayModeChange(device, mode) {
     pushKineticUndo();
     setDeviceDisplayMode(device.id, mode);
 }
 
-// mini preview grid ––––––––––––––––––––––––––––––––––––––––––––––––
+async function handleHardwareChange(device, patch) {
+    pushKineticUndo();
+    updateDevice(device.id, patch);
+    if (!device.outputPort) return;
+    try {
+        await connectDeviceOutput(device.id, device.outputPort);
+    } catch (err) {
+        showToast?.(t('modals.stage.couldNotConnect', { error: err.message ?? err }), 'error');
+    }
+}
+
 // display row 0 = canvas y=9 (top), display row 9 = canvas y=0 (bottom)
 function frameFor(deviceId) {
     return kineticPreview.framesByDevice.get(deviceId) ?? new Map();
@@ -180,7 +184,7 @@ function cellAt(row, col) {
 }
 function padColour(frame, sysexPad) {
     const rgb = frame.get(sysexPad);
-    if (!rgb) return 'rgba(255,255,255,0.05)'; // addressable but currently unlit
+    if (!rgb) return 'rgba(255,255,255,0.05)';
     const to8 = v => Math.round((v / 63) * 255);
     return `rgb(${to8(rgb[0])},${to8(rgb[1])},${to8(rgb[2])})`;
 }
@@ -191,14 +195,14 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
 <div class="stg-overlay" onclick={() => open = false}>
     <div class="stg-modal" onclick={e => e.stopPropagation()}>
         <div class="stg-header">
-            <h2 class="stg-title">Stage</h2>
+            <h2 class="stg-title">{t('modals.stage.title')}</h2>
             <button class="al-icon-btn" onclick={() => open = false}>✕</button>
         </div>
         <div class="stg-workspace">
         <section class="stg-layout-pane">
             <div class="stg-pane-heading">
-                <h3>Stage layout</h3>
-                <p class="al-hint-text">Drag devices to arrange them edge-to-edge.</p>
+                <h3>{t('modals.stage.layout')}</h3>
+                <p class="al-hint-text">{t('modals.stage.layoutHint')}</p>
             </div>
         <div class="stg-canvas-wrap">
             <div class="stg-canvas">
@@ -220,7 +224,7 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
                                         {@const hasLight = cell && cell.sysexPad != null}
                                         <div class="stg-mini-pad"
                                             style="background:{hasLight ? padColour(frame, cell.sysexPad) : 'transparent'}"
-                                            title={hasLight ? `sysex ${cell.sysexPad}` : ''}></div>
+                                            title={hasLight ? t('modals.stage.sysexPad', { pad: cell.sysexPad }) : ''}></div>
                                     {/each}
                                 {/each}
                             </div>
@@ -234,33 +238,33 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
         </section>
         <section class="stg-controls-pane">
         <div class="stg-pane-heading stg-devices-heading">
-            <h3>Devices <span>{kinetic.devices.length}</span></h3>
+            <h3>{t('modals.stage.devices')} <span>{formatNumber(kinetic.devices.length)}</span></h3>
         </div>
         <div class="stg-device-list">
             {#each kinetic.devices as device (device.id)}
                 <div class="stg-device-row">
                     <div class="stg-device-identity">
-                        <span class="al-dim stg-section-label">DEVICE</span>
-                        <input class="al-text-input stg-name-input" aria-label="Device name" value={device.instanceNo} maxlength="32"
+                        <span class="al-dim stg-section-label">{t('modals.stage.deviceSection')}</span>
+                        <input class="al-text-input stg-name-input" aria-label={t('modals.stage.deviceName')} value={device.instanceNo} maxlength="32"
                             onchange={e => renameDevice(device.id, e.currentTarget.value)} />
                         <div class="stg-identity-actions">
                             <button class="al-btn al-btn-sm {device.isPrimary ? 'al-btn-blue' : ''}" onclick={() => setPrimaryDevice(device.id)}>
-                                {device.isPrimary ? '★ Primary' : 'Set primary'}
+                                {device.isPrimary ? t('modals.stage.primary') : t('modals.stage.setPrimary')}
                             </button>
                             <label class="al-toggle-wrap stg-enabled">
                                 <input type="checkbox" checked={device.enabled}
                                     onchange={e => { pushKineticUndo(); updateDevice(device.id, { enabled: e.target.checked }); }} />
-                                <span class="al-dim">Enabled</span>
+                                <span class="al-dim">{t('shared.enabled')}</span>
                             </label>
                         </div>
                     </div>
                     <div class="stg-device-controls">
                         <div class="stg-control-group stg-placement-controls">
-                            <span class="al-dim stg-section-label">PLACEMENT</span>
+                            <span class="al-dim stg-section-label">{t('modals.stage.placement')}</span>
                             <div class="stg-rotation-row">
-                                <label class="stg-rotation"><span>↻</span><input type="number" min="0" max="359" step="1" value={device.rotation} aria-label="Rotation in degrees"
+                                <label class="stg-rotation"><span>↻</span><input type="number" min="0" max="359" step="1" value={device.rotation} aria-label={t('modals.stage.rotationDegrees')}
                                     onchange={e => setRotation(device, e.currentTarget.value)} /><span>°</span></label>
-                                <input class="stg-rotation-slider" type="range" min="0" max="359" step="1" value={device.rotation} aria-label="Rotate device"
+                                <input class="stg-rotation-slider" type="range" min="0" max="359" step="1" value={device.rotation} aria-label={t('modals.stage.rotateDevice')}
                                     onfocus={() => beginRotationSlider(device)}
                                     onpointerdown={() => beginRotationSlider(device)}
                                     onpointerup={() => sliderEditingDeviceId = null}
@@ -270,40 +274,62 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
                             </div>
                         </div>
                         <div class="stg-control-group stg-layer-controls">
-                            <div class="stg-layer-heading"><span class="al-dim stg-section-label">LAYER</span><span class="stg-layer-number">{layerPosition(device) + 1}/{kinetic.devices.length}</span></div>
+                            <div class="stg-layer-heading"><span class="al-dim stg-section-label">{t('modals.stage.layer')}</span><span class="stg-layer-number">{layerPosition(device) + 1}/{kinetic.devices.length}</span></div>
                             <div class="stg-layer-buttons">
-                                <button class="al-btn al-btn-sm" title="Bring to front" aria-label="Bring to front" disabled={layerPosition(device) === kinetic.devices.length - 1}
+                                <button class="al-btn al-btn-sm" title={t('modals.stage.bringToFront')} aria-label={t('modals.stage.bringToFront')} disabled={layerPosition(device) === kinetic.devices.length - 1}
                                     onclick={() => reorderDeviceLayer(device.id, 'front')}>⇈</button>
-                                <button class="al-btn al-btn-sm" title="Move forward" aria-label="Move forward" disabled={layerPosition(device) === kinetic.devices.length - 1}
+                                <button class="al-btn al-btn-sm" title={t('modals.stage.moveForward')} aria-label={t('modals.stage.moveForward')} disabled={layerPosition(device) === kinetic.devices.length - 1}
                                     onclick={() => reorderDeviceLayer(device.id, 'forward')}>↑</button>
-                                <button class="al-btn al-btn-sm" title="Move backward" aria-label="Move backward" disabled={layerPosition(device) === 0}
+                                <button class="al-btn al-btn-sm" title={t('modals.stage.moveBackward')} aria-label={t('modals.stage.moveBackward')} disabled={layerPosition(device) === 0}
                                     onclick={() => reorderDeviceLayer(device.id, 'backward')}>↓</button>
-                                <button class="al-btn al-btn-sm" title="Send to back" aria-label="Send to back" disabled={layerPosition(device) === 0}
+                                <button class="al-btn al-btn-sm" title={t('modals.stage.sendToBack')} aria-label={t('modals.stage.sendToBack')} disabled={layerPosition(device) === 0}
                                     onclick={() => reorderDeviceLayer(device.id, 'back')}>⇊</button>
                             </div>
                         </div>
                         <div class="stg-control-group stg-routing-controls">
-                            <span class="al-dim stg-section-label">HARDWARE</span>
+                            <span class="al-dim stg-section-label">{t('modals.stage.hardware')}</span>
                             <div class="stg-select-row">
-                                <label class="stg-logomode" title="Choose which display is exported.">
-                                    <span>Export</span>
+                                <label class="stg-logomode" title={t('modals.stage.exportTitle')}>
+                                    <span>{t('modals.stage.export')}</span>
                                     <select class="al-select stg-logomode-select" value={device.logoOrMode}
                                         onchange={e => { pushKineticUndo(); invalidateDeviceAddresses(device.id); updateDevice(device.id, { logoOrMode: e.target.value }); }}>
-                                        <option value="logo">Logo</option><option value="mode">Mode</option>
+                                        <option value="logo">{t('modals.stage.logoOption')}</option><option value="mode">{t('modals.stage.modeOption')}</option>
                                     </select>
                                 </label>
-                                <label class="stg-logomode" title="Palette uses the 128-colour palette; Sysex sends full RGB colour.">
-                                    <span>Display</span>
+                                <label class="stg-logomode" title={t('modals.stage.displayTitle')}>
+                                    <span>{t('modals.stage.display')}</span>
                                     <select class="al-select stg-logomode-select" value={device.displayMode}
                                         onchange={e => handleDisplayModeChange(device, e.target.value)}>
-                                        <option value="palette">Palette</option><option value="sysex">Sysex</option>
+                                        <option value="palette">{t('modals.stage.paletteOption')}</option><option value="sysex">{t('modals.stage.sysexOption')}</option>
                                     </select>
                                 </label>
-                                <label class="stg-logomode" title="Live output port">
-                                    <span>Output</span>
+                                <label class="stg-logomode" title={t('modals.stage.modelTitle')}>
+                                    <span>{t('modals.stage.modelLabel')}</span>
+                                    <select class="al-select stg-logomode-select" value={device.hardwareModel ?? 'auto'}
+                                        onchange={e => handleHardwareChange(device, { hardwareModel: e.target.value })}>
+                                        <option value="auto">{t('modals.stage.modelAuto')}</option>
+                                        <option value="pro_mk1">{t('modals.stage.modelProMk1')}</option>
+                                        <option value="pro_mk3">{t('modals.stage.modelProMk3')}</option>
+                                        <option value="launchpad_x">{t('modals.stage.modelLaunchpadX')}</option>
+                                        <option value="mini_mk3">{t('modals.stage.modelMiniMk3')}</option>
+                                        <option value="mk2">{t('modals.stage.modelMk2')}</option>
+                                    </select>
+                                </label>
+                                <label class="stg-logomode" title={t('modals.stage.firmwareTitle')}>
+                                    <span>{t('modals.stage.firmwareLabel')}</span>
+                                    <select class="al-select stg-logomode-select" value={device.hardwareFirmware ?? 'auto'}
+                                        onchange={e => handleHardwareChange(device, { hardwareFirmware: e.target.value })}>
+                                        <option value="auto">{t('modals.stage.firmwareAuto')}</option>
+                                        <option value="stock">{t('modals.stage.firmwareStock')}</option>
+                                        <option value="performance_cfw">{t('modals.stage.firmwarePerformance')}</option>
+                                        <option value="corefw">{t('modals.stage.firmwareCore')}</option>
+                                    </select>
+                                </label>
+                                <label class="stg-logomode" title={t('modals.stage.deviceTitle')}>
+                                    <span>{t('modals.stage.deviceLabel')}</span>
                                     <select class="al-select stg-output-select" value={device.outputPort ?? ''}
-                                        onchange={e => handlePortChange(device, e.target.value)}>
-                                        <option value="">None</option>
+                                        onchange={e => handleDeviceChange(device, e.target.value)}>
+                                        <option value="">{t('shared.none')}</option>
                                         {#each availablePorts as port}<option value={port}>{port}</option>{/each}
                                     </select>
                                 </label>
@@ -318,10 +344,10 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
 
         <div class="stg-footer">
             <span class="al-dim" style="font-size:11px;margin-right:auto">
-                {kinetic.devices.length} device{kinetic.devices.length === 1 ? '' : 's'}
+                {t('modals.stage.deviceCount', { count: kinetic.devices.length })}
             </span>
-            <label class="stg-logomode" title="How often the JS sampling loop resamples and pushes to real hardware. Independent of preview/render rate.">
-                <span class="al-dim" style="font-size:10px">Push rate:</span>
+            <label class="stg-logomode" title={t('modals.stage.pushRateTitle')}>
+                <span class="al-dim" style="font-size:10px">{t('modals.stage.pushRate')}</span>
                 <select class="al-select stg-logomode-select" value={pushRateHz}
                     onchange={e => onPushRateChange(parseInt(e.target.value))}>
                     {#each LIVE_PUSH_RATE_PRESETS as hz}
@@ -329,7 +355,7 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
                     {/each}
                 </select>
             </label>
-            <button class="al-btn al-btn-blue" onclick={handleAddDevice}>+ Add device</button>
+            <button class="al-btn al-btn-blue" onclick={handleAddDevice}>+ {t('modals.stage.addDevice')}</button>
         </div>
         </section>
         </div>
@@ -369,7 +395,7 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
 .stg-pane-heading h3 { margin:0; color:var(--color-text); font-size:13px; font-weight:600; }
 .stg-pane-heading p { margin:0; font-size:10px; }
 .stg-devices-heading h3 { display:flex; align-items:center; gap:7px; }
-.stg-devices-heading h3 span { color:var(--color-text-dim); font-size:10px; font-family:'Geist Mono',monospace; font-weight:400; }
+.stg-devices-heading h3 span { color:var(--color-text-dim); font-size:10px; font-family:'Syne', monospace; font-weight:400; }
 
 .stg-canvas-wrap {
     border: 1px solid var(--color-border);
@@ -427,7 +453,7 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
 
 .stg-device-label {
     font-size: 8px;
-    font-family: 'Geist Mono', monospace;
+    font-family: 'Syne', monospace;
     color: rgba(255,255,255,0.9);
     position: absolute;
     left: 5px; top: 5px;
@@ -463,7 +489,7 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
 .stg-rotation input { width:42px; border:0; background:transparent; color:var(--color-text); font:inherit; text-align:right; outline:none; }
 .stg-rotation-slider { flex:1; min-width:44px; accent-color:var(--color-accent); }
 .stg-layer-heading { display:flex; justify-content:space-between; align-items:center; }
-.stg-layer-number { font:10px 'Geist Mono',monospace; color:var(--color-text-dim); }
+.stg-layer-number { font:10px 'Syne', monospace; color:var(--color-text-dim); }
 .stg-layer-buttons { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; }
 .stg-layer-buttons .al-btn { min-width:0; padding-left:3px; padding-right:3px; }
 .stg-rotation-hint { font-size:10px; color:var(--color-text-dim); }

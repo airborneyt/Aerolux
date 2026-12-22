@@ -1,13 +1,14 @@
 <!-- src/components/modals/UpdateModal.svelte -->
 <script>
 import { updater, skipUpdate, remindLater, installUpdate } from '../../stores/updater.svelte.js';
+import { t, formatPercent } from '../../stores/locale.svelte.js';
 
 let installing = $state(false);
 
 async function handleUpdateNow() {
     installing = true;
     await installUpdate();
-    installing = false; // only reached if install/relaunch failed
+    installing = false;
 }
 </script>
 
@@ -15,10 +16,10 @@ async function handleUpdateNow() {
 <div class="upm-overlay">
     <div class="upm-modal">
         <span class="upm-icon">✦</span>
-        <h2 class="upm-title">Update available</h2>
+        <h2 class="upm-title">{t('modals.update.title')}</h2>
         <p class="upm-subtitle">
-            Aerolux {updater.version} is ready to install
-            {#if updater.currentVersion}(you're on {updater.currentVersion}){/if}.
+            {t('modals.update.readyToInstall', { version: updater.version })}
+            {#if updater.currentVersion}({t('modals.update.youAreOn', { version: updater.currentVersion })}){/if}.
         </p>
 
         {#if updater.notes}
@@ -30,19 +31,21 @@ async function handleUpdateNow() {
                 <div class="al-progress-fill" style="width:{updater.progress}%"></div>
             </div>
             <p class="al-dim" style="text-align:center;font-size:12px">
-                {updater.progress > 0 ? `Downloading… ${updater.progress}%` : 'Starting download…'}
+                {updater.progress > 0 ? t('modals.update.downloading', { percent: formatPercent(updater.progress / 100) }) : t('modals.update.startingDownload')}
             </p>
         {:else}
             <div class="upm-actions">
                 <button class="al-btn al-btn-danger" onclick={skipUpdate}>
-                    Skip this version
+                    {t('modals.update.skipThisVersion')}
                 </button>
-                <button class="al-btn" onclick={remindLater}>
-                    Remind me later
-                </button>
-                <button class="al-btn al-btn-blue" onclick={handleUpdateNow}>
-                    Update now
-                </button>
+                <div>
+                    <button class="al-btn" onclick={remindLater}>
+                        {t('modals.update.remindLater')}
+                    </button>
+                    <button class="al-btn al-btn-blue" onclick={handleUpdateNow}>
+                        {t('modals.update.updateNow')}
+                    </button>
+                </div>
             </div>
         {/if}
     </div>
@@ -64,7 +67,7 @@ async function handleUpdateNow() {
     border-radius: var(--radius-xl);
     padding: var(--space-6);
     width: min(90vw, 440px);
-    text-align: center;
+    text-align: left;
     backdrop-filter: blur(20px) saturate(1.4);
     -webkit-backdrop-filter: blur(20px) saturate(1.4);
     box-shadow: var(--shadow-modal);
@@ -81,5 +84,5 @@ async function handleUpdateNow() {
     font-size: var(--font-size-xs); color: var(--color-text-secondary);
     white-space: pre-wrap; margin-bottom: var(--space-4);
 }
-.upm-actions { display: flex; justify-content: center; gap: var(--space-2); flex-wrap: wrap; }
+.upm-actions { display: flex; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
 </style>

@@ -170,8 +170,6 @@ const mirrorFrames = $derived.by(() => {
     return frames;
 });
 
-
-
 const padKey = (d, sx) => `${d.id}:${sx}`;
 
 function syncPressed() {
@@ -273,13 +271,6 @@ function onPadRelease(device, sysexPad) {
     if (stepWorkflow === 'advance') seekTo(c.start + step);
 }
 
-// Hardware Launchpad pads arrive as MIDI note numbers. Translate the
-// note to this editor's sysex pad cell through the device Logo/Mode
-// resolution, then reuse the exact virtual pad handlers above. That
-// gives hardware the same paused chord entry, the same armed live
-// recording while playing, the same grid snapping and the same
-// device placement mapping as the on-screen pads. Hardware input is
-// connected by choosing a port for the device in Stage.
 $effect(() => {
     if (!noteEditor.open) return;
     let unlistenPad = null;
@@ -314,8 +305,6 @@ $effect(() => {
             else onPadRelease(device, cell.sysexPad);
         });
         if (cancelled) { unlistenPad?.(); unlistenPad = null; return; }
-        // A device unplugged mid-hold never sends a release. Close its
-        // held or recording pads so notes cannot stick open.
         unlistenGone = await listen('kinetic:device-disconnected', (event) => {
             releaseDevicePads(event?.payload);
         });
@@ -535,7 +524,6 @@ function zoomAt(nextScale, anchorX) {
 }
 
 function zoomBy(factor) {
-    // Accumulate on the committed goal, not mid-animation state.
     const from = zoomGoal || pxPerTick;
     zoomGoal = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, from * factor));
     zoomAt(zoomGoal, totalW / 2);
@@ -671,7 +659,6 @@ function isTyping(e) {
     return t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
 }
 
-// Returns false when nothing is selected, so the arrow falls through to the playhead.
 function nudgeSelection(dTick, dRow) {
     const ids = [...liveSel];
     if (!ids.length) return false;
@@ -694,7 +681,6 @@ function nudgeSelection(dTick, dRow) {
 function onKey(e) {
     if (!noteEditor.open || !instance) return;
 
-    // the dialog is modal, so Tab must not reach the graph behind it
     if (e.key === 'Tab') { trapTab(e); return; }
 
     if (isTyping(e)) {
@@ -703,7 +689,7 @@ function onKey(e) {
     }
     if (e.code === 'Space') return;
 
-    e.stopPropagation(); // keep Kinetic's graph shortcuts from firing underneath
+    e.stopPropagation();
 
     const mod = e.metaKey || e.ctrlKey;
     const k = e.key.toLowerCase();

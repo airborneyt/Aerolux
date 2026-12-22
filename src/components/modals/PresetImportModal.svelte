@@ -1,12 +1,10 @@
 <!-- src/components/modals/PresetImportModal.svelte -->
-<!--
-    houses the dragover zone and button zone for batch gradient imports in the preset manager
--->
 <script>
 import { open } from '@tauri-apps/plugin-dialog';
 import { readTextFile, readDir } from '@tauri-apps/plugin-fs';
 import { showToast } from '../../lib/aerolux/toast.js';
-import { importPresetsJSON } from '../../lib/aerolux/presets.js';
+import { importPresetsJSON } from '../../lib/aerolux/velocity/presets.js';
+import { t } from '../../stores/locale.svelte.js';
 
 let { open: modalOpen = $bindable(false), onImported = () => {} } = $props();
 
@@ -31,11 +29,11 @@ function closeModal() {
 function handleText(text, filename = '', mode = 'gradient') {
     pendingFiles.push({
         text,
-        name: filename.replace(/\.[^.]+$/, '') || 'Imported gradient',
+        name: filename.replace(/\.[^.]+$/, '') || t('modals.preset.importedGradientName'),
         mode
     });
 
-    status = `✓ ${pendingFiles.length} preset${pendingFiles.length !== 1 ? 's' : ''} ready`;
+    status = t('modals.preset.presetsReady', { count: pendingFiles.length });
     statusOk = true;
     confirmDisabled = false;
 }
@@ -67,7 +65,7 @@ async function browse() {
     pendingFiles = [];
     const selection = await open({
         multiple: true,
-        filters: [{ name: 'Aerolux Presets', extensions: ['json', 'txt'] }]
+        filters: [{ name: t('modals.preset.dialogFilterName'), extensions: ['json', 'txt'] }]
     });
     if (!selection) return;
     const paths = Array.isArray(selection)
@@ -87,7 +85,7 @@ async function browse() {
         handleText(text, name, mode);
     }
     } catch (err) {
-        status = '✗ Could not read file: ' + err.message;
+        status = t('modals.import.couldNotReadFile', { error: err.message });
         statusOk = false;
         confirmDisabled = true;
     }
@@ -103,7 +101,7 @@ async function browseFolder() {
 
         await collectFolder(folder);
     } catch (err) {
-        status = `✗ Could not read folder: ${err.message}`;
+        status = t('modals.preset.couldNotReadFolder', { error: err.message });
         statusOk = false;
         confirmDisabled = true;
     }
@@ -145,7 +143,7 @@ async function confirm() {
             const result = await importPresetsJSON(file.text, file.name);
             if (result.storageError) {
                 showToast(
-                    `Import failed for ${file.name}: ${result.storageError}`,
+                    t('modals.preset.importFailedFor', { name: file.name, error: result.storageError }),
                     'error',
                     5000
                 );
@@ -155,14 +153,14 @@ async function confirm() {
             skipped += result.skipped;
         } catch (err) {
             showToast(
-                `Import crashed for ${file.name}: ${err.message}`,
+                t('modals.preset.importCrashedFor', { name: file.name, error: err.message }),
                 'error',
                 5000
             );
         }
     }
     showToast(
-        `Imported ${imported} preset${imported !== 1 ? 's' : ''}${skipped ? `, ${skipped} skipped` : ''}`,
+        skipped ? t('modals.preset.importedWithSkipped', { count: imported, skipped }) : t('modals.preset.imported', { count: imported }),
         'success',
         4000
     );
@@ -175,9 +173,9 @@ async function confirm() {
     <div class="al-modal-overlay" onclick={closeModal}>
         <div class="al-modal" onclick={e => e.stopPropagation()}>
             <button class="al-modal-close" onclick={closeModal}>×</button>
-            <h2 style="margin-bottom:4px">Import Preset</h2>
+            <h2 style="margin-bottom:4px">{t('modals.preset.title')}</h2>
             <p class="al-dim" style="margin-bottom:20px;font-size:12px">
-                Import a gradient file or a folder.
+                {t('modals.preset.subtitle')}
             </p>
 
             <div
@@ -191,17 +189,17 @@ async function confirm() {
                 onkeydown={e => e.key === 'Enter' && browse()}
             >
                 <div style="font-size:32px;margin-bottom:8px">📂</div>
-                <p style="font-size:13px;margin-bottom:4px;color:var(--color-text-secondary)">Drop your gradient file here</p>
-                <p class="al-dim" style="margin-bottom:16px">or</p>
-                <button class="al-btn al-btn-blue" onclick={e => { e.stopPropagation(); browse(); }}>Browse files</button>
-                <button class="al-btn al-btn-blue" onclick={e => {e.stopPropagation(); browseFolder();}}>Browse Folder</button>
+                <p style="font-size:13px;margin-bottom:4px;color:var(--color-text-secondary)">{t('modals.import.dropHere')}</p>
+                <p class="al-dim" style="margin-bottom:16px">{t('shared.or')}</p>
+                <button class="al-btn al-btn-blue" onclick={e => { e.stopPropagation(); browse(); }}>{t('shared.browseFiles')}</button>
+                <button class="al-btn al-btn-blue" onclick={e => {e.stopPropagation(); browseFolder();}}>{t('modals.preset.browseFolder')}</button>
             </div>
 
             <p class="import-status {statusOk ? 'ok' : status ? 'err' : ''}">{status}</p>
 
             <div style="display:flex;gap:8px;margin-top:16px">
-                <button class="al-btn al-btn-blue" disabled={confirmDisabled} onclick={confirm}>Import preset</button>
-                <button class="al-btn" onclick={closeModal}>Cancel</button>
+                <button class="al-btn al-btn-blue" disabled={confirmDisabled} onclick={confirm}>{t('modals.preset.importPresetButton')}</button>
+                <button class="al-btn" onclick={closeModal}>{t('common.cancel')}</button>
             </div>
         </div>
     </div>
