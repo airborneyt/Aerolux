@@ -4,9 +4,10 @@
     uses fake, hardcoded gradient data
 -->
 <script>
-import { toHex } from '../../../lib/aerolux/palette.js';
-import { buildGradient } from '../../../lib/aerolux/gradient.js';
-import { DEFAULT_PALETTE } from '../../../lib/aerolux/palette.js';
+import { toHex } from '../../../lib/aerolux/velocity/palette.js';
+import { buildGradient } from '../../../lib/aerolux/velocity/gradient.js';
+import { DEFAULT_PALETTE } from '../../../lib/aerolux/velocity/palette.js';
+import GradientBar from '../../shared/GradientBar.svelte';
 
 const fakePalette = DEFAULT_PALETTE.map((c, i) => ({ i, r: c[0], g: c[1], b: c[2] }));
 
@@ -37,24 +38,16 @@ const stopColours = fakeStops.map(s => {
 </script>
 
 <div class="vpc-wrap">
-    <!-- large gradient bar with overlaid stop markers -->
-    <div class="vpc-bar-wrap">
-        <div class="vpc-bar">
-            {#each barSegments as col}
-                <div style="background:{col}"></div>
-            {/each}
-        </div>
-        <div class="vpc-stops">
-            {#each fakeStops as stop, i}
-                <div class="vpc-stop" style="left:{stop.pos * 100}%; --sc:{stopColours[i]}"></div>
-            {/each}
-        </div>
+    <div class="vpc-bar">
+        <GradientBar
+            segments={barSegments}
+            stops={fakeStops.map((s, i) => ({ pos: s.pos, hex: stopColours[i] }))}
+        />
     </div>
 
-    <!-- slim palette texture strip -->
     <div class="vpc-palette">
-        {#each fakePalette.slice(8, 8 + 48) as c}
-            <div style="background:{toHex(c.r, c.g, c.b)}"></div>
+        {#each fakePalette.slice(8, 8 + 48) as c, i}
+            <div style="background:{toHex(c.r, c.g, c.b)};animation-delay:{Math.min(i, 16) * 8}ms"></div>
         {/each}
     </div>
 </div>
@@ -68,41 +61,6 @@ const stopColours = fakeStops.map(s => {
     width:          100%;
 }
 
-.vpc-bar-wrap {
-    position: relative;
-    width:    100%;
-}
-
-.vpc-bar {
-    height:        46px;
-    width:         100%;
-    display:       flex;
-    border-radius: var(--radius-sm);
-    overflow:      hidden;
-    box-shadow:    inset 0 0 0 1px rgba(255,255,255,0.08), var(--shadow-card);
-}
-.vpc-bar > div { flex: 1; }
-
-.vpc-stops {
-    position: absolute;
-    top:      -5px;
-    left:     0;
-    right:    0;
-    height:   10px;
-    pointer-events: none;
-}
-.vpc-stop {
-    position:      absolute;
-    top:           0;
-    width:         9px;
-    height:        9px;
-    border-radius: 2px;
-    background:    var(--sc);
-    border:        1.5px solid rgba(255,255,255,0.55);
-    transform:     translateX(-50%) rotate(45deg);
-    box-shadow:    0 1px 4px rgba(0,0,0,0.45);
-}
-
 .vpc-palette {
     display:               grid;
     grid-template-columns: repeat(24, 1fr);
@@ -113,5 +71,43 @@ const stopColours = fakeStops.map(s => {
     aspect-ratio:  1;
     border-radius: 1px;
     opacity:       0.85;
+    animation:     vpc-swatch-in 300ms var(--ease-spring) both;
+}
+.vpc-bar {
+    transform-origin: left center;
+    animation:        vpc-bar-in 420ms var(--ease-out) both;
+}
+@keyframes vpc-bar-in {
+    from { opacity: 0; transform: scaleX(0.94); }
+    to { opacity: 1; transform: scaleX(1); }
+}
+@keyframes vpc-swatch-in {
+    from { opacity: 0; transform: scale(0.55); }
+    to { opacity: 0.85; transform: scale(1); }
+}
+:global(body.motion-reduced) .vpc-bar {
+    animation-name: vpc-bar-fade;
+    animation-duration: 180ms;
+    animation-delay: 0ms;
+    animation-timing-function: linear;
+}
+:global(body.motion-reduced) .vpc-palette > div {
+    animation-name: vpc-swatch-fade;
+    animation-duration: 180ms;
+    animation-delay: 0ms !important;
+    animation-timing-function: linear;
+}
+:global(body.motion-none) .vpc-bar,
+:global(body.motion-none) .vpc-palette > div { animation: none; }
+@keyframes vpc-bar-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+@keyframes vpc-swatch-fade {
+    from { opacity: 0; }
+    to { opacity: 0.85; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .vpc-bar, .vpc-palette > div { animation: none; }
 }
 </style>
