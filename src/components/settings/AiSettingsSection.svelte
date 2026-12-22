@@ -1,34 +1,36 @@
-<!-- src/components/settings/AiSettingsSection.svelte -->
-<!-- global velocity & kinetic airbot provider controls -->
 <script>
 import { onMount } from 'svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { settingsStore } from '../../lib/aerolux/store.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import {
-    loadAiSettings, saveAiSettings, applyProviderChange, validateExternal, createAiProvider,
+    loadAiSettings, saveAiSettings, applyProviderChange, validateExternal, createAiProvider, legacyApiKeyFrom,
     LOCAL_SAMPLING_DEFAULTS, LOCAL_SAMPLING_RANGES,
 } from '../../lib/aerolux/airbot/aiProvider.js';
 import AirbotServerControls from '../airbot/AirbotServerControls.svelte';
 import { createExternalTransport } from '../../lib/aerolux/airbot/externalTransport.js';
-import { externalWarning } from '../../lib/aerolux/airbot/airbotViewModel.js';
+import { t } from '../../stores/locale.svelte.js';
 import { resetAirbotModel } from '../../stores/airbot/airbot.svelte.js';
 import { refreshAiRuntime } from '../../stores/airbot/aiRuntime.svelte.js';
 
 const PROVIDERS = [
-    { id: 'local',    label: 'Local'    },
-    { id: 'external', label: 'External' },
+    { id: 'local',    labelKey: 'settings.airbot.providerLocal'    },
+    { id: 'external', labelKey: 'settings.airbot.providerExternal' },
 ];
 
 const SAMPLING_FIELDS = [
-    { key: 'temperature', label: 'Temperature', step: 0.05, primary: true,  hint: 'Increase this value to have more varied responses.' },
-    { key: 'top_p', label: 'Top P', step: 0.01, primary: true, hint: 'Keep the smallest set of tokens whose probabilities add up to this.' },
-    { key: 'top_k', label: 'Top K', step: 1, hint: 'Keep only the K most likely tokens. (0 turns this off.)' },
-    { key: 'min_p', label: 'Min P', step: 0.01, hint: 'Drop tokens below this fraction of the most likely token.' },
-    { key: 'repeat_penalty', label: 'Repeat penalty', step: 0.01, hint: 'Above 1 discourages repeating recent text.' },
-    { key: 'presence_penalty', label: 'Presence penalty', step: 0.05, hint: 'Above 0 encourages new topics.' },
-    { key: 'frequency_penalty', label: 'Frequency penalty', step: 0.05, hint: 'Above 0 discourages repeating the same tokens.' },
+    { key: 'temperature', labelKey: 'settings.airbot.samplingTemperature', step: 0.05, primary: true,  hintKey: 'settings.airbot.samplingTemperatureHint' },
+    { key: 'top_p', labelKey: 'settings.airbot.samplingTopP', step: 0.01, primary: true, hintKey: 'settings.airbot.samplingTopPHint' },
+    { key: 'top_k', labelKey: 'settings.airbot.samplingTopK', step: 1, hintKey: 'settings.airbot.samplingTopKHint' },
+    { key: 'min_p', labelKey: 'settings.airbot.samplingMinP', step: 0.01, hintKey: 'settings.airbot.samplingMinPHint' },
+    { key: 'repeat_penalty', labelKey: 'settings.airbot.samplingRepeatPenalty', step: 0.01, hintKey: 'settings.airbot.samplingRepeatPenaltyHint' },
+    { key: 'presence_penalty', labelKey: 'settings.airbot.samplingPresencePenalty', step: 0.05, hintKey: 'settings.airbot.samplingPresencePenaltyHint' },
+    { key: 'frequency_penalty', labelKey: 'settings.airbot.samplingFrequencyPenalty', step: 0.05, hintKey: 'settings.airbot.samplingFrequencyPenaltyHint' },
 ];
+const EXTERNAL_ERROR_KEYS = {
+    'Base URL must start with http:// or https://.': 'settings.airbot.baseUrlInvalid',
+    'Model name is required.': 'settings.airbot.modelRequired',
+};
 const primaryFields = SAMPLING_FIELDS.filter(f => f.primary);
 const advancedFields = SAMPLING_FIELDS.filter(f => !f.primary);
 
@@ -38,12 +40,44 @@ let switching = $state(false);
 let testing = $state(false);
 let result = $state('');
 let showKey = $state(false);
+// The API key is never part of persisted settings: it lives in the OS
+// keychain (Rust commands). This field only holds a not-yet-committed
+// key; `hasApiKey` reflects keychain status without exposing the key.
+let apiKeyInput = $state('');
+let hasApiKey = $state(false);
 
 onMount(async () => {
     ai = await loadAiSettings(settingsStore);
+    try {
+        // One-time migration: older builds stored a typed key in settings.
+        const legacy = legacyApiKeyFrom(await settingsStore.get('ai'));
+        if (legacy) {
+            await invoke('set_airbot_api_key', { key: legacy });
+            hasApiKey = true;
+            ai = await saveAiSettings(settingsStore, ai); // re-save strips the key
+        } else {
+            hasApiKey = await invoke('airbot_api_key_status');
+        }
+    } catch { /* keychain unavailable (e.g. browser dev): treat as no key */ }
 });
 
-// sampling –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+async function commitApiKey() {
+    const key = apiKeyInput.trim();
+    try {
+        if (key) {
+            await invoke('set_airbot_api_key', { key });
+            hasApiKey = true;
+        } else if (hasApiKey) {
+            await invoke('delete_airbot_api_key');
+            hasApiKey = false;
+        }
+        apiKeyInput = '';
+        await refreshAiRuntime();
+    } catch {
+        showToast(t('toasts.settings.failed'), 'error');
+    }
+}
+
 
 async function saveSampling() {
     ai = await saveAiSettings(settingsStore, ai);
@@ -63,7 +97,6 @@ async function resetSampling() {
     await saveSampling();
 }
 
-// providers ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 async function setProvider(provider) {
     if (switching || provider === ai.provider) return;
@@ -71,12 +104,12 @@ async function setProvider(provider) {
     try {
         const change = applyProviderChange(ai, provider);
         ai = await saveAiSettings(settingsStore, change.settings);
-        if (change.warn) warning = externalWarning();
+        if (change.warn) warning = t('settings.airbot.externalWarning');
         result = '';
         await resetAirbotModel();
         await refreshAiRuntime();
     } catch (e) {
-        showToast('Could not switch provider', 'error');
+        showToast(t('toasts.settings.couldNotSwitchProvider'), 'error');
     } finally {
         switching = false;
     }
@@ -91,19 +124,19 @@ async function saveExternal() {
 async function testConnection() {
     result = '';
     const check = validateExternal(ai.external);
-    if (!check.ok) { result = check.errors.join(' '); return; }
+    if (!check.ok) { result = check.errors.map(e => EXTERNAL_ERROR_KEYS[e] ? t(EXTERNAL_ERROR_KEYS[e]) : e).join(' '); return; }
     testing = true;
     try {
         const provider = createAiProvider(ai, { transport: createExternalTransport(invoke) });
         const r = await provider.probe();
         result = !r.reachable
-            ? 'Could not reach the endpoint.'
+            ? t('settings.airbot.endpointUnreachable')
             : r.toolCalling
-                ? `Reachable. Tool calling: ${r.toolMode === 'native' ? 'native' : 'prompt fallback'}.`
-                : 'Reachable, but tool calling was not detected. Airbot cannot run on this model.';
+                ? t('settings.airbot.reachableToolCalling', { mode: r.toolMode === 'native' ? t('settings.airbot.toolModeNative') : t('settings.airbot.toolModePromptFallback') })
+                : t('settings.airbot.reachableNoToolCalling');
     } catch {
-        result = 'The connection test failed.';
-        showToast('Connection test failed', 'error');
+        result = t('settings.airbot.connectionTestFailed');
+        showToast(t('toasts.settings.connectionTestFailed'), 'error');
     } finally {
         testing = false;
     }
@@ -125,8 +158,8 @@ function radioNav(e, values, current, pick) {
     {@const [min, max] = LOCAL_SAMPLING_RANGES[f.key]}
     <div class="al-setting-row">
         <div>
-            <div class="al-setting-label" id="samp-{f.key}-label">{f.label}</div>
-            <div class="al-setting-desc" id="samp-{f.key}-desc">{f.hint}</div>
+            <div class="al-setting-label" id="samp-{f.key}-label">{t(f.labelKey)}</div>
+            <div class="al-setting-desc" id="samp-{f.key}-desc">{t(f.hintKey)}</div>
         </div>
         <div class="al-setting-control">
             <input
@@ -148,12 +181,12 @@ function radioNav(e, values, current, pick) {
 
 {#if ai}
 <div class="al-settings-group" aria-busy={switching}>
-    <div class="al-settings-group-title">AI Model</div>
+    <div class="al-settings-group-title">{t('settings.airbot.title')}</div>
     <div class="al-card">
         <div class="al-setting-row">
             <div>
-                <div class="al-setting-label" id="ai-provider-label">Provider</div>
-                <div class="al-setting-desc" id="ai-provider-desc">Applies to Velocity and Kinetic Airbot.</div>
+                <div class="al-setting-label" id="ai-provider-label">{t('settings.airbot.provider')}</div>
+                <div class="al-setting-desc" id="ai-provider-desc">{t('settings.airbot.providerDescription')}</div>
             </div>
             <div class="al-setting-control" role="radiogroup" tabindex="-1"
                 aria-labelledby="ai-provider-label" aria-describedby="ai-provider-desc"
@@ -166,7 +199,7 @@ function radioNav(e, values, current, pick) {
                         tabindex={ai.provider === p.id ? 0 : -1}
                         disabled={switching}
                         onclick={() => setProvider(p.id)}
-                    >{p.label}</button>
+                    >{t(p.labelKey)}</button>
                 {/each}
             </div>
         </div>
@@ -174,18 +207,18 @@ function radioNav(e, values, current, pick) {
         {#if warning}
             <div class="al-warning" role="status">
                 <span>{warning}</span>
-                <button class="al-btn al-btn-sm al-btn-ghost" aria-label="Dismiss warning"
-                    onclick={() => (warning = '')}>Dismiss</button>
+                <button class="al-btn al-btn-sm al-btn-ghost" aria-label={t('settings.airbot.dismissWarning')}
+                    onclick={() => (warning = '')}>{t('settings.airbot.dismiss')}</button>
             </div>
         {/if}
 
         {#if ai.provider === 'local'}
             <div class="al-setting-row">
-                <div class="al-setting-desc">The model runs on this machine. Hardware checks apply.</div>
+                <div class="al-setting-desc">{t('settings.airbot.localDescription')}</div>
             </div>
             <AirbotServerControls />
 
-            <div class="al-settings-subgroup-title">Generation parameters</div>
+            <div class="al-settings-subgroup-title">{t('settings.airbot.generationParameters')}</div>
             {#each primaryFields as f}
                 {@render samplingRow(f)}
             {/each}
@@ -193,7 +226,7 @@ function radioNav(e, values, current, pick) {
             <details class="ai-advanced">
                 <summary class="ai-advanced-summary">
                     <span class="ai-advanced-chevron" aria-hidden="true">▸</span>
-                    Advanced sampling
+                    {t('settings.airbot.advancedSampling')}
                 </summary>
                 {#each advancedFields as f}
                     {@render samplingRow(f)}
@@ -201,14 +234,14 @@ function radioNav(e, values, current, pick) {
             </details>
 
             <div class="al-setting-row">
-                <div class="al-setting-desc">Changes apply to the next message.</div>
-                <button class="al-btn al-btn-sm" onclick={resetSampling}>Reset to defaults</button>
+                <div class="al-setting-desc">{t('settings.airbot.changesApplyNextMessage')}</div>
+                <button class="al-btn al-btn-sm" onclick={resetSampling}>{t('settings.airbot.resetToDefaults')}</button>
             </div>
         {:else}
             <div class="al-setting-row">
                 <div>
-                    <div class="al-setting-label" id="ext-url-label">Base URL</div>
-                    <div class="al-setting-desc" id="ext-url-desc">An OpenAI-compatible server, for example https://host or http://host:port.</div>
+                    <div class="al-setting-label" id="ext-url-label">{t('settings.airbot.baseUrl')}</div>
+                    <div class="al-setting-desc" id="ext-url-desc">{t('settings.airbot.baseUrlDescription')}</div>
                 </div>
                 <input class="al-input al-input--w-lg" type="url" inputmode="url"
                     aria-labelledby="ext-url-label" aria-describedby="ext-url-desc"
@@ -217,8 +250,8 @@ function radioNav(e, values, current, pick) {
             </div>
             <div class="al-setting-row">
                 <div>
-                    <div class="al-setting-label" id="ext-model-label">Model</div>
-                    <div class="al-setting-desc" id="ext-model-desc">The model name the server expects.</div>
+                    <div class="al-setting-label" id="ext-model-label">{t('settings.airbot.model')}</div>
+                    <div class="al-setting-desc" id="ext-model-desc">{t('settings.airbot.modelDescription')}</div>
                 </div>
                 <input class="al-input al-input--w-md" type="text"
                     aria-labelledby="ext-model-label" aria-describedby="ext-model-desc"
@@ -227,29 +260,30 @@ function radioNav(e, values, current, pick) {
             </div>
             <div class="al-setting-row">
                 <div>
-                    <div class="al-setting-label" id="ext-key-label">API key</div>
-                    <div class="al-setting-desc" id="ext-key-desc">Optional.</div>
+                    <div class="al-setting-label" id="ext-key-label">{t('settings.airbot.apiKey')}</div>
+                    <div class="al-setting-desc" id="ext-key-desc">{t('settings.airbot.apiKeyOptional')}</div>
                 </div>
                 <div class="al-setting-control">
                     <input class="al-input al-input--w-md"
                         type={showKey ? 'text' : 'password'}
                         aria-labelledby="ext-key-label" aria-describedby="ext-key-desc"
                         autocomplete="off" spellcheck="false" autocapitalize="off"
-                        bind:value={ai.external.apiKey} onchange={saveExternal} />
+                        placeholder={hasApiKey && !apiKeyInput ? '••••••••••' : ''}
+                        bind:value={apiKeyInput} onchange={commitApiKey} />
                     <button class="al-btn al-btn-sm" aria-pressed={showKey}
-                        aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                        onclick={() => (showKey = !showKey)}>{showKey ? 'Hide' : 'Show'}</button>
+                        aria-label={showKey ? t('settings.airbot.hideApiKey') : t('settings.airbot.showApiKey')}
+                        onclick={() => (showKey = !showKey)}>{showKey ? t('settings.airbot.hide') : t('settings.airbot.show')}</button>
                 </div>
             </div>
             <div class="al-setting-row">
                 <div>
-                    <div class="al-setting-label" id="ext-test-label">Connection</div>
+                    <div class="al-setting-label" id="ext-test-label">{t('settings.airbot.connection')}</div>
                     <div class="al-setting-desc" role="status" aria-live="polite">{result}</div>
                 </div>
                 <button class="al-btn al-btn-sm al-btn-blue" onclick={testConnection}
                     disabled={testing} aria-busy={testing}
                     aria-labelledby="ext-test-label">
-                    {testing ? 'Testing…' : 'Test connection'}
+                    {testing ? t('settings.airbot.testing') : t('settings.airbot.testConnection')}
                 </button>
             </div>
         {/if}
