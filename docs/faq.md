@@ -2,78 +2,85 @@
 
 ## Is Aerolux a Novation product?
 
-No. Aerolux is developed by Airborne. It is not affiliated with Novation or any other hardware company. It is built around Novation Launchpad hardware.
+No. Aerolux is developed independently by Airborne and is not affiliated with Novation.
 
-## Which Launchpad is supported?
+## Which Launchpad models are supported?
 
-The Launchpad Pro is the tested target and the hardware Aerolux is developed around. Other Launchpad generations and other MIDI grid controllers are not tested. Aerolux will list their ports, but output messages are Launchpad Pro messages and may be ignored. See [Compatibility](compatibility/index.md).
+Aerolux is built and tested for the **Launchpad Pro**. Other Launchpad models and MIDI grid controllers may appear in your port lists, but full compatibility is not confirmed, as Aerolux formats all outgoing messages around Launchpad protocols. See [Compatibility](compatibility/index.md) for details.
 
-## Do I need hardware to learn Aerolux?
+## Do I need a Launchpad to use Aerolux?
 
-No. The Kinetic preview and Velocity output work fully without a device. Hardware matters only for physical input and output.
+No. Kinetic includes a live on-screen preview, and Velocity calculates and displays gradients without connected hardware. You only need a physical device when recording pad input or viewing live hardware output.
 
 ## What is the difference between Velocity and Kinetic?
 
-Velocity builds gradients: sequences of palette indices from colour stops. Kinetic builds effects as node graphs on a canvas. A Velocity gradient can drive colour inside Kinetic. Think of Velocity as colour design and Kinetic as motion and structure design.
+**Velocity** builds stepped sequences of Launchpad palette colours from gradient stops. **Kinetic** builds animated visual effects by wiring nodes together on a canvas. Any Kinetic node with a gradient colour mode can draw colours directly from your current Velocity gradient.
 
-## What is the Stage?
+## What does Stage do?
 
-The Stage, inside Kinetic, places one or more Launchpad devices on the shared canvas. Effects are authored on the canvas and sampled through each device placement.
+**Stage** arranges one or more Launchpad devices on Kinetic's shared canvas. Each placed device samples the visual field directly beneath its own grid footprint. See [Stage](stage/index.md).
 
-## What is Ambience?
+## Can I play Launchpad pads to control Kinetic?
 
-Ambience is a live, layered atmosphere engine that optionally reacts to audio. Ambience is a separate runtime from the project editors and not part of the normal navigation for show authoring. See [Ambience](ambience/index.md).
+Hardware pad input works inside the **Note** node editor, rather than triggering nodes from the main canvas:
 
-## Can I press pads on my Launchpad to control Kinetic?
+* **While paused:** Pressing pads enters chord steps at the current playhead position.
+* **During playback:** Arm **Rec** to record held notes in real time.
 
-Yes, in the Note node editor. Connect the Launchpad port for a Stage device, open a Note node's editor, and press hardware pads. Paused, held pads write chord steps at the snapped playhead. Playing with Rec armed, held pads record notes at the playhead. Outside the editor, pad presses do not drive the graph or insert notes. See [MIDI input](midi/input.md).
+See [MIDI input](midi/input.md) for setup instructions.
 
-## Why does preview look smoother than hardware?
+## Why do on-screen preview colours differ from hardware colours?
 
-Kinetic works in continuous 6-bit RGB. Palette display mode on hardware snaps colours to the nearest usable palette entry, skipping index 0.  SysEx display mode on a Stage device sends unsnapped values if you would like to view your lights in full 6-bit RGB similar to the preview, however your exported MIDI files will always be quantised to the palette used.
+In **Palette** display mode, Kinetic snaps 6-bit RGB values to the nearest usable Launchpad palette entry before sending them to hardware. **SysEx** display mode sends unsnapped 6-bit RGB values directly to supported devices. Regardless of your preview mode, exported MIDI files always encode palette indices. See [MIDI output](midi/output.md).
 
-## Why did my wire disappear?
+## Why did a wire disappear when I connected a new one?
 
-Each input port holds one wire. Connecting a second source to the same input silently replaces the first. Fan-out from one output to many inputs is fine.
+Each input port on a node accepts only one wire at a time. Connecting a second source to an occupied input automatically replaces the existing wire. Output ports, however, can connect to multiple inputs simultaneously.
 
-## Why is part of my graph dark with no error?
+## Why is part of my graph dark?
 
-Common causes are a wire cycle, which renders unlit without a visible warning, a bypassed generator, an unwired input, a node Active range that excludes the playhead, or an effect positioned outside every Stage footprint. [Preview is dark](troubleshooting/preview-is-dark.md) works through them in order.
+If a section of your preview or hardware output stays unlit, check for the following:
+
+* A loop (wire cycle) in your node connections.
+* A bypassed generator node or an unconnected input port.
+* A node whose **Active** range does not cover the current playhead position.
+* An effect positioned outside the footprint of all enabled Stage devices.
+
+See [Preview is dark](troubleshooting/preview-is-dark.md) for step-by-step checks.
 
 ## How do I save my work?
 
-Use File, Save or `Cmd` or `Ctrl`+`S`. Projects are .alx files containing both Velocity and Kinetic state. Presets are separate and live in the application preset store. See [Project files](reference/project-files.md).
+Select **File > Save** or press `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux). An `.alx` project file stores your Velocity, Kinetic, and Stage states together, while Velocity presets are saved separately. See [Project files](reference/project-files.md).
 
-## Does a project remember my Launchpad connection?
+## Does a project remember its MIDI port connections?
 
-No. Live port connections are only remembered per session. Project files save device placements and settings, with ports cleared on save and load. Choose the port again in Stage after reopening.
+No. MIDI port assignments are session-specific and clear whenever you save or load a project. Re-select your MIDI ports in **Stage** after opening an `.alx` file.
 
-## Can Kinetic export a MIDI file for Ableton or another player?
+## Can Kinetic export MIDI?
 
-Yes. Export MIDI in the Kinetic header writes one format 0 .mid file per enabled Stage device, with palette indices as velocities on channel 0. Players that can interpret velocity as Launchpad colour will reproduce the effect, players that treat velocity as loudness will not. `Send to Live` through the bridge is the Ableton specific path when the bridge is connected.
+Yes. Kinetic exports one Standard MIDI File per enabled Stage device, encoding Launchpad palette indices as note velocities. Any external software playing those files must map note velocities to Launchpad palette colours to display the lightshow accurately. If the Aerolux bridge is connected, you can also use **Send to Live** to push clips directly to Ableton Live. See [MIDI output](midi/output.md).
 
-## Can I import a MIDI lightshow?
+## Can I import an existing MIDI lightshow?
 
-Yes, with Clip Import in Kinetic, for standard MIDI files of format 0 or 1. Note numbers are interpreted through the Launchpad Pro Drum Rack layout and velocities as palette indices. Velocity also has an Ableton injection path that rewrites palette velocities inside an existing .mid file. See [MIDI input](midi/input.md) and [MIDI output](midi/output.md).
+Yes. **Clip Import** loads Standard MIDI Files onto the canvas, and the **Note** node can import MIDI files into an editable step pattern. Aerolux reads incoming note numbers using the Launchpad Pro Drum Rack layout and interprets note velocities as palette indices. See [MIDI input](midi/input.md).
 
-## Is Airbot required?
+## Is Airbot required to use Aerolux?
 
-No. Airbot is optional. Kinetic and Velocity are fully manual without it. Airbot needs either a downloaded local llama.cpp model with GPU acceleration, or an external OpenAI-compatible endpoint you configure. See [Airbot](airbot/index.md).
+No. Both Velocity and Kinetic work fully without Airbot. If you choose to enable it, Airbot can run using a local model or an external OpenAI-compatible provider. See [Airbot](airbot/index.md) for provider setup and data handling details.
 
-## Will Airbot change my graph by itself?
+## Does Airbot edit my Kinetic graph automatically?
 
-No. Kinetic Airbot works on a shadow copy. Advise never mutates. Fix proposes repairs that must be loaded by you, and loading can be undone. Velocity Airbot generation produces candidate gradients to load or download. The agentic Velocity panel is the exception in immediacy: in single mode it applies structured edits to the open gradient, still as ordinary gradient actions that can be undone.
+No. In Kinetic, Airbot works on a separate copy of your graph:
 
-## Why does Airbot say my endpoint cannot run?
+* **Advise** is read-only and answers questions without modifying anything.
+* **Fix** proposes graph repairs for you to review before loading them into your project (and any loaded changes can be undone).
 
-External endpoints must be reachable, serve the configured model, support tool calling through Aerolux probes, and have a known context window of at least 16384 tokens. A reachable endpoint without tool calling is not sufficient for graph work. Advise has a limited plain completion fallback in some cases.
+Velocity's Airbot panels work slightly differently: the generative panel produces a candidate gradient for you to load, whereas the editing panel applies structured changes directly to your open gradient, which you can undo at any time.
 
-## What audio does Ambience record?
+## Why won't Airbot connect to my endpoint?
 
-Ambience analyses audio on your machine. It does not record or upload audio. Perception, mapping and learning features work from measured features and estimates derived locally on-device. Personalisation training data and profiles are local files. See [Ambience](ambience/index.md).
+Endpoint requirements depend on the specific Airbot task and your provider's capabilities. Check [Models and providers](airbot/models-and-providers.md) for verified requirements and troubleshooting steps.
 
-## Is Aerolux finished software?
+## Does Ambience record or upload audio?
 
-No. Aerolux is alpha software with known and unknown bugs. If you do encounter one, please let Airborne know by either:  
-1. Flagging it on GitHub.
-2. Informing Airborne directly in his [Discord server](https://discord.gg/PfktWrR).
+No. Ambience analyses system audio locally on your machine. It never records audio files or uploads audio, analysis data, or training data, and all personalisation profiles stay stored locally. See [Ambience](ambience/index.md).

@@ -1,59 +1,49 @@
 # Workflow
 
-Aerolux projects hold two things at once: a Velocity gradient and a Kinetic graph. Most users move between them in a fairly consistent order, even though nothing forces that order. This page describes the common path from an empty project to a finished, playable lightshow.
+Every Aerolux project holds two main components: a **Velocity** gradient and a **Kinetic** node graph. You can start working in either editor; the sequence below outlines a typical path from a blank project to hardware playback and export.
 
-## 1. Start a project
+## Creating or opening a project
 
-From Home, choose New Project and then either Velocity or Kinetic, or use File, New Project in the application menu. You can also open an existing .alx file from Home, from the recent projects list, or with `Cmd` or `Ctrl`+`O`.
+* **Start fresh:** Select **New Project** on the Home screen, or go to **File > New Project**.
+* **Resume existing work:** Select **File > Open** to load an `.alx` project file.
 
-A new project starts with a default two stop Velocity gradient and an empty Kinetic graph with one canvas Output node, unless you turn that default Output node off in Settings. Both editors always exist in a project file. Opening a project requires both the Velocity and Kinetic sections to be present and valid, so a .alx file made by another tool will be rejected.
+An `.alx` file stores both your Velocity and Kinetic data together, even if you only work in one editor. Save regularly with `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux). Whenever Aerolux overwrites an existing file, it automatically saves a `.bak` backup alongside it. See [Project files](reference/project-files.md) for full details.
 
-Save early with `Cmd` or `Ctrl`+`S`. Aerolux writes a backup copy to the same path with .bak appended before overwriting an existing file. That backup is a safety copy on disk. There is no in-app restore button for it yet, so keep it in mind if a save goes wrong.
+## Building a gradient in Velocity
 
-## 2. Build colours in Velocity
+In the **Velocity** editor, place colour stops along the gradient track, choose an interpolation method and easing curve, and set the number of discrete output steps. Aerolux maps each step to a Launchpad palette index.
 
-Open Velocity and build the gradient first if your show depends on a particular colour story. Place stops on the gradient track, pick colours from the 127 entry Launchpad palette, choose an algorithm and easing, and set the number of steps. The gradient you build is registered live as the current gradient, which Kinetic nodes can use in Gradient mode.
+Any Kinetic node set to a gradient colour mode automatically draws from your current Velocity gradient. To reuse a gradient across other projects, save it as a preset in the **Output** card; presets are stored separately from your `.alx` project file.
 
-Save gradients you want to reuse as presets from the Output card. Presets are stored in the application preset store and can be used across projects on the same machine. Exporting presets to a JSON file is useful for moving them to another machine.
+## Building an effect in Kinetic
 
-## 3. Build effects in Kinetic
+1. Add a generator node (such as **Sweep**) and an **Output** node to the canvas, then wire the generator directly to the Output node.
+2. Insert processing nodes between them to reshape the field, shift colours, or blend multiple fields together. Every node operates on a shared canvas field, and Stage devices sample the exact region sitting beneath them.
+3. Use the transport bar to play, pause, scrub, or loop your graph.
 
-Open Kinetic and add nodes from the node menu on the left panel, by dragging them onto the canvas, clicking on them, or by double-clicking an empty space on the graph to search for a node at that position. Connect nodes from left to right: generators and shapes on the left, processing nodes in the middle, Output on the right.
+Aerolux measures time in **ticks**. At the default tempo of 120 BPM and 96 ticks per beat, a 768-tick timeline equals eight beats.
 
-A minimal first graph is a generator, such as Sweep, wired into Output. From there, insert processing nodes between them. Transforms move or rotate the pattern. Colour nodes recolour it. Temporal nodes retime stateless patterns. Simulations and particle modifiers add state and motion. Utility nodes combine fields.
+## Arranging devices on the Stage
 
-Use the transport bar to play, pause, scrub and loop. The transport works in ticks. At the defaults of 120 BPM and 96 ticks per beat, one beat is 96 ticks and a 768 tick project is eight beats long.
+Every new project begins with one Stage device placed at the canvas origin. Open the **Stage** editor from the Kinetic header to add more devices, adjust their positions and rotations, or toggle which devices are enabled.
 
-## 4. Place devices on Stage
+Because each device samples its own area of the shared canvas, visual patterns flow across multiple Launchpads automatically. To send live lighting to physical hardware, assign a MIDI output port to each device; if you are working without hardware, the on-screen preview runs without a MIDI port selected. See [Stage](stage/index.md) for more information.
 
-If your show only uses one Launchpad, the Stage needs little attention: the default device sits at the canvas origin. If you use more than one device, open the Stage from the Kinetic header and position, rotate and name each device. The canvas is shared, so an effect authored across a wide area will be split across devices by their placements. More on exporting multi-device effects later.
+## Refining and previewing
 
-Set one device as primary. The primary device is used as the reference in the Output target selector and in several fallbacks, including where particle modifiers stamp newly seeded particles.
+Once your core effect is running, you can fine-tune timing and structure:
 
-## 5. Refine with automation and ranges
+* **Automation and control:** Add keyframes to any animatable parameter, restrict when a node runs by setting an **Active** range, bypass nodes temporarily, or bundle multiple nodes into a single group.
+* **Kinetic preview:** Displays all enabled Stage devices at the current playhead position. In the default **Palette** display mode, preview colours snap to the nearest Launchpad palette colour so the screen matches physical hardware. Switching Stage to **SysEx** display mode outputs unsnapped 6-bit RGB values instead. See [Execution](kinetic/execution.md) and [MIDI output](midi/output.md) for details.
+* **Velocity preview:** Uses its own **Launchpad Preview** panel to send gradients directly to hardware, running independently of Kinetic's preview and live MIDI output.
 
-Once a graph works statically, add time variation. Parameters marked `Animatable` in the inspector can be keyframed at the playhead. Automation lanes interpolate with Hold, Linear, Ease In, Ease Out or Ease In/Out, and rate-like parameters such as sweep speed are integrated over time.
+## Exporting or sending to a DAW
 
-Individual nodes can also be gated to an Active range of ticks, bypassed without removing them, and grouped into composites when a section gets large. Grouping is worth doing before a section becomes hard to read: composites nest, and you can open them from the breadcrumb or by double-clicking the composite node.
+* **MIDI export:** Kinetic exports one Standard MIDI File per enabled Stage device. Notes follow the Launchpad Pro Drum Rack layout, with note velocities encoding the corresponding palette indices. See [MIDI output](midi/output.md) for exact formatting and sampling rules.
+* **Ableton Live integration:** When the Aerolux bridge is connected to Ableton Live, select **Send to Live** to push or update a MIDI clip for every enabled Stage device.
+* **Importing MIDI:** You can bring external MIDI files back into Kinetic using either **Clip Import** or the **Note** node.
 
-## 6. Preview and connect hardware
+## Optional features
 
-The Kinetic preview shows exactly what the Output field produces on each Stage device, including devices with no hardware connected. Connect a Launchpad in the Stage by choosing its output port. Live output then follows the same sampling as the preview, at a refresh rate you choose in Stage from 24 to 240 frames per second, or unlimited.
-
-Velocity has its own Launchpad Preview panel for checking a gradient on hardware. These two preview modes are not interlinked!
-
-## 7. Export
-
-Export from Kinetic produces one standard MIDI file per enabled Stage device. Each file contains note on and note off events on MIDI channel 0, where the velocity is a Launchpad palette index from 0 to 127 and 0 means off.
-
-If you use Ableton Live with the Aerolux bridge, Send to Live creates or updates a clip per device instead of writing files. That path needs the bridge connected and at least one enabled device.
-
-Imported MIDI fits the workflow in reverse. Clip Import plays an existing .mid file inside Kinetic, mapped through the Launchpad Pro grid. The Note node is the in-graph equivalent for patterns you draw yourself. You can also import MIDI files within the Note node, and open Clip Import nodes as a Note node.
-
-## 8. Optional: Airbot
-
-Airbot fits at the edges of this workflow rather than in the middle of it. Use Advise to understand a graph you inherited or no longer remember. Use Fix when a graph has validation problems and you want a proposed repair to inspect before loading it. In Velocity, Airbot generation is a starting point for a gradient, after which the normal Velocity tools take over. Airbot is built to run locally with external model support available. You are always in charge of your data while using the local model.
-
-## 8. Ambience
-
-Ambience is a separate idle-lighting page. It is merely meant to be used as idle lighting for your devices when they are not in use. You are not able to export any MIDI files from Ambience.
+* **Airbot:** Assists inside both editors depending on the active mode. In Kinetic, it answers questions about your graph or suggests edits, which you must review and approve before they load into your project. In Velocity, dedicated panels generate or modify gradients. See [Airbot](airbot/index.md).
+* **Ambience:** Runs separately from the main project workflow. It renders live, layered lighting scenes and can analyse local audio, though it does not export as a Kinetic MIDI lightshow. See [Ambience](ambience/index.md).

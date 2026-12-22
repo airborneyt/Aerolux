@@ -1,38 +1,45 @@
 # The Library
 
-Welcome to the Library! This is where you'll find all the documentation and guides you need to navigate and use Aerolux. The tutorials and guides have been written with clarity and ease of understanding in mind. If you ever have trouble with a particular feature or need further assistance, feel free to reach out to Airborne through his [Discord server](https://discord.gg/PfktWrR).
+Welcome to the Library — the official manual and guide collection for **Aerolux**. 
 
-Aerolux is a Launchpad lightshow production suite made by Airborne. Aerolux is built and tested around the Novation Launchpad Pro. Its internal canvas and MIDI design may suit other MIDI grid controllers in principle, but Aerolux currently produces Launchpad SysEx for hardware output and Launchpad note layouts for MIDI files, so other hardware may not work as intended.
+Because Aerolux takes an original approach to designing lightshows, these guides are built from the ground up to explain how the software thinks and works. If you get stuck on a feature or want to share what you are building, you can reach Airborne directly on his [Discord server](https://discord.gg/PfktWrR).
+
+## What is Aerolux?
+
+Aerolux is a desktop application for designing and exporting Launchpad lightshows. Rather than relying on a single timeline, it separates lightshow creation into two distinct editors alongside a live background mode:
+
+* **Velocity (Gradient editor):** Builds colour transitions across your Launchpad pads using palette colours, presets, and automation.
+* **Kinetic (Visual node editor):** Builds animated patterns and effects by wiring logic blocks (nodes) together on a visual canvas. If you use multiple Launchpads, you can arrange them on a shared **Stage** so animations flow across all your hardware at once.
+* **Ambience (Idle lighting mode):** Runs standalone, layered lighting scenes—including audio-reactive patterns—when you are not playing a scripted lightshow.
 
 ## Start here
 
-- [Introduction](introduction.md): what Aerolux is and how its parts fit together.
-- [Getting started](getting-started/index.md): install Aerolux, connect a device, and make a first lightshow.
-- [Workflow](workflow.md): the order most shows are built in, from gradient to exported MIDI file.
+If you are new to Aerolux, read these three pages in order:
 
-## The editors
+* [Introduction](introduction.md): How the separate editors, devices, and files fit together.
+* [Getting started](getting-started/index.md): Install Aerolux, create a project, connect your hardware, and build a basic lightshow.
+* [Workflow](workflow.md): Follow a typical route from a blank project to live hardware preview and MIDI export.
 
-- [Velocity](velocity/index.md): gradient building for Launchpad palettes, with presets, complementary gradients, Python batch generation, a Launchpad preview and optional Airbot generation.
-- [Kinetic](kinetic/index.md): node-based visual programming on an infinite canvas, with generators, shapes, transforms, colour, temporal, utility, simulation and particle modifier nodes.
-- [Stage](stage/index.md): Kinetic's device placement. The Stage arranges one or more Launchpad grids in a shared canvas so a single effect can span several devices.
-- [Ambience](ambience/index.md): a live, audio-reactive atmosphere engine that drives a Launchpad from layered generative modes and music analysis.
-- [Airbot](airbot/index.md): optional AI assistance for Kinetic graphs and Velocity gradients, using a local llama.cpp model or an external OpenAI-compatible endpoint.
+## Editors and features
+
+* [Velocity](velocity/index.md): Create colour gradients from Launchpad palettes, apply presets, and automate transitions.
+* [Kinetic](kinetic/index.md): Design generative and reactive visual effects by connecting nodes on a canvas.
+* [Stage](stage/index.md): Arrange and configure multiple Launchpads so they read from a shared Kinetic canvas.
+* [Ambience](ambience/index.md): Run layered background lighting scenes with optional local audio analysis.
+* [Airbot](airbot/index.md): Use optional AI assistance when working inside Kinetic and Velocity.
 
 ## Reference
 
-- [MIDI](midi/index.md): how Aerolux sends SysEx to a Launchpad, how palette colours are snapped, and how MIDI files are exported and imported.
-- [Compatibility](compatibility/index.md): what is tested, what the Launchpad Pro layout expects, and what to expect from other MIDI grid controllers.
-- [Reference index](reference/index.md)
-- [Keyboard shortcuts](reference/keyboard-shortcuts.md)
-- [Settings](reference/settings.md)
-- [Project files](reference/project-files.md): the .alx format, what is saved, and what is not.
-- [Terminology](reference/terminology.md)
+* [MIDI](midi/index.md): Configure MIDI input and output, palette mapping, and file exports.
+* [Compatibility](compatibility/index.md): Check tested hardware and MIDI controller behaviour.
+* [Settings](reference/settings.md): Adjust application preferences and audio or MIDI defaults.
+* [Project files](reference/project-files.md): Understand how Aerolux saves and organises your work.
+* [Keyboard shortcuts](reference/keyboard-shortcuts.md): Speed up editing with key bindings.
+* [Terminology](reference/terminology.md): Look up definitions for Aerolux-specific terms.
 
 ## Help
 
-- [FAQ](faq.md)
-- [Troubleshooting](troubleshooting/index.md)
+* [FAQ](faq.md): Answers to common questions about setup, licensing, and usage.
+* [Troubleshooting](troubleshooting/index.md): Fix connection issues, missing MIDI ports, and playback errors.
 
-If you are new to Launchpad lightshows, read [Introduction](introduction.md) first, then work through [Creating your first lightshow](getting-started/creating-your-first-lightshow.md). If you already know the traditional pad-by-pad approach, the [Workflow](workflow.md) page explains how Velocity gradients and Kinetic graphs replace the slow parts of that process.
-
-Aerolux is not a Novation product and it is not affiliated with Novation.
+> **Hardware note:** Aerolux is built and tested primarily for the **Launchpad Pro**. Other MIDI ports may appear in your device lists, though full compatibility is not guaranteed. Check [Compatibility](compatibility/index.md) before starting a project on other hardware.

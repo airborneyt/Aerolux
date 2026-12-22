@@ -1,49 +1,42 @@
 # First launch
 
-Aerolux opens on the Home page. Home shows two large actions for a new project and opening a project and a list of recent projects below that. Recent projects are kept in the application store and capped by the Max recent projects setting, which defaults to 200. Pinned recents are kept even when older entries are pushed out by that cap. The Home page also shows you informative quick-tips on the right.
+Aerolux opens to the **Home** screen, where you can start a new project, open an existing `.alx` file, or reopen recent work.
 
-## The sidebar
+Your recent projects list holds up to **200** entries by default (adjustable via the **Max recent projects** setting). Pinning a project locks it to the list so Aerolux will not drop it when pruning older entries to stay under the limit.
 
-The left sidebar switches between the main pages:
+## Navigating with the sidebar
 
-- Home
-- Velocity
-- Kinetic
-- Ambience
-- Library
-- Settings
+The left sidebar switches between **Home**, **Velocity**, **Kinetic**, **Ambience** (once unlocked), **Docs**, and **Settings**. Switching between these views preserves your current work without discarding unsaved changes. If you have unsaved edits when opening another project, creating a new project, or quitting Aerolux, the application prompts you to save first.
 
-The native application menu also has shortcuts for these pages on macOS, Windows and Linux. Home is `Cmd` or `Ctrl`+`1`, Velocity is `Cmd` or `Ctrl`+`2`, Kinetic is `Cmd` or `Ctrl`+`3`, and Settings is `Cmd` or `Ctrl`+`,` (comma).
+You can also jump directly between views using global keyboard shortcuts:
 
-## Creating your first project
+| View | macOS | Windows / Linux |
+|---|---|---|
+| **Home** | `Cmd+1` | `Ctrl+1` |
+| **Velocity** | `Cmd+2` | `Ctrl+2` |
+| **Kinetic** | `Cmd+3` | `Ctrl+3` |
+| **Settings** | `Cmd+,` | `Ctrl+,` |
 
-Choose New Project on Home, or use File, New Project (`Cmd` or `Ctrl`+`N`). Aerolux asks whether the new project should start in Velocity or Kinetic, unless you have set a default editor in Settings. Settings, Default editor, can be left unset so that you are asked each time, or set to Velocity or Kinetic.
+See [Keyboard shortcuts](../reference/keyboard-shortcuts.md) for the full shortcut list.
 
-A new project contains:
+## Creating a project
 
-- A Velocity gradient with two stops, palette colour 1 at position 0 and palette colour 48 at position 1, 16 steps, the RGB nearest algorithm and linear easing, unless your Settings defaults for Velocity steps, algorithm and easing say otherwise.
-- An empty Kinetic graph.
-- One canvas Output node at a default position, unless you turn off Add an Output node to new Kinetic graphs in Settings.
-- One Stage device at the canvas origin, named with the first LP instance name, enabled and set as primary.
-- Kinetic transport defaults from Settings: 120 BPM, 96 ticks per beat and a 768 tick duration unless you changed them.
+Select **New Project** on the Home screen, or go to **File > New Project** (`Cmd+N` on macOS, `Ctrl+N` on Windows/Linux). If you have not chosen a **Default editor** in Settings, Aerolux asks whether you want to open the new project in Velocity or Kinetic.
 
-Switching pages never discards unsaved work by itself. If you try to open, create or quit with unsaved changes, Aerolux asks whether to save first.
+Every new project is initialised with ready-to-use defaults across both editors:
 
-## Saving
+* **Velocity gradient:** Starts with two colour stops—palette index `1` at position `0` and palette index `48` at position `1`—using the default step count, interpolation algorithm, and easing curve configured in Settings.
+* **Kinetic graph:** Starts with a single **Output** node on an empty canvas (unless **Add an Output node to new Kinetic graphs** is turned off in Settings).
+* **Stage:** Includes one enabled device positioned at the canvas origin (`0, 0`) and marked as primary.
+* **Transport:** Defaults to **120 BPM**, **96 ticks per beat**, and a **768-tick** total duration (eight beats), adjustable in Settings.
 
-Use File, Save (`Cmd` or `Ctrl`+`S`) to save to the current .alx path, and File, Save As (`Cmd` or `Ctrl`+`Shift`+`S`) to choose a new path. The file dialog filters for .alx project files and suggests the last project folder you used, if one is remembered in Settings.
+## Saving your project
 
-Before overwriting an existing file, Aerolux copies the old file to a sibling file with .bak appended. Project files are plain JSON text with an aerolux flag at the top level. See [Project files](../reference/project-files.md).
+* **Save:** Select **File > Save** (`Cmd+S` / `Ctrl+S`) to write changes to your current `.alx` file.
+* **Save As:** Select **File > Save As** (`Cmd+Shift+S` / `Ctrl+Shift+S`) to save a copy under a new name or location.
 
-## Settings worth a first look
+`.alx` project files are stored as structured JSON documents. Whenever you overwrite an existing project, Aerolux automatically creates a sibling `.bak` backup file beforehand. See [Project files](../reference/project-files.md) for details on file structure and restoring backups.
 
-Open Settings before you build anything large and check:
+## Configuring Settings
 
-- Theme mode, accent colour and transparency.
-- Motion tier, if animation in the interface bothers you. The options are full motion, reduced motion and no motion.
-- Language, which defaults to following your system language.
-- Sound toggles and volume sliders for interface sounds, the original soundtrack player and sound effects.
-- Activity, which controls Discord Rich Presence.
-- Default editor, Velocity defaults and Kinetic transport defaults described above.
-
-Everything in Settings is stored in the application settings file and survives restarts. Reset all settings in Settings restores the defaults listed in [Settings reference](../reference/settings.md).
+Open **Settings** (`Cmd+,` / `Ctrl+,`) to customise interface appearance, motion, language, UI sound effects, haptics, your default startup editor, Velocity and Kinetic transport defaults, the recent projects cap, and Discord Rich Presence. See the [Settings reference](../reference/settings.md) for every available option.

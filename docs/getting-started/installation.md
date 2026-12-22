@@ -1,29 +1,32 @@
 # Installation
 
-Aerolux is a desktop application. Aerolux is built for macOS, Windows and Linux, on both x86 and ARM platforms.
+Aerolux is a desktop application available for macOS, Windows, and Linux.
 
-## Platforms
+## Supported platforms
 
-| Platform | Builds produced by the release workflow |
+| Platform | Available build |
 |---|---|
-| macOS | Apple silicon (aarch64) and Intel (x86_64) builds |
-| Windows | NSIS installer build |
-| Linux | Ubuntu and ARM builds |
+| **macOS** | Apple silicon (`aarch64`) and Intel (`x86_64`) `.dmg` disk images |
+| **Windows** | NSIS installer (`.exe`) |
+| **Linux** | Ubuntu (`x86_64`) and ARM packages |
 
-Aerolux is alpha software. Expect rough edges, and keep backups of important project files.
+## Installing Aerolux
 
-## Installing
+1. Download the release build matching your operating system.
+2. Run the installer for your platform:
+   * **macOS:** Open the `.dmg` file and drag **Aerolux** into your **Applications** folder.
+   * **Windows:** Run the NSIS installer and follow the on-screen prompts.
+   * **Linux:** Install the supplied package for Ubuntu-based distributions.
 
-Download the build for your platform from the Aerolux release, then install it in the usual way for that platform: open the .dmg on macOS and move or install the application, run the NSIS installer on Windows, or install the Linux package produced for Ubuntu based systems.
+### Display requirements
 
-The Aerolux window opens at 1920 by 1080 by default and cannot be resized below 1440 by 900. If your screen is smaller than that, Aerolux may still run, but parts of the interface will be cramped or clipped. A larger display is strongly recommended, especially for Kinetic with its node menu, canvas and inspector visible at once.
+Aerolux launches at **1920 × 1080** pixels and enforces a minimum window size of **1440 × 900** pixels. On displays smaller than 1440 × 900, panels and controls may appear clipped or crowded.
 
-## Hardware you need
+## Hardware and optional AI model
 
-Nothing is required to install or to learn Aerolux. For live output you need a Novation Launchpad Pro connected by USB MIDI. Only the Launchpad Pro has been tested with Aerolux hardware output. Other MIDI grid controllers can be selected as output ports, but Aerolux sends Launchpad Pro SysEx, which other devices may ignore.
+* **Launchpad hardware:** You do not need a Launchpad connected to install Aerolux or use its on-screen previews. Live hardware output is tested specifically with the **Launchpad Pro**; other MIDI controllers may appear in port lists, though full compatibility is not confirmed. See [Compatibility](../compatibility/index.md) for details.
+* **Airbot local model:** Airbot's local AI model is entirely optional and is not bundled with the installer. You can download it separately from inside Aerolux — see [Models and providers](../airbot/models-and-providers.md) for system requirements and setup instructions.
 
-Airbot's local model is optional and much larger than the application. It is downloaded separately from inside Aerolux, only if you choose to set it up, and it checks your hardware before it will run well. See [Airbot configuration](../airbot/configuration.md).
+## Updating Aerolux
 
-## Updating
-
-Aerolux features auto-updates and can prompt you when a new one is available. You can check for updates from the Help menu, and from Settings. You can also choose to skip a version.
+Aerolux notifies you automatically when a new release is available, and gives you the option to skip a version. You can also check for updates manually at any time from the **Help** menu or **Settings**.
