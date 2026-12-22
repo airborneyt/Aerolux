@@ -12,7 +12,8 @@ import {
 } from './shadowGraph.js';
 import { renderCandidatePreview } from './candidateRender.js';
 import { contextCheck } from './capabilities.js';
-import { diffGraphs, summariseDiff } from './graphDiff.js';
+import { diffGraphs, summariseDiff, summariseDiffEntries } from './graphDiff.js';
+import { t } from '../../../stores/locale.svelte.js';
 
 export const IDEATE_CANDIDATE_COUNT = 3;
 const MIN_COUNT = 1;
@@ -20,7 +21,6 @@ const MAX_COUNT = 8;
 
 export const APPROACHES = Object.freeze(['minimal', 'layered', 'motion-led']);
 
-// one generation per candidate; a transport retry may use the second evaluation
 export const IDEATE_BUDGET = Object.freeze({
     ...AUTONOMOUS_BUDGET,
     maxTurns: 1,
@@ -40,7 +40,7 @@ function makeId(prefix) {
     return `${prefix}_${Date.now().toString(36)}_${++idCounter}`;
 }
 
-async function generateCandidate({ goal, index, count, base, model, capabilities, transport, engineContext, resolveField, activityLog, cancellation, batchRunId, sampleFrame }) {
+async function generateCandidate({ goal, index, count, base, model, capabilities, transport, engineContext, resolveField, activityLog, cancellation, batchRunId, sampleFrame, history = [], liveContext = null }) {
     const approach = APPROACHES[index % APPROACHES.length];
     const candidateRunId = `${batchRunId}_c${index + 1}`;
     const createdAt = Date.now();
@@ -61,19 +61,24 @@ async function generateCandidate({ goal, index, count, base, model, capabilities
         runId: candidateRunId,
         systemPrompt: IDEATE_SYSTEM_PROMPT,
         trackProgress: false,
+        history,
+        liveContext,
     });
 
     if (result.status === 'cancelled') return { cancelled: true };
 
+    const candidateDiff = diffGraphs(base, result.graph);
     const variation = {
         variationId: makeId('var'),
         runId: candidateRunId,
         source: 'ideate',
-        label: approach,
+        label: t(`airbot.ideate.approach.${approach}`),
+        labelKey: `airbot.ideate.approach.${approach}`,
         graph: result.graph,
         createdAt,
         summary: result.summary ?? null,
-        diff: summariseDiff(diffGraphs(base, result.graph)),
+        diff: summariseDiff(candidateDiff),
+        diffEntries: summariseDiffEntries(candidateDiff),
     };
 
     if (result.status === 'error') {
@@ -87,15 +92,6 @@ async function generateCandidate({ goal, index, count, base, model, capabilities
     return { ...variation, status, issues: validation.issues, preview, error: null };
 }
 
-/**
-    generates one Ideate batch from a live snapshot. the snapshot's fingerprint is kept
-    with the batch so load can detect a live graph that changed since generation
-
-@param {{goal:string, live:{graph:Object, fingerprint:string}, count?:number, model:Object,
-    capabilities:Object, transport?:Object, engineContext?:Object, resolveField?:Function,
-    activityLog?:Object, cancellation?:Object, store:Object}} opts
-@returns {Promise<{status:string, termination:string, batch:Object|null, candidates:Array}>}
-*/
 export async function runIdeate({
     goal,
     live,
@@ -109,6 +105,8 @@ export async function runIdeate({
     cancellation = createRunCancellation(),
     store,
     sampleFrame,
+    history = [],
+    liveContext = null,
 }) {
     if (!capabilities?.toolCalling || !contextCheck(capabilities).ok) {
         return { status: 'error', termination: 'capability', batch: null, candidates: [] };
@@ -123,6 +121,7 @@ export async function runIdeate({
         const candidate = await generateCandidate({
             goal, index: i, count: n, base: live.graph, model, capabilities, transport,
             engineContext, resolveField, activityLog, cancellation, batchRunId, sampleFrame,
+            history, liveContext,
         });
         if (candidate.cancelled) return { status: 'cancelled', termination: 'cancelled', batch: null, candidates };
         candidates.push(candidate);
@@ -139,11 +138,6 @@ export async function runIdeate({
     return { status: 'completed', termination: 'done', batch, candidates };
 }
 
-/**
-    loads one candidate into the live graph: exactly one undo step, no agent resume.
-    refuses candidates that failed or are invalid, and refuses if the live graph has
-    diverged since generation (unless force is set)
-*/
 export function loadIdeateCandidate({ store, variationId, context = {}, resolveField = null, force = false }) {
     const batch = store.getIdeateBatch();
     const candidate = batch?.candidates.find(c => c.variationId === variationId);
@@ -157,7 +151,6 @@ export function loadIdeateCandidate({ store, variationId, context = {}, resolveF
     return { ok: true, variationId };
 }
 
-// dismissing is store-only: no graph change, no undo entry
 export function dismissIdeateCandidate({ store, variationId }) {
     return store.dismissIdeateCandidate(variationId);
 }

@@ -16,7 +16,7 @@ export function createSseParser() {
                 const data = line.slice(5).trim();
                 if (!data) continue;
                 if (data === '[DONE]') { events.push({ done: true }); continue; }
-                try { events.push({ json: JSON.parse(data) }); } catch { /* malformed line: skip */ }
+                try { events.push({ json: JSON.parse(data) }); } catch {  }
             }
             return events;
         },

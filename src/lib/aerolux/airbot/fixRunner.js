@@ -8,15 +8,16 @@ import { ACTION_TYPES, EFFORT_LEVELS, applyGraphAction, normaliseParamValue } fr
 import {
     validateGraph, paramProblem, targetProblem, rateProblem, rateBand, RATE_PARAMS,
 } from './graphValidator.js';
-import { diffGraphs, summariseDiff } from './graphDiff.js';
+import { diffGraphs, summariseDiffEntries } from './graphDiff.js';
+import { t } from '../../../stores/locale.svelte.js';
 import { applyInScope, graphLevels } from './nodeRefs.js';
 import { createShadowGraph, commitShadowGraph } from './shadowGraph.js';
 import { runAirbot } from './runManager.js';
 import { createRunCancellation } from './cancellation.js';
 import { contextCheck } from './capabilities.js';
 import { AUTONOMOUS_BUDGET } from './runBudgets.js';
+import { searchKnowledge, formatKnowledgePrompt, loadCorpus } from './knowledge/retrieval.js';
 
-// narrow correction loop: few turns, few evaluations
 export const FIX_BUDGET = Object.freeze({
     ...AUTONOMOUS_BUDGET,
     maxTurns: 4,
@@ -25,8 +26,6 @@ export const FIX_BUDGET = Object.freeze({
     maxToolCalls: 24,
 });
 
-// plain validation errors get a short pass: the deterministic repairs did most of the work,
-// so a model call only has to clear what is left (balance between speed and repair)
 export const FIX_CORRECTION_BUDGET = Object.freeze({
     ...AUTONOMOUS_BUDGET,
     maxTurns: 2,
@@ -35,7 +34,6 @@ export const FIX_CORRECTION_BUDGET = Object.freeze({
     maxToolCalls: 6,
 });
 
-// a described problem keeps the full narrow loop; validation-only faults get the short one
 export function fixBudgetFor({ described }) {
     return described ? FIX_BUDGET : FIX_CORRECTION_BUDGET;
 }
@@ -63,14 +61,6 @@ function shapeOf(node) {
     };
 }
 
-/**
-    plans deterministic repairs against the current shadow graph. operations are planned
-    in order and simulated, so later operations see the effects of earlier ones
-
-@returns {Array<{kind:string, description:string, action:Object}>}
-*/
-// plans repairs for every graph level (root and each composite's contents). each operation
-// records the level it applies to, so applyOps can run it in the right place
 export function planRepairs(graph, context = {}) {
     return graphLevels(graph).flatMap(level =>
         planLevel({ nodeInstances: level.nodeInstances, wires: level.wires }, context)
@@ -86,44 +76,38 @@ function planLevel(graph, context = {}) {
 
     const liveWires = () => graph.wires.filter(w =>
         !removedWires.has(w.id) && !removedNodes.has(w.fromId) && !removedNodes.has(w.toId));
-    const label = n => n?.label ?? NODE_DEFS[n?.nodeId]?.label ?? n?.nodeId;
-    const removeNode = (n, kind, reason) => {
+    const label = n => n?.label ?? (NODE_DEFS[n?.nodeId]?.labelKey ? t(NODE_DEFS[n?.nodeId].labelKey) : NODE_DEFS[n?.nodeId]?.label) ?? n?.nodeId;
+    const removeNode = (n, kind, descriptionKey, descriptionParams) => {
         removedNodes.add(n.instanceId);
-        ops.push({ kind, description: `Remove "${label(n)}" (${reason})`, action: { type: ACTION_TYPES.REMOVE_NODE, instanceId: n.instanceId } });
+        ops.push({ kind, descriptionKey, descriptionParams, description: t(descriptionKey, descriptionParams), action: { type: ACTION_TYPES.REMOVE_NODE, instanceId: n.instanceId } });
     };
 
-    // 1. broken wires
     for (const w of graph.wires) {
         const from = byId.get(w.fromId), to = byId.get(w.toId);
         const toShape = to ? shapeOf(to) : null;
         const portOk = toShape && (w.toPort === 'inputB' ? toShape.isMultiInput : toShape.hasInput);
         if (!from || !to || w.fromPort !== 'output' || !portOk) {
             removedWires.add(w.id);
-            ops.push({ kind: 'dangling_wire', description: `Remove broken wire ${w.id}`, action: { type: ACTION_TYPES.REMOVE_WIRE, wireId: w.id } });
+            ops.push({ kind: 'dangling_wire', descriptionKey: 'airbot.fix.repairRemoveWire', descriptionParams: { id: w.id }, description: t('airbot.fix.repairRemoveWire', { id: w.id }), action: { type: ACTION_TYPES.REMOVE_WIRE, wireId: w.id } });
         }
     }
 
-    // 2. unknown node types
     for (const n of nodes) {
-        if (n.nodeId !== 'composite' && !NODE_DEFS[n.nodeId]) removeNode(n, 'unknown_node', 'unknown node type');
+        if (n.nodeId !== 'composite' && !NODE_DEFS[n.nodeId]) removeNode(n, 'unknown_node', 'airbot.fix.repairRemoveUnknownNode', { label: label(n) });
     }
 
-    // 3. output targets: unknown devices, then duplicates
     const seenTargets = new Set();
     for (const n of nodes) {
         if (n.nodeId !== 'output' || removedNodes.has(n.instanceId)) continue;
         const target = n.params?.target ?? 'canvas';
         if (targetProblem(target, context)) {
-            removeNode(n, 'bad_target', 'targets an unknown device');
+            removeNode(n, 'bad_target', 'airbot.fix.repairRemoveBadTarget', { label: label(n) });
         } else if (n.enabled !== false) {
-            if (seenTargets.has(target)) removeNode(n, 'duplicate_target', `duplicate Output for "${target}"`);
+            if (seenTargets.has(target)) removeNode(n, 'duplicate_target', 'airbot.fix.repairRemoveDuplicateTarget', { label: label(n), target });
             else seenTargets.add(target);
         }
     }
 
-    // 4. canvas/device collisions: a device output for a stage device duplicates the canvas
-    // output on that device. the canvas output stays in effect; the redundant device Output is
-    // removed, and the diff shows it so the user can reject the change
     const canvasInEffect = nodes.some(n => n.nodeId === 'output' && !removedNodes.has(n.instanceId)
         && n.enabled !== false && (n.params?.target ?? 'canvas') === 'canvas');
     if (canvasInEffect) {
@@ -131,11 +115,10 @@ function planLevel(graph, context = {}) {
             if (n.nodeId !== 'output' || removedNodes.has(n.instanceId) || n.enabled === false) continue;
             const target = n.params?.target ?? 'canvas';
             if (target === 'canvas' || target === 'group' || targetProblem(target, context)) continue;
-            removeNode(n, 'canvas_device_collision', `duplicates the canvas Output on "${target}"`);
+            removeNode(n, 'canvas_device_collision', 'airbot.fix.repairRemoveCanvasCollision', { label: label(n), target });
         }
     }
 
-    // 5. invalid parameter values (normalisation resets them)
     for (const n of nodes) {
         if (removedNodes.has(n.instanceId)) continue;
         const def = NODE_DEFS[n.nodeId];
@@ -145,14 +128,13 @@ function planLevel(graph, context = {}) {
             if (!d || (n.nodeId === 'output' && key === 'target')) continue;
             if (paramProblem(n, key, d, value, context)) {
                 ops.push({
-                    kind: 'invalid_param', description: `Reset "${label(n)}" ${key} to a valid value`,
+                    kind: 'invalid_param', descriptionKey: 'airbot.fix.repairResetParam', descriptionParams: { label: label(n), param: key }, description: t('airbot.fix.repairResetParam', { label: label(n), param: key }),
                     action: { type: ACTION_TYPES.SET_PARAM, instanceId: n.instanceId, key, value },
                 });
             }
         }
     }
 
-    // 6. rate-like parameters mismatched with the inherited transport
     if (context.transport) {
         const band = rateBand(context.transport);
         for (const n of nodes) {
@@ -162,7 +144,7 @@ function planLevel(graph, context = {}) {
                 if (rateProblem(value, context.transport)) {
                     const clamped = Math.min(band.max, Math.max(band.min, Number.isFinite(value) && value > 0 ? value : band.min));
                     ops.push({
-                        kind: 'rate_mismatch', description: `Bring "${label(n)}" ${key} into the transport band`,
+                        kind: 'rate_mismatch', descriptionKey: 'airbot.fix.repairRateParam', descriptionParams: { label: label(n), param: key }, description: t('airbot.fix.repairRateParam', { label: label(n), param: key }),
                         action: { type: ACTION_TYPES.SET_PARAM, instanceId: n.instanceId, key, value: clamped },
                     });
                 }
@@ -170,7 +152,6 @@ function planLevel(graph, context = {}) {
         }
     }
 
-    // 7. Outputs with no valid input: wire the only free source, if there is exactly one
     const plannedWires = [];
     for (const out of nodes) {
         if (out.nodeId !== 'output' || out.enabled === false || removedNodes.has(out.instanceId)) continue;
@@ -186,20 +167,19 @@ function planLevel(graph, context = {}) {
             const wire = { id: makeId(), fromId: src.instanceId, fromPort: 'output', toId: out.instanceId, toPort: 'input' };
             plannedWires.push(wire);
             ops.push({
-                kind: 'unwired_output', description: `Wire "${label(src)}" into the Output`,
+                kind: 'unwired_output', descriptionKey: 'airbot.fix.repairWireOutput', descriptionParams: { label: label(src) }, description: t('airbot.fix.repairWireOutput', { label: label(src) }),
                 action: { type: ACTION_TYPES.ADD_WIRE, fromId: src.instanceId, fromPort: 'output', toId: out.instanceId, toPort: 'input' },
             });
         }
     }
 
-    // 8. orphaned nodes (generators may legitimately stand alone)
     const finalWires = [...liveWires(), ...plannedWires];
     const connected = new Set(finalWires.flatMap(w => [w.fromId, w.toId]));
     for (const n of nodes) {
         if (removedNodes.has(n.instanceId) || n.nodeId === 'output' || INTERNAL_IDS.has(n.nodeId)) continue;
         const def = NODE_DEFS[n.nodeId];
         if (def?.hasInput === false) continue;
-        if (!connected.has(n.instanceId)) removeNode(n, 'orphan', 'not connected to anything');
+        if (!connected.has(n.instanceId)) removeNode(n, 'orphan', 'airbot.fix.repairRemoveOrphan', { label: label(n) });
     }
 
     return ops;
@@ -213,9 +193,9 @@ function applyOps(graph, ops) {
             applyGraphAction(flat, op.action, { effortLevel: EFFORT_LEVELS.FIX, skipValidation: true }));
         if (result.ok) {
             current = next;
-            repairs.push({ kind: op.kind, description: op.description, applied: true });
+            repairs.push({ kind: op.kind, description: op.description, descriptionKey: op.descriptionKey ?? null, descriptionParams: op.descriptionParams ?? {}, applied: true });
         } else {
-            repairs.push({ kind: op.kind, description: op.description, applied: false, reason: result.reason });
+            repairs.push({ kind: op.kind, description: op.description, descriptionKey: op.descriptionKey ?? null, descriptionParams: op.descriptionParams ?? {}, applied: false, reason: result.reason });
         }
     }
     return { graph: current, repairs };
@@ -224,23 +204,27 @@ function applyOps(graph, ops) {
 function summarise(repairs, diff, validation, modelSummary) {
     const applied = repairs.filter(r => r.applied);
     const errors = validation.issues.filter(i => i.severity === 'error');
+    const headlineKey = applied.length ? 'airbot.fix.headlineRepaired' : 'airbot.fix.headlineNoRepairs';
+    const headlineParams = applied.length ? { count: applied.length } : {};
+    const validationKey = validation.valid ? 'airbot.fix.validationValid' : 'airbot.fix.validationRemaining';
+    const validationParams = validation.valid ? {} : { count: errors.length };
+    const diffEntries = summariseDiffEntries(diff);
     return {
-        headline: applied.length ? `Repaired ${applied.length} fault(s).` : 'No deterministic repairs were needed.',
+        headline: t(headlineKey, headlineParams),
+        headlineKey,
+        headlineParams,
         repairs: applied.map(r => r.description),
-        diff: summariseDiff(diff),
-        validation: validation.valid ? 'Graph is valid.' : `${errors.length} validation error(s) remain.`,
+        repairEntries: applied.map(r => ({ key: r.descriptionKey ?? null, params: r.descriptionParams ?? {}, text: r.description })),
+        diff: diffEntries.map(e => t(e.key, e.params)),
+        diffEntries,
+        validation: t(validationKey, validationParams),
+        validationKey,
+        validationParams,
         modelSummary,
     };
 }
 
-/**
-    runs a fix repair against a live snapshot. never touches the live store.
-
-@param {{live:{graph:Object, fingerprint:string}, context?:Object, model?:Object,
-    capabilities?:Object, resolveField?:Function, activityLog?:Object,
-    cancellation?:Object, transport?:Object, runId?:string}} opts
-@returns {Promise<{status:'no_faults'|'ready'|'unresolved'|'cancelled', fix:Object|null, reason?:string}>}
-*/
+// Never touches the live store
 export async function runFix({
     live,
     context = {},
@@ -252,8 +236,14 @@ export async function runFix({
     transport = {},
     runId = `fix_run_${Date.now().toString(36)}`,
     problem = '',
+    history = [],
+    liveContext = null,
+    knowledge = null,
 }) {
     const original = live.graph;
+    if (!knowledge && problem.trim()) await loadCorpus();
+    const resolvedKnowledge = knowledge ?? (problem.trim() ? searchKnowledge(problem, { limit: 3 }) : null);
+    let references = resolvedKnowledge?.confident ? (resolvedKnowledge.references ?? []) : [];
     const shadow = createShadowGraph(original);
     const ops = planRepairs(shadow, context);
     const { graph: repaired, repairs } = applyOps(shadow, ops);
@@ -284,11 +274,15 @@ export async function runFix({
             trackProgress: true,
             excludeTools: ['run_validator'],
             stopWhen: described ? undefined : g => !hasErrors(g, context, resolveField),
+            history,
+            liveContext,
+            contextNotes: resolvedKnowledge?.confident ? [formatKnowledgePrompt(resolvedKnowledge, { maxPassages: 3 })] : [],
         });
 
         if (result.status === 'cancelled') return { status: 'cancelled', fix: null, reason: 'cancelled' };
         graph = result.graph;
         modelSummary = result.summary ?? null;
+        references = mergeRefs(references, result.docReferences ?? []);
     }
 
     const changed = JSON.stringify(graph.nodeInstances) !== JSON.stringify(original.nodeInstances)
@@ -296,10 +290,24 @@ export async function runFix({
     if (!changed && described && !hasErrors(graph, context, resolveField)) return { status: 'no_change', fix: null, reason: null, modelSummary };
     const problemNotChecked = described && !canCorrect && !initialErrors ? 'problem_not_checked' : null;
     const status = hasErrors(graph, context, resolveField) ? 'unresolved' : 'ready';
-    return finishFix({ status, live, original, graph, repairs, context, resolveField, modelSummary, reason: problemNotChecked });
+    return finishFix({ status, live, original, graph, repairs, context, resolveField, modelSummary, reason: problemNotChecked, references });
 }
 
-function finishFix({ status, live, original, graph, repairs, context, resolveField, modelSummary, reason = null }) {
+function mergeRefs(primary, extra) {
+    const out = [];
+    const seen = new Set();
+    for (const ref of [...(primary ?? []), ...(extra ?? [])]) {
+        if (!ref?.docPath) continue;
+        const key = `${ref.docPath}::${ref.heading ?? ''}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ ...ref, n: out.length + 1 });
+        if (out.length >= 4) break;
+    }
+    return out;
+}
+
+function finishFix({ status, live, original, graph, repairs, context, resolveField, modelSummary, reason = null, references = [] }) {
     const validation = validateGraph(graph.nodeInstances, graph.wires, context, resolveField);
     const diff = diffGraphs(original, graph);
     const fix = {
@@ -309,15 +317,12 @@ function finishFix({ status, live, original, graph, repairs, context, resolveFie
         diff,
         repairs,
         validation,
+        references,
         summary: summarise(repairs, diff, validation, modelSummary),
     };
     return { status, fix, reason };
 }
 
-/**
-    applies a fix as one explicit commit. refuses invalid fixes; commitShadowGraph
-    revalidates and detects divergence from the live graph since the snapshot
-*/
 export function applyFix({ fix, context = {}, resolveField = null, force = false }) {
     if (!fix) return { ok: false, reason: 'no_fix' };
     if (!fix.validation.valid) return { ok: false, reason: 'invalid', issues: fix.validation.issues };

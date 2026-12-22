@@ -2,6 +2,7 @@
 // keeps each request inside the model's context window
 
 import { AirbotError, ERROR_CODES } from './errors.js';
+import { t } from '../../../stores/locale.svelte.js';
 
 export const CHARS_PER_TOKEN = 4;
 export const OUTPUT_RESERVE_TOKENS = 1024;
@@ -19,8 +20,7 @@ export function promptBudget(contextWindow) {
     return Math.floor(contextWindow * WINDOW_HEADROOM) - OUTPUT_RESERVE_TOKENS;
 }
 
-// messages[0] is the system prompt and messages[1] the goal (always kept)
-// returns { messages, trimmed }, throws if the head alone cannot fit
+// messages[0] (system) and messages[1] (goal) are always kept; throws if the head alone cannot fit
 export function fitHistory(messages, { maxTokens, schemaTokens = 0 }) {
     const total = list => estimateTokens(list) + schemaTokens;
     let trimmed = false;
@@ -56,7 +56,7 @@ export function fitHistory(messages, { maxTokens, schemaTokens = 0 }) {
 
     throw new AirbotError(
         ERROR_CODES.PROVIDER_ERROR,
-        'The request is still too large for the model context after trimming. Shorten the goal or increase the model context size.',
+        t('airbot.contextTooLarge'),
         { recoverable: false },
     );
 }

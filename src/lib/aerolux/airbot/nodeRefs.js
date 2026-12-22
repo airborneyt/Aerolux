@@ -1,16 +1,12 @@
 // src/lib/aerolux/airbot/nodeRefs.js
 // model-facing references for every node and wire in the graph tree, including nodes inside
 // composites at any depth. the model sees refs like n4 and w2 rather than generated instance ids
-//
-// refs are assigned level by level, in tree order, so the same graph always gets the same refs
-// when it is summarised. during a run, a new node or wire takes the next free number, and a
-// removed ref is never reused, so a stale ref can't silently point at a different node
+// a removed ref is never reused
 
 export function createRefTable() {
     return { nodes: new Map(), wires: new Map(), nodeById: new Map(), wireById: new Map(), next: { n: 1, w: 1 } };
 }
 
-// every graph level, root first, then each composite's contents depth-first
 export function graphLevels(graph) {
     const out = [];
     const visit = (nodeInstances, wires, scope) => {
@@ -23,7 +19,6 @@ export function graphLevels(graph) {
     return out;
 }
 
-// rebuilds the table for the current graph, keeping the refs of nodes and wires that still exist
 export function syncRefTable(table, graph) {
     const nodes = new Map(), wires = new Map(), nodeById = new Map(), wireById = new Map();
     for (const level of graphLevels(graph)) {
@@ -48,7 +43,6 @@ export function buildRefTable(graph) {
     return syncRefTable(createRefTable(), graph);
 }
 
-// a ref, a previously added alias, a full instance id, or (if unambiguous) a node type
 export function locateRef(table, ref, aliases = {}) {
     if (!table || typeof ref !== 'string') return null;
     if (table.nodes.has(ref)) return table.nodes.get(ref);
@@ -70,9 +64,6 @@ export function sameScope(a, b) {
     return a.length === b.length && a.every((id, i) => id === b[i]);
 }
 
-// runs fn on the graph level at `scope` (an array of composite instance ids, [] for root)
-// returns the pipeline result and the whole graph, with the level replaced when the result is ok
-// the original graph is never mutated
 export function applyInScope(graph, scope, fn) {
     const next = structuredClone({ nodeInstances: graph.nodeInstances, wires: graph.wires });
     let level = next;
@@ -88,7 +79,6 @@ export function applyInScope(graph, scope, fn) {
     return { result, graph: next };
 }
 
-// the graph as the model sees it: refs only, nested contents inside their composite
 export function graphForModel(graph, table) {
     const nodeView = n => {
         const entry = table.nodeById.get(n.instanceId);
@@ -121,7 +111,6 @@ export function graphForModel(graph, table) {
 
 const SUMMARY_LINE_LIMIT = 80;
 
-// compact text summary for prompts. nested nodes are indented under their composite.
 export function renderGraphSummary(graph, table) {
     const lines = [];
     const nodeLine = (n, depth) => {
@@ -150,7 +139,6 @@ export function renderGraphSummary(graph, table) {
     return ['Nodes:', ...lines, 'Wires:', ...(wireLines.length ? wireLines : ['(none)'])].join('\n');
 }
 
-// replaces full instance and wire ids in a message with their refs
 export function humaniseIds(text, table) {
     if (typeof text !== 'string') return text;
     let out = text;

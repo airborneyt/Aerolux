@@ -15,20 +15,17 @@ export function softClamp([x, y], R = 0.62, give = 0.16) {
     return [x * k, y * k];
 }
 
-// polynomial smooth minimum. equals min(a, b) when k is 0 and blends smoothly within k
 export function smin(a, b, k) {
     if (k <= 1e-6) return Math.min(a, b);
     const h = Math.min(1, Math.max(0, 0.5 + 0.5 * (b - a) / k));
     return b + (a - b) * h - k * h * (1 - h);
 }
 
-// surface-tension strength. starts off at zero beyond reach and rises smoothly as two blobs approach
 export function mergeStrength(separation, reach = 0.42, strength = 0.12) {
     const t = Math.max(0, 1 - separation / reach);
     return strength * t * t;
 }
 
-// a drop moving at speed stretches along its velocity by factor f and thins across it by 1/f
 export function dropStretch(vx, vy, { gain = 0.6, max = 0.9, blendAt = 0.6 } = {}) {
     const speed = Math.hypot(vx, vy);
     const factor = 1 + Math.min(max, gain * speed);

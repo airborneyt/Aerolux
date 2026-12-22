@@ -33,7 +33,7 @@ export function createLocalAdapter({ baseUrl, transport, grammar = null, context
             if (!reachable) {
                 return { reachable: false, toolCalling: false, toolMode: null, capabilities: makeCapabilities({ provider: 'local', contextWindow }) };
             }
-            // grammar is off during probing so constrained output can't mask native tool support
+            // grammar off while probing, so constrained output cannot mask native tool support
             const native = await probeNativeToolCalling(
                 (m, t, s) => chat({ messages: m, tools: t, signal: s, useGrammar: false }),
                 signal,

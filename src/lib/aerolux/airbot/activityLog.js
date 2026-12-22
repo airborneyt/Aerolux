@@ -1,5 +1,5 @@
 // src/lib/aerolux/airbot/activityLog.js
-// structured activity log; redacts credentials before storing
+// redacts credentials before storing
 
 const SENSITIVE_KEY = /^(apikey|api_key|authorization|bearer|secret|password)$/i;
 const BEARER_TEXT = /Bearer\s+[A-Za-z0-9._\-]+/g;

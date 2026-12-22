@@ -5,6 +5,8 @@
 import { compileGraph } from '../kinetic/compileGraph.js';
 import { NODE_DEFS } from '../kinetic/nodeRegistry.js';
 import { buildRefTable } from './nodeRefs.js';
+import { ticksPerSecondForTransport } from '../kinetic/simClock.js';
+import { t } from '../../../stores/locale.svelte.js';
 
 const OUTPUT_NODE_ID = 'output';
 const SPECIAL_TARGETS = Object.freeze(['canvas', 'group']);
@@ -26,10 +28,9 @@ function instanceIndex(nodeInstances) {
     return new Map(nodeInstances.map(n => [n.instanceId, n]));
 }
 
-// transport-aware rate helpers
 
 export function ticksPerSecond(transport) {
-    return ((transport?.timeDiv ?? 96) * (transport?.bpm ?? 120)) / 60;
+    return ticksPerSecondForTransport(transport);
 }
 
 export function rateBand(transport) {
@@ -47,7 +48,6 @@ export function rateProblem(rate, transport) {
     return null;
 }
 
-// parameter problems
 
 export function targetProblem(value, context) {
     if (typeof value !== 'string' || !value) return 'must name a target';
@@ -73,10 +73,11 @@ export function paramProblem(node, key, d, value, context) {
 }
 
 function nodeLabel(n) {
-    return n.label ?? NODE_DEFS[n.nodeId]?.label ?? n.nodeId;
+    if (n.label) return n.label;
+    const def = NODE_DEFS[n.nodeId];
+    return (def?.labelKey ? t(def.labelKey) : def?.label) ?? n.nodeId;
 }
 
-// structural checks
 
 function checkNodeReferences(nodeInstances, issues) {
     for (const n of nodeInstances) {
@@ -137,7 +138,6 @@ function checkOutputs(nodeInstances, wires, issues, nested = false) {
         if (!hasSource) {
             issues.push(issue('error', 'structural', 'Output node has nothing wired into it (unreachable output).', [out.instanceId]));
         }
-        // only enabled outputs take part in the effective-target check
         if (out.enabled === false) continue;
         const target = out.params?.target ?? 'canvas';
         if (!targetOwners.has(target)) targetOwners.set(target, []);
@@ -155,7 +155,6 @@ function checkOutputs(nodeInstances, wires, issues, nested = false) {
     }
 }
 
-// a device output overrides the canvas output for that device; allowed, but worth flagging
 function checkCollisions(nodeInstances, context, issues) {
     const targets = nodeInstances
         .filter(n => n.nodeId === OUTPUT_NODE_ID && n.enabled !== false)
@@ -183,7 +182,6 @@ function checkOrphans(nodeInstances, wires, issues) {
     }
 }
 
-// behavioural / heuristic checks
 
 function checkRates(nodeInstances, context, issues) {
     const transport = context?.transport;
@@ -249,13 +247,6 @@ function tryCompile(nodeInstances, wires, context, resolveField, issues) {
     }
 }
 
-/**
-    runs the full deterministic validation suite. context may carry palette, devices,
-    and transport; devices and transport enable their checks when present.
-    resolveField is optional; without it, the compile and behavioural checks are skipped
-
-@returns {{valid:boolean, issues:Array}}
-*/
 export function validateGraph(nodeInstances, wires, context = {}, resolveField = null, options = {}) {
     const issues = [];
     const refs = options.refs ?? buildRefTable({ nodeInstances, wires });
@@ -274,7 +265,6 @@ export function validateGraph(nodeInstances, wires, context = {}, resolveField =
         if (compiled) checkConstantOutput(nodeInstances, wires, context, resolveField, issues);
     }
 
-    // composite contents are validated as their own level; problems are labelled with the composite's ref
     for (const n of nodeInstances ?? []) {
         if (!n.subgraph) continue;
         const label = refs.nodeById.get(n.instanceId)?.ref ?? 'composite';

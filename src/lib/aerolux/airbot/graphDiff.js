@@ -1,6 +1,8 @@
 // src/lib/aerolux/airbot/graphDiff.js
 // structural diff between two {nodeInstances, wires} graphs
 
+import { t } from '../../../stores/locale.svelte.js';
+
 function indexById(list) {
     return new Map((list ?? []).map(item => [item.instanceId, item]));
 }
@@ -20,16 +22,6 @@ function wireKey(w) {
     return `${w.fromId}:${w.fromPort}->${w.toId}:${w.toPort}`;
 }
 
-/**
-    diffs two graphs, matched by instanceId. a node that changed id shows up
-    as one removal + one addition: correct for AI-rebuilt nodes, which
-    have no stable identity to preserve
-
-@param {{nodeInstances:Array, wires:Array}} before
-@param {{nodeInstances:Array, wires:Array}} after
-@returns {{nodesAdded:Array, nodesRemoved:Array, wiresAdded:Array, wiresRemoved:Array,
-    paramChanges:Array, automationChanges:Array, outputChanges:Array}}
-*/
 export function diffGraphs(before, after) {
     const diff = diffLevel(before, after);
     const afterById = indexById(after?.nodeInstances);
@@ -44,7 +36,6 @@ export function diffGraphs(before, after) {
     return diff;
 }
 
-// one graph level; nested levels are handled by diffGraphs
 function diffLevel(before, after) {
     const beforeById = indexById(before?.nodeInstances);
     const afterById  = indexById(after?.nodeInstances);
@@ -92,7 +83,6 @@ function diffLevel(before, after) {
     return { nodesAdded, nodesRemoved, wiresAdded, wiresRemoved, paramChanges, automationChanges, outputChanges };
 }
 
-/** true if a diff is a no-op: skips a pointless commit/preview */
 export function isDiffEmpty(diff) {
     return !diff.nodesAdded.length && !diff.nodesRemoved.length &&
         !diff.wiresAdded.length && !diff.wiresRemoved.length &&
@@ -100,15 +90,19 @@ export function isDiffEmpty(diff) {
         !diff.outputChanges.length;
 }
 
-/** short human-readable summary lines, for fix's repair preview / autonomous's completion summary */
+export function summariseDiffEntries(diff) {
+    const entries = [];
+    const push = (key, count) => { if (count) entries.push({ key, params: { count } }); };
+    push('airbot.diff.nodesAdded', diff.nodesAdded.length);
+    push('airbot.diff.nodesRemoved', diff.nodesRemoved.length);
+    push('airbot.diff.wiresAdded', diff.wiresAdded.length);
+    push('airbot.diff.wiresRemoved', diff.wiresRemoved.length);
+    push('airbot.diff.paramChanges', diff.paramChanges.length);
+    push('airbot.diff.automationChanges', diff.automationChanges.length);
+    push('airbot.diff.outputChanges', diff.outputChanges.length);
+    return entries;
+}
+
 export function summariseDiff(diff) {
-    const lines = [];
-    if (diff.nodesAdded.length) lines.push(`+${diff.nodesAdded.length} node(s) added`);
-    if (diff.nodesRemoved.length) lines.push(`-${diff.nodesRemoved.length} node(s) removed`);
-    if (diff.wiresAdded.length) lines.push(`+${diff.wiresAdded.length} wire(s) added`);
-    if (diff.wiresRemoved.length) lines.push(`-${diff.wiresRemoved.length} wire(s) removed`);
-    if (diff.paramChanges.length) lines.push(`${diff.paramChanges.length} parameter change(s)`);
-    if (diff.automationChanges.length) lines.push(`${diff.automationChanges.length} node(s) with automation changes`);
-    if (diff.outputChanges.length) lines.push(`${diff.outputChanges.length} Output target change(s)`);
-    return lines;
+    return summariseDiffEntries(diff).map(e => t(e.key, e.params));
 }

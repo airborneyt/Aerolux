@@ -7,6 +7,7 @@ export const ALLOWED_COMMANDS = Object.freeze([
     'setMode', 'setOverride', 'setCollapsed', 'close', 'start', 'stop', 'note',
     'loadCandidate', 'dismissCandidate', 'applyCurrentFix', 'dismissFix',
     'loadRun', 'loadAlternative', 'dismissRun',
+    'openDoc', 'closeDoc', 'executeAction', 'clearHistory', 'refreshRuntime',
 ]);
 
 export const CHANNELS = Object.freeze({

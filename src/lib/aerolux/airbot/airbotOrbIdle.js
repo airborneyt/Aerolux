@@ -26,7 +26,6 @@ function overlay({ l = {}, r = {}, body = {}, effect = null } = {}) {
     };
 }
 
-// piecewise keys with smooth interpolation between them for reactions
 export function track(t, keys) {
     if (t <= keys[0][0]) return keys[0][1];
     for (let i = 0; i < keys.length - 1; i++) {
@@ -36,7 +35,6 @@ export function track(t, keys) {
     return keys[keys.length - 1][1];
 }
 
-// juggling math
 function juggleBounce(f) {
     const b = bell(f);
     return { y: JUGGLE_H * b, inward: 0.05 * b, sy: 1 - 0.12 * (1 - b) };
@@ -56,7 +54,6 @@ function juggle(progress) {
     });
 }
 
-// regular moves
 const MOVES = {
     juggle: {
         dur: JUGGLE_DUR,
@@ -161,13 +158,11 @@ const MOVES = {
     },
 };
 
-// effect moves
 const SPIRAL_DUR = 4.8;
 const SPIRAL_R = 0.3;
 const MERGE_WINDOW = [[0, 0], [0.22, 1], [0.78, 1], [1, 0]];
 const MERGE_HOLD = [[0, 0], [0.12, 1], [0.86, 1], [1, 0]];
 
-// eyes at absolute positions
 function eyesAt(lx, ly, rx, ry, l = {}, r = {}, effect = null) {
     return overlay({
         l: { dx: lx + A, dy: ly, ...l },
@@ -261,7 +256,6 @@ MOVES.burst = {
     },
 };
 
-// shape morphs
 const MORPH = [[0, 0], [0.26, 1], [0.72, 1], [1, 0]];
 
 function morphEyes(m, kind, extra = {}) {
@@ -283,7 +277,6 @@ MOVES.chevron = {
 export const MOVE_NAMES = Object.freeze(Object.keys(MOVES));
 export const EFFECT_MOVES = Object.freeze(['ripple', 'spiral', 'sweep', 'flower', 'heart', 'comet', 'burst', 'star', 'chevron']);
 
-// state reactions
 const REACTIONS = {
     happy: {
         dur: 0.75,
@@ -340,7 +333,6 @@ function mergeOverlays(a, b) {
     };
 }
 
-// director that plays one idle move at a time after a random pause of minGap to maxGap seconds
 export function createIdleDirector({ rng = Math.random, minGap = 4, maxGap = 9 } = {}) {
     const gap = () => minGap + rng() * (maxGap - minGap);
     let timer = gap();
@@ -379,7 +371,6 @@ export function createIdleDirector({ rng = Math.random, minGap = 4, maxGap = 9 }
             let out = neutralOverlay();
 
             if (!o.idle) {
-                // no idle move while disabled
             } else if (move) {
                 moveT += dt;
                 const m = MOVES[move];
@@ -409,7 +400,6 @@ export function createIdleDirector({ rng = Math.random, minGap = 4, maxGap = 9 }
     }
 }
 
-// which reaction plays when the orb moves from one status to another
 export function reactionFor(prev, next) {
     if (prev === next) return null;
     if (next === 'done') return 'happy';

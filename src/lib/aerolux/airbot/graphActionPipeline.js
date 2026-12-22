@@ -41,7 +41,6 @@ export function isActionAllowed(effortLevel, actionType) {
     return POLICY[effortLevel]?.has(actionType) ?? false;
 }
 
-// schema validation
 const REQUIRED_FIELDS = {
     [ACTION_TYPES.ADD_NODE]: ['nodeId'],
     [ACTION_TYPES.REMOVE_NODE]: ['instanceId'],
@@ -61,7 +60,6 @@ function validateSchema(action) {
     return null;
 }
 
-// parameter normalisation
 export function normaliseParamValue(descriptor, rawValue) {
     if (descriptor == null) return rawValue;
     switch (descriptor.type) {
@@ -97,7 +95,6 @@ function defaultParamsFor(def) {
     return params;
 }
 
-// reference + wire validation
 function findInstance(graph, instanceId) {
     return graph.nodeInstances.find(n => n.instanceId === instanceId) ?? null;
 }
@@ -112,9 +109,6 @@ function portShapeFor(graph, instanceId) {
     };
 }
 
-// hard errors present in `after` that were absent from `before`. an action may leave
-// pre-existing problems alone (e.g. an unwired Output while a multi-step build is in progress)
-// but must not add new ones. final commits still validate the whole graph
 function newHardErrors(before, after, context, resolveField) {
     const baseline = new Set(
         validateGraph(before.nodeInstances, before.wires, context, resolveField).issues
@@ -124,15 +118,6 @@ function newHardErrors(before, after, context, resolveField) {
         .filter(i => i.severity === 'error' && !baseline.has(i.message));
 }
 
-/**
-    runs a single action through the full pipeline against a shadow graph.
-    never mutates the input graph; returns a new one on success.
-
-@param {{nodeInstances:Array, wires:Array}} graph
-@param {Object} action  one of ACTION_TYPES with its payload
-@param {{effortLevel?:string, context?:Object, resolveField?:Function, skipValidation?:boolean}} [opts]
-@returns {{ok:true, graph:Object, createdId?:string} | {ok:false, reason:string, issues?:Array}}
-*/
 export function applyGraphAction(graph, action, opts = {}) {
     const { effortLevel = EFFORT_LEVELS.FIX, context = {}, resolveField = null, skipValidation = false } = opts;
 
@@ -196,7 +181,6 @@ export function applyGraphAction(graph, action, opts = {}) {
             if (action.toPort === 'inputB' && !toShape.isMultiInput) return { ok: false, reason: `"${toInst.label ?? toInst.nodeId}" has no second input port.` };
             if (action.toPort !== 'inputB' && !toShape.hasInput) return { ok: false, reason: `"${toInst.label ?? toInst.nodeId}" is a source node and has no input port. Wire its output into a node that takes input, not the other way round.` };
 
-            // a destination port accepts only one incoming wire
             for (let i = wires.length - 1; i >= 0; i--) {
                 if (wires[i].toId === action.toId && wires[i].toPort === action.toPort) wires.splice(i, 1);
             }
@@ -238,26 +222,14 @@ export function applyGraphAction(graph, action, opts = {}) {
 
     const candidate = { nodeInstances, wires };
 
-    // dry compile + deterministic validation: reject only errors this action introduces
     if (!skipValidation && resolveField) {
         const introduced = newHardErrors(graph, candidate, context, resolveField);
         if (introduced.length) return { ok: false, reason: 'Action would produce an invalid graph.', issues: introduced };
     }
 
-    // shadow graph apply
     return { ok: true, graph: candidate, createdId };
 }
 
-/**
-    applies a batch of actions in order, stopping at the first rejection.
-    validation only runs once after the whole batch by default; pass
-    `validateEach: true` for stricter per-step checking
-
-@param {{nodeInstances:Array, wires:Array}} graph
-@param {Array<Object>} actions
-@param {Object} [opts]  same as applyGraphAction, plus `validateEach`
-@returns {{ok:true, graph:Object, createdIds:string[]} | {ok:false, reason:string, issues?:Array, failedAtIndex:number}}
-*/
 export function applyGraphActionBatch(graph, actions, opts = {}) {
     const { validateEach = false, ...rest } = opts;
     let current = graph;

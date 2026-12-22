@@ -1,6 +1,5 @@
 // src/lib/aerolux/airbot/variationStore.js
-// in-memory only: not persisted, not in undo history. the Ideate batch is
-// replaced between generations; Autonomous discards are capped and evict oldest first.
+// in-memory only: not persisted, not in undo history
 
 export const DEFAULT_MAX_AUTONOMOUS_DISCARDS = 8;
 
@@ -13,7 +12,6 @@ export function createVariationStore({ maxAutonomousDiscards = DEFAULT_MAX_AUTON
 
         getIdeateBatch() { return ideateBatch; },
 
-        // removes one candidate from the batch. no undo entry, no graph change
         dismissIdeateCandidate(variationId) {
             if (!ideateBatch) return false;
             const before = ideateBatch.candidates.length;

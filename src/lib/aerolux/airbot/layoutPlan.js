@@ -13,7 +13,6 @@ export function hasResultFor(v) {
     return false;
 }
 
-// while generating, the activity log has priority. after the run, results do
 export function splitRatioFor(v) {
     return v?.running ? SPLIT.whileRunning : SPLIT.afterRun;
 }
@@ -23,7 +22,6 @@ export function clampSplit(r) {
     return Math.min(SPLIT.max, Math.max(SPLIT.min, r));
 }
 
-// the activity log collapses when a finished run has a result. the user can reopen it
 export function activityCollapsedFor(v, userReopened = false) {
     return !!v && !v.running && hasResultFor(v) && !userReopened;
 }

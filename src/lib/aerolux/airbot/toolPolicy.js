@@ -8,7 +8,6 @@ import { EFFORT_LEVELS } from './graphActionPipeline.js';
 
 const REF_ARG_NAMES = new Set(['instanceRef', 'fromRef', 'toRef', 'wireRef', 'parentRef']);
 
-// schema validation
 function validateSchema(def, toolName, args) {
     if (!def) return `Unknown tool "${toolName}".`;
     for (const field of def.requiredArgs) {
@@ -17,9 +16,6 @@ function validateSchema(def, toolName, args) {
     return null;
 }
 
-// argument normalisation
-// trims string refs so trailing/leading whitespace from a model's 
-// output doesn't masquerade as a missing ref
 function normaliseArgs(args) {
     const out = { ...args };
     for (const key of Object.keys(out)) {
@@ -28,8 +24,6 @@ function normaliseArgs(args) {
     return out;
 }
 
-// explicit hard guards: defense in depth even if the registry itself
-// were ever misconfigured
 function checkHardGuards(def, toolName, args, effortLevel) {
     if (def.kind === 'mutate' && effortLevel === EFFORT_LEVELS.ADVISE) {
         return `Advise is read-only; "${toolName}" cannot be called.`;
@@ -51,28 +45,16 @@ function checkHardGuards(def, toolName, args, effortLevel) {
     return null;
 }
 
-/**
-    calls a tool through the full policy pipeline. never throws. every
-    failure mode is a normal {ok:false} result, logged the same as success.
-
-@param {string} toolName
-@param {Object} args
-@param {{effortLevel:string, graph:Object, selection?:Object, transport?:Object, engineContext?:Object, resolveField?:Function, budget?:{checkAndConsume:(name:string)=>{ok:boolean, reason?:string}}}} ctx
-@param {{record:Function}} [log]
-@returns {{ok:true, result:*} | {ok:false, reason:string, issues?:Array}}
-*/
 export function callTool(toolName, args, ctx, log = null) {
     const def = getToolDef(toolName);
 
     const schemaError = validateSchema(def, toolName, args);
     if (schemaError) return logAndReturn(log, { tool: toolName, args, effortLevel: ctx.effortLevel, outcome: 'rejected', reason: schemaError });
 
-    // effort-level policy validation
     if (!def.effortLevels.includes(ctx.effortLevel)) {
         return logAndReturn(log, { tool: toolName, args, effortLevel: ctx.effortLevel, outcome: 'rejected', reason: `"${toolName}" is not available at effort level "${ctx.effortLevel}".` });
     }
 
-    // run budget validation
     if (ctx.budget) {
         const budgetResult = ctx.budget.checkAndConsume(toolName);
         if (!budgetResult.ok) {
@@ -85,7 +67,6 @@ export function callTool(toolName, args, ctx, log = null) {
     const guardError = checkHardGuards(def, toolName, normalised, ctx.effortLevel);
     if (guardError) return logAndReturn(log, { tool: toolName, args: normalised, effortLevel: ctx.effortLevel, outcome: 'rejected', reason: guardError });
 
-    // dispatch (graph-authoring tools run the full pipeline inside their own handler)
     let result;
     try {
         result = def.handler(normalised, ctx);

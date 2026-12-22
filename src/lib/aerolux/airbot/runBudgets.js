@@ -14,7 +14,6 @@ export const AUTONOMOUS_BUDGET = Object.freeze({
     maxParamMutations: 128,
 });
 
-// tool name -> which counter it advances and which ceiling it's checked against
 const MUTATION_COUNTER = {
     add_node: { counter: 'nodesAdded', limit: 'maxNodesAdded' },
     remove_node: { counter: 'nodesRemoved', limit: 'maxNodesRemoved' },
@@ -50,14 +49,12 @@ export function createRunBudget(limits = AUTONOMOUS_BUDGET) {
             return { ok: true };
         },
 
-        // one model generation (including transport retries) is one evaluation
         consumeEvaluation() {
             if (counts.evaluations >= limits.maxTotalEvaluations) return stop('maxTotalEvaluations');
             counts.evaluations++;
             return { ok: true };
         },
 
-        // called by toolPolicy before dispatch; mutation tools are pre-checked
         checkAndConsume(toolName) {
             if (counts.toolCalls >= limits.maxToolCalls) return stop('maxToolCalls');
             const m = MUTATION_COUNTER[toolName];
@@ -66,18 +63,15 @@ export function createRunBudget(limits = AUTONOMOUS_BUDGET) {
             return { ok: true };
         },
 
-        // called only after a mutation tool succeeds
         recordMutation(toolName) {
             const m = MUTATION_COUNTER[toolName];
             if (m) counts[m.counter]++;
         },
 
-        // folds a branch's consumption into this run; branches are accounted here, not ad hoc
         absorb(branchCounts) {
             for (const key of Object.keys(counts)) counts[key] += branchCounts?.[key] ?? 0;
         },
 
-        // a hard ceiling reached means the run must stop, not just reject one call
         terminalReason() {
             if (counts.toolCalls >= limits.maxToolCalls) return 'maxToolCalls';
             for (const [counter, limit] of CEILINGS) {

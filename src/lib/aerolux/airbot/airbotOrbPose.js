@@ -31,8 +31,6 @@ function shapeParts({ merge, ring, heart, happy, sad }) {
     };
 }
 
-// side: -1 for the left eye, +1 for the right
-// tilt mirrors across the centre line
 function composeEye(cur, side, ov, { blink, beat, gaze }) {
     const merge = cur.merge;
     const orb = cur.orb;
@@ -62,8 +60,6 @@ function composeEye(cur, side, ov, { blink, beat, gaze }) {
     return { c, rad: [rx, ry], rot, bright, w: parts.w, arc: parts.arc };
 }
 
-// drop physics for the eye
-// the area of the eye must remain the same while the shape can change (so the eye can stretch in one direction but counter in another)
 function applyVelocity(eye, prevC, dt, prevRot) {
     if (!prevC || !(dt > 0)) return eye;
     const vx = (eye.c[0] - prevC[0]) / dt;
@@ -80,7 +76,6 @@ function applyVelocity(eye, prevC, dt, prevRot) {
 }
 
 export function composePose(cur, { blink = 0, beat = 0.5, gaze = { x: 0, y: 0 }, breath = 0, kick = 0, overlay = NEUTRAL_OVERLAY, prev = null, dt = 0 } = {}) {
-    // while an effect or shape morph runs, the eyes should hold still and shouldnt blink, gaze, beat or breathe
     const lock = Math.max(0, Math.min(1, overlay.effect?.amount ?? 0));
     const free = 1 - lock;
     blink *= free; beat *= free; breath *= free;

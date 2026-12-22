@@ -3,6 +3,7 @@
 // and the normalised response shape
 
 import { AirbotError, ERROR_CODES, classifyError } from './errors.js';
+import { t } from '../../../stores/locale.svelte.js';
 import { TOOL_DEFS } from './toolRegistry.js';
 import { ALGORITHMS, EASINGS } from './tools/crossEditorTools.js';
 
@@ -11,6 +12,14 @@ const OPTIONAL_ARGS = {
     set_time_range: ['start', 'end'],
     add_auto_point: ['interp'],
     create_gradient: ['steps', 'hslDir', 'hueShift'],
+    search_documentation: ['category', 'limit'],
+    propose_action: ['docPath', 'section', 'reason', 'label'],
+};
+
+const TOOL_DESCRIPTIONS = {
+    search_documentation: 'Search the bundled offline Aerolux documentation for this version. Returns ranked excerpts and references with docPath and heading. Use it for any question about nodes, parameters, settings, MIDI, Launchpad or troubleshooting.',
+    get_app_context: 'Read a compact snapshot of the live Aerolux application: version, page, graph summary, selection, transport, devices, validation findings, settings, Velocity editor and Launchpad status.',
+    propose_action: 'Propose one safe navigation action for the user to confirm (open_docs, open_settings or open_fix_mode). This only shows a button; it never executes the action.',
 };
 
 const ARG_SCHEMAS = {
@@ -48,6 +57,14 @@ const ARG_SCHEMAS = {
     steps: { type: 'integer', minimum: 2, maximum: 32, description: 'Output length, 2 to 32.' },
     hslDir: { type: 'string', enum: ['shortest', 'longest'] },
     hueShift: { type: 'number' },
+    query: { type: 'string', description: 'Natural-language or keyword search query for the local Aerolux documentation.' },
+    category: { type: 'string', description: 'Optional documentation category or path filter, for example "Kinetic Nodes", "Velocity" or "troubleshooting".' },
+    limit: { type: 'integer', minimum: 1, maximum: 6, description: 'Maximum number of documentation excerpts to return (1-6).' },
+    type: { type: 'string', enum: ['open_docs', 'open_settings', 'open_fix_mode'], description: 'Allowed action type. Actions are proposals only and require an explicit user click.' },
+    docPath: { type: 'string', description: 'Documentation path from a search_documentation reference, for example "kinetic/nodes/colour/hue-shift.md".' },
+    section: { type: 'string', enum: ['general', 'editor', 'airbot', 'sound', 'storage', 'about'], description: 'Settings section to open.' },
+    reason: { type: 'string', description: 'Short reason the action would help.' },
+    label: { type: 'string', description: 'Optional short button label for the proposed action.' },
 };
 
 export function toolSchemasFor(effortLevel) {
@@ -59,7 +76,7 @@ export function toolSchemasFor(effortLevel) {
                 type: 'function',
                 function: {
                     name: d.name,
-                    description: d.name.replace(/_/g, ' '),
+                    description: TOOL_DESCRIPTIONS[d.name] ?? d.name.replace(/_/g, ' '),
                     parameters: {
                         type: 'object',
                         properties: Object.fromEntries(names.map(n => [n, ARG_SCHEMAS[n] ?? {}])),
@@ -107,8 +124,7 @@ export function parseChatCompletionJson(obj) {
     };
 }
 
-// accumulates SSE delta chunks into a single non-streaming-shaped message
-// malformed data lines are skipped, matching llama_chat.rs's behaviour
+// malformed data lines are skipped
 export function parseSSE(text) {
     let content = '';
     let thinking = '';
@@ -170,7 +186,7 @@ function serverDetail(text) {
         const obj = JSON.parse(text);
         const m = obj?.error?.message ?? obj?.error ?? obj?.message;
         if (typeof m === 'string' && m) return m.slice(0, 600);
-    } catch { /* not JSON: fall through to raw text */ }
+    } catch {  }
     const raw = String(text ?? '').trim();
     return raw ? raw.slice(0, 600) : null;
 }
@@ -191,9 +207,8 @@ export function parseResponseBody(status, text) {
     return parseChatCompletionJson(obj);
 }
 
-// one chat request through a transport; the only place a provider call happens
 export async function postChat({ transport, url, body, headers, signal }) {
-    if (signal?.aborted) throw new AirbotError(ERROR_CODES.CANCELLED, 'Run was cancelled.');
+    if (signal?.aborted) throw new AirbotError(ERROR_CODES.CANCELLED, t('airbot.error.cancelled'));
     let res;
     try {
         res = await transport.post(url, body, { headers, signal });
@@ -203,7 +218,6 @@ export async function postChat({ transport, url, body, headers, signal }) {
     return parseResponseBody(res.status, res.text);
 }
 
-// fallback protocol: for providers without native tool calls
 
 export function fallbackProtocolPrompt(tools) {
     const lines = tools.map(t => `- ${t.function.name}(${Object.keys(t.function.parameters.properties).join(', ')})`);
@@ -216,7 +230,6 @@ export function fallbackProtocolPrompt(tools) {
     ].join('\n');
 }
 
-// tool-format history converted to plain JSON turns for a non-tool model
 export function flattenForFallback(messages) {
     return messages.map(m => {
         if (m.role === 'tool') {

@@ -73,7 +73,6 @@ export function registerGradientForKinetic(args, ctx) {
     return { gradientId: args.gradientId, registered: true };
 }
 
-// navigation ui request
 export function switchToVelocity() {
     return { navigate: 'velocity' };
 }

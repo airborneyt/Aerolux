@@ -11,7 +11,6 @@ import { STAR_POLYS, CHEVRON_SILHOUETTE, CHEVRON_OUTLINE } from './airbotOrbShap
 export const SHAPE_RANGE = 0.2;
 export const SHAPE_SIZE = 192;
 
-// one pass over the edges gives both the distance to the nearest edge and the even-odd inside test
 function distAndInside(px, py, polys) {
     let best = Infinity, hit = false;
     for (const poly of polys) {
@@ -34,7 +33,6 @@ function encode(v) {
     return Math.max(0, Math.min(255, Math.round((0.5 + v / (2 * SHAPE_RANGE)) * 255)));
 }
 
-// build the texture in row chunks and yield between chunks
 function buildChunked(silhouette, outline, data, rowStart, rowEnd) {
     const N = SHAPE_SIZE;
     for (let j = rowStart; j < rowEnd; j++) {
@@ -84,15 +82,12 @@ function textures() {
     return { size: SHAPE_SIZE, star: state.star, chevron: state.chevron };
 }
 
-// calls back with the textures once they are built 
-// building starts on first call and runs in the background so there might be a delay
 export function onShapeTextures(cb) {
     if (state.status === 'ready') { cb(textures()); return; }
     state.waiting.push(cb);
     startBuild();
 }
 
-// helper functions for tests
 export function buildShapeTexturesSync() {
     const N = SHAPE_SIZE;
     const star = new Uint8Array(N * N * 4), chevron = new Uint8Array(N * N * 4);

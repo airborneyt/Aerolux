@@ -2,6 +2,18 @@
 // read-only tools that never touch ctx.graph; always return clones
 
 import { NODE_DEFS } from '../../kinetic/nodeRegistry.js';
+import enCatalog from '../../i18n/locales/en.json' with { type: 'json' };
+
+const enText = key => (key ? enCatalog[key] : undefined);
+function withEnText(obj, keyField, textField) {
+    const text = enText(obj?.[keyField]) ?? obj?.[textField];
+    return text === undefined ? obj : { ...obj, [textField]: text };
+}
+function sanitiseParam(p) {
+    let out = withEnText(withEnText(withEnText(p, 'labelKey', 'label'), 'hintKey', 'hint'), 'sectionKey', 'section');
+    if (Array.isArray(p?.options)) out = { ...out, options: p.options.map(o => withEnText(o, 'labelKey', 'label')) };
+    return out;
+}
 import { validateGraph } from '../graphValidator.js';
 import { buildRefTable, graphForModel, humaniseIds } from '../nodeRefs.js';
 
@@ -12,10 +24,11 @@ function cloneGraph(graph) {
     };
 }
 
-// strips createField and keeps the rest of a node descriptor the model actually needs
 function sanitiseDef(def) {
-    const { createField, ...rest } = def;
-    return rest;
+    const { createField, params, ...rest } = def;
+    const out = withEnText(withEnText(rest, 'labelKey', 'label'), 'hintKey', 'hint');
+    if (params) out.params = Object.fromEntries(Object.entries(params).map(([k, p]) => [k, sanitiseParam(p)]));
+    return out;
 }
 
 function refsFor(ctx) {
@@ -62,12 +75,12 @@ export function getTransport(args, ctx) {
 function compactDef(def) {
     return {
         nodeId: def.id,
-        label: def.label,
+        label: enText(def.labelKey) ?? def.label ?? def.id,
         category: def.category,
         role: def.role,
         isSource: !def.hasInput,
         ports: { input: !!def.hasInput, inputB: !!def.isMultiInput },
-        hint: def.hint,
+        hint: enText(def.hintKey) ?? def.hint ?? null,
     };
 }
 

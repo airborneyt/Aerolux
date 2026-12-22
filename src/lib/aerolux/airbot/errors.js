@@ -1,6 +1,8 @@
 // src/lib/aerolux/airbot/errors.js
 // classified error codes
 
+import { t } from '../../../stores/locale.svelte.js';
+
 export const ERROR_CODES = Object.freeze({
     MODEL_ERROR: 'MODEL_ERROR',
     TOOL_ERROR: 'TOOL_ERROR',
@@ -27,9 +29,8 @@ export function isAbortError(err) {
     return err?.name === 'AbortError' || err?.code === ERROR_CODES.CANCELLED;
 }
 
-// normalises any thrown value into an AirbotError
 export function classifyError(err) {
     if (err instanceof AirbotError) return err;
-    if (isAbortError(err)) return new AirbotError(ERROR_CODES.CANCELLED, 'Run was cancelled.', { cause: err });
+    if (isAbortError(err)) return new AirbotError(ERROR_CODES.CANCELLED, t('airbot.error.cancelled'), { cause: err });
     return new AirbotError(ERROR_CODES.PROVIDER_ERROR, err?.message ?? String(err), { recoverable: true, cause: err });
 }

@@ -14,6 +14,7 @@ export const SUNSET_STOPS = Object.freeze([
 export const AIRBOT_NODE_DEF = Object.freeze({
     id: 'airbot',
     label: 'Airbot',
+    labelKey: 'airbot.nodeLabel',
     icon: '✦',
     color: 'linear-gradient(#3a86ff, #8e6bff, #ff8c42, #ffd166, #fff6ea)',
     glowColor: '#8e6bff',
@@ -28,6 +29,7 @@ export const AIRBOT_NODE_DEF = Object.freeze({
     isMultiInput: false,
     internal: false,
     hint: 'Open to ask Airbot for advice, or fix something on this graph.',
+    hintKey: 'airbot.nodeHint',
     params: {},
     createField: () => nullField,
 });

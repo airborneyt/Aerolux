@@ -3,6 +3,7 @@
 // native tools with prompt+parse+repair fallback lives inside this adapter
 
 import { AirbotError, ERROR_CODES, isAbortError, classifyError } from './errors.js';
+import { t } from '../../../stores/locale.svelte.js';
 import {
     buildChatBody, postChat, parseResponseBody, fallbackProtocolPrompt, flattenForFallback, parseFallbackContent,
 } from './modelAdapter.js';
@@ -57,17 +58,27 @@ export function createExternalAdapter({ baseUrl, model, transport, contextWindow
         provider: 'external',
 
         async generateTurn({ messages, tools, signal, mode }) {
-            if (signal?.aborted) throw new AirbotError(ERROR_CODES.CANCELLED, 'Run was cancelled.');
-            if (mode === 'plain') return chat({ messages, tools: null, signal });
+            if (signal?.aborted) throw new AirbotError(ERROR_CODES.CANCELLED, t('airbot.error.cancelled'));
+            if (mode === 'plain' || !tools?.length) return chat({ messages, tools: null, signal });
             if (mode !== 'probe' && toolMode === 'fallback') return fallbackTurn({ messages, tools, signal });
             return nativeTurn({ messages, tools, signal });
         },
 
-        async probe({ signal } = {}) {
+        async probe({ signal, lightweight = false } = {}) {
             const reachable = await probeReachable(transport, modelsUrl, { headers, signal });
             if (!reachable) {
                 toolMode = null;
                 return { reachable: false, toolCalling: false, toolMode: null, capabilities: makeCapabilities({ provider: 'external', contextWindow }) };
+            }
+
+            if (lightweight) {
+                const toolCalling = toolMode !== null;
+                return {
+                    reachable: true,
+                    toolCalling,
+                    toolMode,
+                    capabilities: makeCapabilities({ toolCalling, toolMode, contextWindow, provider: 'external' }),
+                };
             }
 
             const native = await probeNativeToolCalling(
@@ -95,8 +106,6 @@ export function createExternalAdapter({ baseUrl, model, transport, contextWindow
     };
 }
 
-// streams one chat call. deltas go to the live sink while the reply arrives 
-// the result is the same parsed reply a non-streaming call would return
 export async function postChatStream({ transport, url, body, signal }) {
     const parser = createSseParser();
     const acc = createChatAccumulator();

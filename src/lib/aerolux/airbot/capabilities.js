@@ -45,7 +45,6 @@ export async function probeReachable(transport, url, { headers, signal } = {}) {
     }
 }
 
-// generate(messages, tools, signal) must resolve to a normalised response
 export async function probeNativeToolCalling(generate, signal) {
     try {
         const res = await generate(
@@ -60,7 +59,6 @@ export async function probeNativeToolCalling(generate, signal) {
     }
 }
 
-// keyed cache
 export function createCapabilityCache() {
     const store = new Map();
     return {

@@ -48,26 +48,53 @@ export function normaliseAiSettings(raw) {
     };
 }
 
+// mirrors the Rust forwarder: HTTPS anywhere, plain HTTP only to a
+// loopback/private/LAN host
+function externalHostIsLocal(hostname) {
+    const host = hostname.toLowerCase().replace(/\.$/, '');
+    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+    if (host.startsWith('[') && host.endsWith(']')) {
+        const v6 = host.slice(1, -1);
+        return v6 === '::1' || v6 === '::' || /^(fc|fd)/i.test(v6);
+    }
+    if (host.includes(':')) {
+        return host === '::1' || host === '::' || /^(fc|fd)/i.test(host);
+    }
+    const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (m) {
+        const [a, b] = m.slice(1).map(Number);
+        if (m.slice(1).some(n => Number(n) > 255)) return false;
+        return a === 127 || a === 10 || a === 0
+            || (a === 172 && b >= 16 && b <= 31)
+            || (a === 192 && b === 168)
+            || (a === 169 && b === 254)
+            || (a === 100 && b >= 64 && b <= 127);
+    }
+    return !host.includes('.');
+}
+
 export function validateExternal(external) {
     const errors = [];
-    if (!/^https?:\/\/[^\s/]+/.test(external.baseUrl)) errors.push('Base URL must start with http:// or https://.');
+    let url = null;
+    try { url = new URL(external.baseUrl); } catch { /* handled below */ }
+    const urlOk = url
+        && (url.protocol === 'https:' || (url.protocol === 'http:' && externalHostIsLocal(url.hostname)))
+        && !url.username && !url.password && !url.search && !url.hash;
+    if (!urlOk) errors.push('Base URL must start with http:// or https://.');
     if (!external.model) errors.push('Model name is required.');
     return { ok: errors.length === 0, errors };
 }
 
-// warning when switching to external
 export function applyProviderChange(current, provider) {
     const before = normaliseAiSettings(current);
     const next = normaliseAiSettings({ ...before, provider });
     return { settings: next, warn: next.provider === 'external' && before.provider !== 'external' };
 }
 
-// with an external provider no local model should be downloaded or started
 export function localRuntimeRequired(raw) {
     return normaliseAiSettings(raw).provider === 'local';
 }
 
-// for display and logs: the key is replaced by a marker that is never shown
 export function redactAiSettings(raw) {
     return normaliseAiSettings(raw);
 }
@@ -78,7 +105,6 @@ export function legacyApiKeyFrom(raw) {
     return typeof key === 'string' && key.trim() ? key.trim() : null;
 }
 
-// every airbot session's initialisation. grammar is for local adapter only
 export function createAiProvider(raw, { transport, localBaseUrl, grammar = null, contextWindow = 16384, thinking = false } = {}) {
     const s = normaliseAiSettings(raw);
     if (s.provider === 'external') {
@@ -94,7 +120,6 @@ export function createAiProvider(raw, { transport, localBaseUrl, grammar = null,
     return createLocalAdapter({ baseUrl: localBaseUrl, transport, grammar, contextWindow, thinking, sampling: s.local.sampling });
 }
 
-// reads the saved settings from the app's settings store (an object with get/set/save)
 export async function loadAiSettings(store) {
     return normaliseAiSettings(await store.get('ai'));
 }

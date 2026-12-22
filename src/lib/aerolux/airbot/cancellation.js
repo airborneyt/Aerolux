@@ -2,6 +2,7 @@
 // one AbortController per run. first cancel reason wins.
 
 import { AirbotError, ERROR_CODES } from './errors.js';
+import { t } from '../../../stores/locale.svelte.js';
 
 export function createRunCancellation() {
     const controller = new AbortController();
@@ -17,7 +18,7 @@ export function createRunCancellation() {
         isCancelled: () => controller.signal.aborted,
         reason: () => reason,
         throwIfCancelled() {
-            if (controller.signal.aborted) throw new AirbotError(ERROR_CODES.CANCELLED, 'Run was cancelled.');
+            if (controller.signal.aborted) throw new AirbotError(ERROR_CODES.CANCELLED, t('airbot.error.cancelled'));
         },
     };
 }

@@ -19,7 +19,6 @@ export function faceFor(status) {
     return FACE[status] ?? FACE.idle;
 }
 
-// blinks at random gaps, sometimes twice in quick succession. returns 0 (open) to 1 (shut)
 export function createBlinker({ rng = Math.random, minGap = 2.2, maxGap = 5.5, closeS = 0.07, openS = 0.12, doubleChance = 0.15 } = {}) {
     const gap = () => minGap + rng() * (maxGap - minGap);
     let timer = gap();
@@ -49,8 +48,6 @@ export function createBlinker({ rng = Math.random, minGap = 2.2, maxGap = 5.5, c
     };
 }
 
-// gaze is either the latest pointer direction, which lingers for a few seconds, or random
-// glances at a steady rhythm. output components are in -1..1.
 export function createGazeDirector({ rng = Math.random, pointerHoldS = 4, minGlance = 1.5, maxGlance = 4.5 } = {}) {
     let target = { x: 0, y: 0 };
     let pointerAge = Infinity;
@@ -86,7 +83,6 @@ export function createGazeDirector({ rng = Math.random, pointerHoldS = 4, minGla
     };
 }
 
-// which one-shot reaction plays when the orb moves from one status to another.
 export function entryKick(prev, next) {
     if (prev === next) return null;
     if (next === 'done') return 'happy';

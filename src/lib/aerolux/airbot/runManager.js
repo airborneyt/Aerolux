@@ -1,9 +1,6 @@
 // src/lib/aerolux/airbot/runManager.js
 // run harness. operates on a shadow graph and never commits:
-// the caller decides whether to commit the returned graph (via commitShadowGraph).
-// "done" means the model replied with finishReason 'stop' and no tool calls
-// extraTools/toolHandlers let a caller offer non-graph tools (e.g. branching) that are
-// intercepted here instead of going through the graph tool policy
+// the caller decides whether to commit the returned graph (via commitShadowGraph)
 
 import { callTool } from './toolPolicy.js';
 import { TOOL_DEFS } from './toolRegistry.js';
@@ -11,12 +8,15 @@ import { AirbotError, ERROR_CODES, classifyError } from './errors.js';
 import { createRunBudget, AUTONOMOUS_BUDGET } from './runBudgets.js';
 import { createRunCancellation } from './cancellation.js';
 import { toolSchemasFor } from './modelAdapter.js';
-import { contextCheck } from './capabilities.js';
+import { contextCheck, MIN_CONTEXT_WINDOW } from './capabilities.js';
+import { t } from '../../../stores/locale.svelte.js';
 import { fitHistory, promptBudget, estimateTokens } from './contextBudget.js';
 import { nodeHintsForGoal } from './goalHints.js';
 import { NODE_DEFS } from '../kinetic/nodeRegistry.js';
 import { EFFORT_LEVELS } from './graphActionPipeline.js';
 import { buildRefTable } from './nodeRefs.js';
+import { formatLiveContext } from './liveContext.js';
+import { historyForPrompt } from './conversation.js';
 
 export const SYSTEM_PROMPT = [
     'You are Airbot, editing a Kinetic light-effect graph through tools.',
@@ -27,16 +27,14 @@ export const SYSTEM_PROMPT = [
 ].join(' ');
 
 const MUTATING = new Set(TOOL_DEFS.filter(d => d.kind === 'mutate').map(d => d.name));
-// cross-editor tools that count as run progress (navigation does not)
 const GRADIENT_PROGRESS = new Set(['create_gradient', 'register_gradient_for_kinetic']);
-const READ_ONLY = new Set(TOOL_DEFS.filter(d => d.kind === 'read').map(d => d.name));
+const READ_ONLY = new Set(TOOL_DEFS.filter(d => d.kind === 'read' || d.kind === 'propose').map(d => d.name));
 const MAX_EXPLORATION_TURNS = 3;
 
 function cloneGraph(graph) {
     return JSON.parse(JSON.stringify({ nodeInstances: graph.nodeInstances, wires: graph.wires }));
 }
 
-// the model sees the tool outcome, never the whole graph
 function summariseForModel(result) {
     if (!result.ok) return { ok: false, reason: result.reason, issues: result.issues };
     const payload = result.result;
@@ -71,6 +69,9 @@ export async function runAirbot({
     onTurnEnd = null,
     services = {},
     excludeTools = [],
+    history = [],
+    liveContext = null,
+    contextNotes = [],
 }) {
     const ctx = {
         effortLevel,
@@ -83,13 +84,25 @@ export async function runAirbot({
         aliases: {},
         refs: buildRefTable(graph),
         services,
+        liveContext,
+        capabilities,
+        provider: capabilities?.provider ?? null,
+        proposedActions: [],
+        docReferences: [],
+        docPassages: [],
     };
     const patience = budgetLimits.noProgressPatience;
     const log = (type, data) => activityLog?.record(type, runId, data);
 
     const finish = (status, termination, extra = {}) => {
         log('run_finished', { status, termination, budget: ctx.budget.counts() });
-        return { runId, status, termination, graph: ctx.graph, budget: ctx.budget.counts(), ...extra };
+        return {
+            runId, status, termination, graph: ctx.graph, budget: ctx.budget.counts(),
+            proposedActions: ctx.proposedActions,
+            docReferences: ctx.docReferences,
+            docPassages: ctx.docPassages,
+            ...extra,
+        };
     };
 
     log('run_started', { goal, effortLevel });
@@ -97,26 +110,30 @@ export async function runAirbot({
     if (!capabilities?.toolCalling) {
         log('capability_refused', { toolCalling: false });
         return finish('error', 'capability', {
-            error: { code: ERROR_CODES.PROVIDER_ERROR, message: 'Selected model does not support tool calling.' },
+            error: { code: ERROR_CODES.PROVIDER_ERROR, message: t('airbot.run.noToolCalling') },
         });
     }
     const context = contextCheck(capabilities);
     if (!context.ok) {
         log('capability_refused', { contextWindow: capabilities.contextWindow });
         return finish('error', 'context', {
-            error: { code: ERROR_CODES.PROVIDER_ERROR, message: `Context window ${capabilities.contextWindow} is below the Airbot minimum.` },
+            error: { code: ERROR_CODES.PROVIDER_ERROR, message: t('airbot.run.contextTooSmall', { window: capabilities.contextWindow, min: MIN_CONTEXT_WINDOW }) },
         });
     }
 
+    const promptContext = [
+        historyForPrompt(history),
+        formatLiveContext(liveContext),
+        ...(contextNotes ?? []).filter(Boolean),
+    ].filter(Boolean).join('\n\n');
     const messages = [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: [goal, nodeHintsForGoal(goal, NODE_DEFS)].filter(Boolean).join('\n') },
+        { role: 'user', content: [goal, nodeHintsForGoal(goal, NODE_DEFS), promptContext].filter(Boolean).join('\n\n') },
     ];
     const tools = [...toolSchemasFor(effortLevel), ...extraTools].filter(t => !excludeTools.includes(t.function.name));
     let noProgress = 0;
     let explorationTurns = 0;
 
-    // a model generation with bounded retry for recoverable errors; each attempt is one evaluation
     async function generate(turn) {
         let attempt = 0;
         while (true) {
@@ -200,7 +217,6 @@ export async function runAirbot({
                         ctx.budget.recordMutation(call.name);
                         netProgress++;
                     }
-                    // creating or registering a gradient is meaningful cross-editor progress
                     if (result.ok && GRADIENT_PROGRESS.has(call.name)) netProgress++;
                 }
                 log('tool_result', { turn, tool: call.name, ok: result.ok, reason: result.ok ? undefined : result.reason });

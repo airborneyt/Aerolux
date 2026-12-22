@@ -1,12 +1,23 @@
 // src/lib/aerolux/airbot/externalTransport.js
 // sends external-endpoint calls through the rust side (airbot_external.rs)
 
+import { t } from '../../../stores/locale.svelte.js';
+
 const ALLOWED_ROUTES = [/\/v1\/chat\/completions$/, /\/v1\/models$/];
+
+function routeAllowed(url, { streamOnly = false } = {}) {
+    let parsed;
+    try { parsed = new URL(url); } catch { return false; }
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+    const routes = streamOnly ? ALLOWED_ROUTES.slice(0, 1) : ALLOWED_ROUTES;
+    return routes.some(r => r.test(parsed.pathname));
+}
 
 export function createExternalTransport(invoke, listen = null) {
     async function call(method, url, body, { headers = {}, signal } = {}) {
-        if (!ALLOWED_ROUTES.some(r => r.test(url))) throw new Error(`Unsupported external route: ${url}`);
-        if (signal?.aborted) throw Object.assign(new Error('Run was cancelled.'), { name: 'AbortError' });
+        if (!routeAllowed(url)) throw new Error(`Unsupported external route: ${url}`);
+        if (signal?.aborted) throw Object.assign(new Error(t('airbot.error.cancelled')), { name: 'AbortError' });
         const res = await raceAbort(signal, invoke('airbot_external_request', { req: { method, url, headers, body: body ?? null } }));
         return { status: res.status, text: res.text };
     }
@@ -17,11 +28,10 @@ export function createExternalTransport(invoke, listen = null) {
     };
 }
 
-// the native request keeps running after an abort. this stops the UI from waiting on it
 function raceAbort(signal, pending) {
     if (!signal) return pending;
     return new Promise((resolve, reject) => {
-        const onAbort = () => reject(Object.assign(new Error('Run was cancelled.'), { name: 'AbortError' }));
+        const onAbort = () => reject(Object.assign(new Error(t('airbot.error.cancelled')), { name: 'AbortError' }));
         signal.addEventListener('abort', onAbort, { once: true });
         pending.then(
             v => { signal.removeEventListener('abort', onAbort); resolve(v); },
@@ -33,13 +43,11 @@ function raceAbort(signal, pending) {
 let streamId = 1;
 
 function abortError() {
-    return Object.assign(new Error('Run was cancelled.'), { name: 'AbortError' });
+    return Object.assign(new Error(t('airbot.error.cancelled')), { name: 'AbortError' });
 }
 
-// listen(name, payload => ...) must resolve to an unlisten function. listeners are registered
-// before the request starts, no chunk can arrive before it is heard
 function streamChat({ invoke, listen, url, body, signal, onChunk }) {
-    if (!/\/v1\/chat\/completions$/.test(url)) return Promise.reject(new Error(`Unsupported external route: ${url}`));
+    if (!routeAllowed(url, { streamOnly: true })) return Promise.reject(new Error(`Unsupported external route: ${url}`));
     if (!listen) return Promise.reject(new Error('Streaming needs an event listener.'));
     if (signal?.aborted) return Promise.reject(abortError());
     const id = streamId++;
@@ -56,7 +64,6 @@ function streamChat({ invoke, listen, url, body, signal, onChunk }) {
         };
         const onAbort = () => finish(reject, abortError());
         signal?.addEventListener('abort', onAbort, { once: true });
-        // a listener that finishes registering after a cancel is removed at once
         const track = async (name, fn) => {
             const unlisten = await listen(name, fn);
             if (settled) unlisten?.(); else unlisteners.push(unlisten);

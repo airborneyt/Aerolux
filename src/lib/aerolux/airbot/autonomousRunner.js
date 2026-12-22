@@ -12,8 +12,9 @@ import { AUTONOMOUS_BUDGET } from './runBudgets.js';
 import { EFFORT_LEVELS } from './graphActionPipeline.js';
 import { classifyError, ERROR_CODES } from './errors.js';
 import { summariseGraphForPrompt } from './adviseRunner.js';
+import { terminationLabel } from './airbotViewModel.js';
+import { t } from '../../../stores/locale.svelte.js';
 
-// branching is bounded. branch budgets are carved out of the parent's remaining budget
 export const BRANCH_LIMITS = Object.freeze({
     maxTurns: 2,
     maxEvaluations: 2,
@@ -131,10 +132,11 @@ async function exploreAlternatives(args, ctx, deps) {
             engineContext: deps.engineContext,
             resolveField: deps.resolveField,
             trackProgress: false,
-            services: { ...deps.services, canRegister: false }, // branches may create gradients but never register them
+            services: { ...deps.services, canRegister: false }, // Branches may create gradients but never register them
+            history: deps.history ?? [],
+            liveContext: deps.liveContext ?? null,
         });
-        // branch evaluations, tool calls and mutations count toward the run; branch turns do not
-        // consume the main loop's turn ceiling (branches are bounded by BRANCH_LIMITS)
+        // Branch evaluations, tool calls and mutations count toward the run; branch turns do not use the turn ceiling
         ctx.budget.absorb({ ...branch.budget, turns: 0 });
         if (branch.status === 'cancelled') return { ok: false, reason: 'Run was cancelled.' };
         const gradientIds = [...deps.services.gradients.keys()].filter(k => !gradientsBefore.has(k));
@@ -188,23 +190,31 @@ function errorCount(graph, engineContext, resolveField) {
     return validateGraph(graph.nodeInstances, graph.wires, engineContext, resolveField).issues.filter(i => i.severity === 'error').length;
 }
 
-function pluralise(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
-
 function completionSummary(run) {
     const explored = run.alternatives.reduce((n, f) => n + f.branches.length - (f.winnerIndex != null ? 1 : 0), 0);
     const blocking = run.validation.issues.filter(i => i.severity === 'error').map(i => i.message);
     const failed = run.status === 'error';
+    const headlineKey = failed ? 'airbot.autonomous.headlineFailed'
+        : run.status === 'completed' ? 'airbot.notice.autonomousFinishedTitle'
+        : 'airbot.autonomous.headlineStopped';
+    const headlineParams = headlineKey === 'airbot.autonomous.headlineStopped' ? { reason: terminationLabel(run.termination) } : {};
+    const lineEntries = [
+        { key: 'airbot.autonomous.lineNodeCount', params: { count: run.graph.nodeInstances.length } },
+        { key: 'airbot.autonomous.lineNodesAdded', params: { count: run.diff.nodesAdded.length } },
+        { key: 'airbot.autonomous.lineNodesRemoved', params: { count: run.diff.nodesRemoved.length } },
+        { key: 'airbot.autonomous.lineWiresAdded', params: { count: run.diff.wiresAdded.length } },
+        { key: 'airbot.autonomous.lineAlternativesExplored', params: { count: explored } },
+        { key: 'airbot.autonomous.lineCorrections', params: { count: run.corrections } },
+        blocking.length
+            ? { key: 'airbot.autonomous.lineBlocking', params: { count: blocking.length } }
+            : { key: 'airbot.autonomous.lineNoBlocking', params: {} },
+    ];
     return {
-        headline: failed ? 'Autonomous failed' : run.status === 'completed' ? 'Autonomous finished' : `Autonomous stopped (${run.termination})`,
-        lines: [
-            pluralise(run.graph.nodeInstances.length, 'node'),
-            `+${run.diff.nodesAdded.length} nodes`,
-            `-${run.diff.nodesRemoved.length} nodes`,
-            `+${run.diff.wiresAdded.length} wires`,
-            pluralise(explored, 'alternative') + ' explored',
-            pluralise(run.corrections, 'validator correction'),
-            blocking.length ? `${blocking.length} blocking issue(s)` : 'No blocking issues',
-        ],
+        headline: t(headlineKey, headlineParams),
+        headlineKey,
+        headlineParams,
+        lines: lineEntries.map(e => t(e.key, e.params)),
+        lineEntries,
         blockingIssues: blocking,
         alternativesExplored: explored,
         corrections: run.corrections,
@@ -217,15 +227,7 @@ function canCommit(run) {
     return run.status !== 'cancelled' && run.status !== 'error' && run.validation.valid;
 }
 
-/**
-    runs an Autonomous goal over a snapshot of the live graph, but never commits (needs user input)
-
-@param {{goal:string, live:{graph:Object, fingerprint:string}, model:Object, capabilities:Object,
-    transport?:Object, engineContext?:Object, resolveField?:Function, activityLog?:Object,
-    cancellation?:Object, runId?:string, store?:Object, branching?:boolean,
-    budgetLimits?:Object, now?:Function}} opts
-@returns {Promise<Object>}
-*/
+// Never commits; needs user input
 export async function runAutonomous({
     goal,
     live,
@@ -243,12 +245,15 @@ export async function runAutonomous({
     buildGradient = null,
     registerGradient = null,
     now = () => Date.now(),
+    history = [],
+    liveContext = null,
 }) {
     const startedAt = now();
     const services = { buildGradient, registerGradient, gradients: new Map(), canRegister: true };
     const deps = {
         goal, model, capabilities, transport, engineContext, resolveField,
         activityLog, cancellation, store, runId, forks: { count: 0 }, record: [], services,
+        history, liveContext,
         maxBranches: Math.max(1, Math.min(BRANCH_LIMITS.maxBranchesPerFork, budgetLimits.maxBranchesPerFork ?? BRANCH_LIMITS.maxBranchesPerFork)),
     };
     const tracker = { prev: errorCount(live.graph, engineContext, resolveField), corrections: 0 };
@@ -268,6 +273,8 @@ export async function runAutonomous({
         extraTools: branching ? [EXPLORE_TOOL] : [],
         toolHandlers: branching ? { explore_alternatives: (args, ctx) => exploreAlternatives(args, ctx, deps) } : {},
         onTurnEnd,
+        history,
+        liveContext,
     });
 
     const diff = diffGraphs(live.graph, result.graph);
@@ -310,7 +317,7 @@ export function commitAlternative({ run, forkIndex, branchIndex, context = {}, r
     if (run.status !== 'completed') return { ok: false, reason: 'not_committable' };
     const fork = run.alternatives?.find(f => f.forkIndex === forkIndex);
     const graph = fork?.graphs?.[branchIndex - 1];
-    if (!graph) return { ok: false, reason: 'not_available', message: 'That alternative is no longer available.' };
+    if (!graph) return { ok: false, reason: 'not_available', message: t('airbot.divergence.not_found') };
     const validation = validateGraph(graph.nodeInstances, graph.wires, context, resolveField);
     if (validation.issues.some(i => i.severity === 'error')) return { ok: false, reason: 'invalid', issues: validation.issues };
     return commitShadowGraph(graph, { baseFingerprint: run.baseGraphFingerprint, context, resolveField });
