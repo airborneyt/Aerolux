@@ -1,69 +1,70 @@
 # Palette
 
-The Palette card contains the colours that Velocity can output. The default palette has 127 entries with indices from 1 to 127. Each entry stores red, green and blue values in the Launchpad range from 0 to 63. Index 0 is invalid and cannot be selected.
+The **Palette** card holds the 128-entry colour table shared across Velocity and the rest of Aerolux. Each entry stores red, green, and blue values in the Launchpad range (`0` to `63`). Index `0` is reserved as invalid and cannot be selected for light output.
 
-## The Airborne palette
+## The default palette
 
-The Airborne palette represents the pinnacle of mathematical accuracy for RGB-equipped Novation Launchpads. It was derived via custom Python scripting to empirically ensure superior color balance, eliminating hue biases while perfectly complementing various aesthetic styles with integrated pastels and smooth fades.
+Aerolux divides the default palette into three index ranges:
 
-The palette has a unique no-light colour at ID 7, allowing you to easily mask out colours or use it for other utility purposes. All fade groups are arranged in 4s, and converting a deep colour to its pastel equivalent is easy by simply adding 60 to its ID value.
+* **Grey (`1` to `7`):** Steps down from bright grey at index `1` to black at index `7`.
+* **Deep (`8` to `67`):** Saturated, high-intensity colours.
+* **Pastel (`68` to `127`):** Lighter, softer colour variants.
 
-## Regions
-
-The default Airborne palette is organised into three index regions:
-
-* Grey, indices 1 to 7. These run from bright grey at index 1 down to black at index 7.
-* Deep, indices 8 to 67. These are the saturated deep colours.
-* Pastel, indices 68 to 127. These are the lighter pastel variants.
-
-The region quick select buttons in Pick mode use these same fixed index ranges even when a custom palette is loaded. Switching to a custom palette changes the colour stored at each index, but the Grey, Deep and Pastel buttons still select indices 1 to 7, 8 to 67 and 68 to 127. You will be able to use the hue sort functions with any palette.
+In **Pick** mode, the region quick-select buttons always target these fixed index ranges — even if you load a custom palette that changes the colours stored at those indices. Sorting by hue, saturation, or luminance still works dynamically with any custom palette.
 
 ## Sort modes
 
-The sort tabs are Original, Hue, Sat, Lum and Pick.
+Use the sort tabs at the top of the card to change how swatches are arranged:
 
-Original and Pick keep the swatches in the Launchpad layout arrangement used by the default palette. The grid has 16 columns, and positions follow the physical pad layout mapping seen in the Novation Launchpad and Ableton.
+* **Original:** Displays swatches in a 16-column grid matching the physical Launchpad and Ableton pad layout.
+* **Hue:** Orders swatches by hue angle from low to high.
+* **Sat:** Orders swatches by saturation from high to low.
+* **Lum:** Orders swatches by lightness from low to high.
+* **Pick:** Keeps the **Original** Launchpad layout while turning swatch clicks into selection toggles (see below).
 
-Hue sorts swatches by hue value from low to high. Sat sorts by saturation from high to low. Lum sorts by lightness from low to high.
-
-Pick keeps the Launchpad layout arrangement and turns swatch clicks into toggles. Pick mode is for building a selection, described in the next section.
-
-The footer count shows the number of selectable colours. When a Pick selection is active as a filter outside Pick mode, the footer shows the visible count against the total selectable count.
+The card footer displays the total number of selectable colours. When a **Pick** selection is filtering another sort view, the footer shows the visible count out of the total selectable count.
 
 ## Pick selections and filters
 
-In Pick mode, clicking a swatch toggles that index in the current selection. The selection strip under the quick select buttons shows the chosen colours, and the text beside it shows the selected count or reports that no swatches are selected. Clear all empties the selection.
+In **Pick** mode, clicking a swatch toggles that index in or out of your active selection. Selected colours appear in the strip beneath the quick-select buttons alongside a selection count (or a notice when empty). Select **Clear all** to reset the selection.
 
-The selection also acts as a display filter after you leave Pick mode. While the selection is not empty and the sort mode is not Pick, an indicator bar appears showing the filtered colour count and a Clear filter button. In Hue, Sat and Lum modes, swatches outside the selection are omitted from the grid. In Original mode, swatches outside the selection remain visible but dimmed and unclickable. The filter changes display and clicking only. It does not restrict palette matching during gradient calculation.
+Once you switch away from **Pick** mode, any non-empty selection acts as a display filter — an indicator bar appears showing how many colours are active alongside a **Clear filter** button:
 
-Pick mode takes precedence over normal stop recolouring. A swatch click in Pick mode toggles the selection instead of assigning that colour to the selected stop. Tint picking takes precedence over Pick mode, so when Pick is active in the Tint card, the next swatch click sets the tint colour and ends tint picking.
+* **In Hue, Sat, and Lum modes:** Swatches outside your selection are hidden from the grid.
+* **In Original mode:** Unselected swatches stay in place for spatial reference, but appear dimmed and cannot be clicked.
 
-## Quick select filters
+Filtering affects swatch visibility and clicking only — Aerolux still matches gradient steps against the full 127-entry palette during calculation.
 
-Three groups of quick select buttons appear in Pick mode. Each button toggles every colour that matches its rule. Pressing the button again removes those colours from the selection.
+### Click priority
 
-Hue buttons are Red, Orange, Yellow, Green, Blue, Purple and Pink. Hue grouping uses the HSL hue of each palette colour, with red covering the wrap at the ends of the hue range and the remaining bands in order through orange, yellow, green, blue and purple to pink. Colours with very low saturation are assigned to no hue group.
+When multiple selection modes overlap, Aerolux resolves swatch clicks in the following order:
 
-Brightness buttons are Bright, Muted, Dim and Dark. Bright is lightness 0.45 and above. Muted is lightness 0.30 and above but below the Bright band. Dim is lightness 0.18 and above but below the Muted band. Dark is the remaining low lightness band.
+1. **Tint picking:** If **Pick** is active in the **Tint** card, the next swatch click assigns the tint colour and exits tint-picking mode.
+2. **Palette Pick mode:** Otherwise, if the palette is in **Pick** mode, clicking toggles the swatch in your filter selection.
+3. **Normal stop assignment:** In all other modes, clicking assigns the swatch to the currently selected gradient stop.
 
-Region buttons are Deep (8 to 67), Pastel (68 to 127) and Grey (1 to 7). The labels show the index range for the region.
+## Quick-select filters
+
+**Pick** mode provides three rows of quick-select buttons. Clicking a button toggles every matching swatch into your selection; clicking it again removes those swatches:
+
+* **Hue (`Red`, `Orange`, `Yellow`, `Green`, `Blue`, `Purple`, `Pink`):** Groups swatches by HSL hue angle (`Red` wraps across both ends of the hue spectrum). Very low-saturation colours are excluded from all hue groups.
+* **Brightness (`Bright`, `Muted`, `Dim`, `Dark`):** Groups swatches by HSL lightness — **Bright** (`0.45` and above), **Muted** (`0.30` to `0.44`), **Dim** (`0.18` to `0.29`), and **Dark** (below `0.18`).
+* **Region (`Deep`, `Pastel`, `Grey`):** Selects fixed index ranges (`8–67`, `68–127`, and `1–7`).
 
 ## Selecting a colour
 
-In the normal sort modes, clicking a swatch assigns that palette index to the selected stop and then advances the selection to the next stop in position order. Hovering a swatch shows its index and hex colour in the card footer. Swatches used by a stop, used only inside the calculated gradient, or used as the tint colour are marked with different outline styles.
+In normal sort modes, clicking a swatch assigns that palette index to the active stop and automatically advances focus to the next stop in position order. Hovering over any swatch reveals its palette index and hex code in the card footer, while distinct swatch outlines indicate colours currently used by a stop, generated inside the calculated gradient, or assigned as the active tint.
 
-Arrow keys move a focus outline through the grid and Enter activates the focused swatch.
+You can also browse and select colours from the keyboard using the `Arrow` keys to move the focus ring and `Enter` to activate the focused swatch.
 
-## Custom palettes through Settings
+## Custom palettes in Settings
 
-Settings contains a Default Palette row with an Upload Palette button. That button opens the palette import dialog. The file must contain exactly 128 entries, one per index from 0 to 127. Each line gives the index followed by red, green and blue values, in the form used by the parser, with a comma after the index and spaces between the colour values. An entry for index 12 in the default palette colours looks like this:
+Aerolux loads its built-in 128-entry palette at startup unless you import a custom palette in **Settings** (`Default Palette > Upload Palette`).
+
+Custom palette files must contain **128 lines** — one for every index from `0` to `127` — formatted with a comma after the index and spaces separating the 6-bit RGB values (`0` to `63`):
 
 ```text
 12, 63 25 0
 ```
 
-Duplicate indices are rejected, indices outside 0 to 127 are rejected, and a file with any other entry count is rejected.
-
-Confirming the import replaces the palette used by the editor, clears the cached LAB values for the old palette, and saves the custom palette in Settings. On the next start, Settings loads the saved custom palette back into the editor. Resetting all Settings restores the default palette.
-
-The default palette at startup comes from the built in 128 entry table unless a saved custom palette has been loaded in Settings.
+Aerolux rejects files with missing or extra lines, duplicate indices, or indices outside `0` to `127`. Confirming a valid import replaces the active editor palette, clears cached LAB colour lookups for the previous palette, and saves the custom palette in **Settings** so it reloads automatically on future launches. Resetting all **Settings** restores the built-in default palette.

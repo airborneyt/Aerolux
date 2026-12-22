@@ -1,33 +1,26 @@
 # Velocity
 
-Velocity is the gradient editor. You place colour stops along a line, choose how the space between stops is filled, and Aerolux converts each step to a Launchpad palette index. In Aerolux files and in the Output card, that palette index is called a velocity.
+Velocity is Aerolux's gradient editor. Place colour stops along a track, choose how colours between stops are calculated, and set the number of output steps. Aerolux matches each step to a Launchpad palette index. In the **Output** card and project files, these indices are called velocities.
 
-The editor starts with two stops. Index 1 sits at position 0 and index 48 sits at position 1. The starting settings are 16 steps, RGB nearest, Linear easing, Shortest HSL direction, hue shift 0, anti repeat on, no tint and no brightness envelope.
+A new gradient starts with palette index `1` at position `0` and index `48` at position `1`. It defaults to **16** steps, **RGB nearest** matching, and **Linear** easing — you can change the starting algorithm and easing in **Settings**.
 
 ## Pages in this section
 
-[Interface](interface.md) describes the layout of the Velocity screen and the controls in each card.
+* [Interface](interface.md): The Velocity workspace and its controls.
+* [Gradients](gradients.md): Stops, steps, interpolation algorithms, easing, hue shift, tint, brightness envelopes, and repeated colours.
+* [Palette](palette.md): Palette entries, sorting, filters, and custom palettes.
+* [Output and presets](output-and-presets.md): Output text, copying and exporting, history, undo, and presets.
+* [Complementary gradients](complementary.md): Generating partner gradients and loading results.
+* [Automation](automation.md): Writing and running Python scripts for gradient variations.
+* [Airbot in Velocity](airbot-in-velocity.md): Generating gradients from text or images, or editing an open gradient.
+* [Launchpad preview and MIDI](midi-preview.md): Connecting hardware, sending or animating gradients, and working with MIDI files.
 
-[Gradients](gradients.md) covers stops, steps, the five algorithms, all 13 easings, HSL direction, hue shift, tint, brightness envelopes, repeated colours and Auto-fix.
+## Gradient steps
 
-[Palette](palette.md) covers the 128 entry palette, the invalid index 0, the grey, deep and pastel regions, sort modes, pick filters and custom palettes from Settings.
-
-[Output and presets](output-and-presets.md) covers the Output card text format, Save, Copy and Export .txt, session history, undo and redo, and the presets overlay.
-
-[Complementary gradients](complementary.md) covers the eight generated partner gradients, the role and phase offset controls, and what Load changes in the editor.
-
-[Automation](automation.md) covers the Python script generator in the Automation card, its variation packs, and how to run the generated `aerolux_batch.py` file outside Aerolux.
-
-[Airbot in Velocity](airbot-in-velocity.md) covers the generative Airbot panel and the agentic Airbot panel, including image attachment and image projector limits.
-
-[Launchpad preview and MIDI](midi-preview.md) covers device connection, live sending, animation playback, and injecting a gradient into a `.mid` file for Ableton.
-
-## Steps up to 32
-
-The Steps slider in the editor allows 2 to 32 steps and is labelled with a maximum of 32. Project loading, text import, the Python panel and agentic Airbot step actions all accept the full 2 to 32 range. Static Launchpad sending fills four rows of eight pads, for steps 1 to 32 in order. Preset length tags also run from 2 to 32 steps.
-
-If you attempt to send a gradient that is longer than 16 steps directly to Eyedrop, Aerolux will warn you and prevent this action. You will only be able to send gradients of length 16 and below.
+The **Steps** control accepts **2 to 32** output steps. Project loading, text import, Python automation, and agentic Airbot step actions all share this same range. Static Launchpad preview displays up to **32** steps across four rows of eight pads—see [Launchpad preview and MIDI](midi-preview.md) for layout and hardware details.
 
 ## Related pages
 
-[Documentation home](../index.md), [Kinetic](../kinetic/index.md), [Airbot](../airbot/index.md), [MIDI](../midi/index.md) and [Settings](../reference/settings.md).
+* [Kinetic](../kinetic/index.md): Use the current Velocity gradient as a colour source for nodes.
+* [MIDI](../midi/index.md): Hardware routing, palette mapping, and file formats.
+* [Settings](../reference/settings.md): Configure default gradient behaviour.
