@@ -19,7 +19,7 @@ import AutomationPanel      from '../velocity/AutomationPanel.svelte';
 import HistoryPanel         from '../velocity/HistoryPanel.svelte';
 import MidiPanel            from '../velocity/MidiPanel.svelte';
 import PresetOverlay        from '../preset/PresetOverlay.svelte';
-import ImportModal          from '../modals/ImportModal.svelte';
+import GradientImportModal          from '../modals/GradientImportModal.svelte';
 
 import { gradResult } from '../../stores/velocity.svelte.js';
 import { registerGradient } from '../../stores/kinetic.svelte.js';
@@ -103,7 +103,7 @@ onDestroy(stop);
     <HistoryPanel />
 </div>
 
-<ImportModal bind:open={importOpen} />
+<GradientImportModal bind:open={importOpen} />
 <PresetOverlay bind:open={presetOpen} bind:saveGradient initialName={presetInitialName} />
 
 <style>
