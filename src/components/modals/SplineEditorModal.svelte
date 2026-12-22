@@ -1,15 +1,28 @@
-<!-- src/components/modals/SplineEditorModal.svelte -->
 <script>
-import { currentInstances, setParam } from '../../stores/kinetic.svelte.js';
+import { currentInstances, kinetic, setParam } from '../../stores/kinetic.svelte.js';
 import { splineEditor, closeSplineEditor } from '../../stores/kineticUiSignals.svelte.js';
 import { kineticPreview } from '../../stores/kineticPreview.svelte.js';
 import { validateSpline, defaultSplinePoint, newSplinePointId } from '../../lib/aerolux/kinetic/nodes/generators/splinePattern.js';
 import SplineMirror from '../studio/SplineMirror.svelte';
 import SplineControlPanel from '../studio/SplineControlPanel.svelte';
+import { t } from '../../stores/locale.svelte.js';
 
 let panelWidth = $state(300);
 let selectedPointId = $state(null);
-let dragState = null; // { pointId, kind: 'point'|'handleIn'|'handleOut', origHandleMode }
+let dragState = null;
+
+const CURVE_LABELS = {
+    linear: 'modals.spline.curveLinear',
+    catmullRom: 'Catmull-Rom',
+    cardinal: 'Cardinal',
+    bezier: 'Bezier',
+    bspline: 'B-Spline',
+};
+function curveLabel(key) {
+    const label = CURVE_LABELS[key];
+    if (!label) return key;
+    return label.startsWith('modals.') ? t(label) : label;
+}
 
 const instance = $derived(
     splineEditor.open ? currentInstances().find(n => n.instanceId === splineEditor.instanceId) ?? null : null
@@ -31,7 +44,6 @@ function startResizePanel(e) {
     window.addEventListener('pointerup', up);
 }
 
-// point/handle dragging on the mirror overlay –––––––––––––––––––––
 function hitTestHandle(p, canvasPt, radius = 0.35) {
     if (Math.hypot(canvasPt.x - (p.x + p.handleOutX), canvasPt.y - (p.y + p.handleOutY)) < radius) return 'handleOut';
     if (Math.hypot(canvasPt.x - (p.x + p.handleInX), canvasPt.y - (p.y + p.handleInY)) < radius) return 'handleIn';
@@ -41,6 +53,15 @@ function hitTestHandle(p, canvasPt, radius = 0.35) {
 
 function onKeyDown(e) {
     if (e.key === 'Escape') closeSplineEditor();
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        e.stopPropagation();
+        const ids = selectedPointIds.size ? [...selectedPointIds] : selectedPointId ? [selectedPointId] : [];
+        if (!spline || !ids.length || spline.points.length - ids.length < 2) return;
+        commit({ ...spline, points: spline.points.filter(p => !ids.includes(p.id)) });
+        selectedPointIds = new Set();
+        selectedPointId = null;
+    }
 }
 
 function canvasToScreen(x, y, bounds, scale) { return { x: (x - bounds.minX) * scale, y: (y - bounds.minY) * scale }; }
@@ -69,7 +90,10 @@ function applyDrag(pointId, kind, newX, newY, breakMirror) {
     commit({ ...spline, points });
 }
 
-function onCanvasClick() { selectedPointId = null; }
+function onCanvasClick() {
+    selectedPointId = null;
+    selectedPointIds = new Set();
+}
 
 let snapFn = (p) => p;
 function onCanvasDoubleClick(canvasPt, e) {
@@ -79,9 +103,15 @@ function onCanvasDoubleClick(canvasPt, e) {
 }
 
 function onDeletePoint(id) {
-    if (!spline || spline.points.length <= 2) return;
+    if (!spline) return;
+    if (spline.points.length <= 2) return;
     commit({ ...spline, points: spline.points.filter(p => p.id !== id) });
     if (selectedPointId === id) selectedPointId = null;
+    if (selectedPointIds.has(id)) {
+        const next = new Set(selectedPointIds);
+        next.delete(id);
+        selectedPointIds = next;
+    }
 }
 
 let selectedPointIds = $state(new Set());
@@ -169,15 +199,37 @@ function startPointDrag(e, point, kind, pitch, snap) {
 }
 
 
+let hintInitiallyVisible = $state(false);
+let hintTimer;
+
+$effect(() => {
+    if (splineEditor.open) {
+        hintInitiallyVisible = true;
+        clearTimeout(hintTimer);
+        hintTimer = setTimeout(() => {
+            hintInitiallyVisible = false;
+        }, 5000);
+    } else {
+        hintInitiallyVisible = false;
+        clearTimeout(hintTimer);
+    }
+    return () => clearTimeout(hintTimer);
+});
+
 </script>
 
 {#if splineEditor.open && instance && spline}
 <div class="spe-overlay" onkeydown={onKeyDown} role="presentation">
     <div class="spe-modal" onclick={e => e.stopPropagation()}>
         <div class="spe-header">
-            <h2 class="spe-title">⟿ {instance.label || 'Spline'}</h2>
-            <span class="al-dim">{spline.points.length} points · {spline.curveType}</span>
-            <button class="al-icon-btn" style="margin-left:auto" onclick={closeSplineEditor}>✕</button>
+            <svg class="spe-title-icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M1.5 12.5c3.5 0 3-9 6.5-9s3 9 6.5 9" />
+                <circle cx="1.5" cy="12.5" r="1.4" />
+                <circle cx="14.5" cy="12.5" r="1.4" />
+            </svg>
+            <h2 class="spe-title">{instance.label || t('modals.spline.title')}</h2>
+            <span class="spe-meta">{t('modals.spline.meta', { count: spline.points.length, curve: curveLabel(spline.curveType) })}</span>
+            <button class="al-icon-btn spe-close" onclick={closeSplineEditor} aria-label={t('modals.spline.closeEditor')}>✕</button>
         </div>
 
         <div class="spe-body">
@@ -213,7 +265,13 @@ function startPointDrag(e, point, kind, pitch, snap) {
                         </svg>
                     {/snippet}
                 </SplineMirror>
-                <p class="al-hint-text spe-hint">Drag points/handles · double-click empty space to add a point · Alt-drag a handle to break mirroring</p>
+                {#if kinetic.devices.some(d => d.enabled)}
+                    <div class="spe-hint-region">
+                        <p class="al-hint-text spe-hint" class:initial-visible={hintInitiallyVisible}>
+                            {t('modals.spline.hint')}
+                        </p>
+                    </div>
+                {/if}
             </div>
 
             <div class="spe-resize" onpointerdown={startResizePanel}></div>
@@ -242,16 +300,73 @@ function startPointDrag(e, point, kind, pitch, snap) {
     -webkit-backdrop-filter: blur(10px) saturate(1.2);
 }
 .spe-modal {
-    width: 92vw; height: 88vh; display: flex; flex-direction: column; overflow: hidden;
+    width: 98vw; height: 96.5vh; display: flex; flex-direction: column; overflow: hidden;
     background: var(--color-glass-modal); border: 1px solid var(--color-border-bright);
     border-radius: var(--radius-xl); box-shadow: var(--shadow-modal);
     backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4);
 }
-.spe-header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--color-border); flex-shrink: 0; }
-.spe-title { font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); }
+.spe-header {
+    display: flex; align-items: center; gap: 10px;
+    min-height: 46px; padding: 0 var(--space-4); flex-shrink: 0;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-surface-0);
+}
+.spe-title-icon {
+    width: 16px; height: 16px; flex: 0 0 auto;
+    fill: none; stroke: var(--color-accent);
+    stroke-width: 1.4; stroke-linecap: round;
+}
+.spe-title-icon circle { fill: var(--color-accent); stroke: none; }
+.spe-title { font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); letter-spacing: -0.005em; }
+.spe-meta { color: var(--color-text-secondary); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
+.spe-close { margin-left: auto; }
 .spe-body { flex: 1; display: flex; min-height: 0; }
 .spe-mirror { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
-.spe-hint { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); background: var(--color-glass-header); padding: 4px 10px; border-radius: var(--radius-full); backdrop-filter: blur(8px); }
+.spe-hint-region {
+    position: relative;
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: center;
+}
+.spe-hint-region::before {
+    content: '•••';
+    position: absolute;
+    top: -14px;
+    left: 0;
+    right: 0;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    line-height: 1;
+    opacity: 0.5;
+    pointer-events: auto;
+    transition: opacity var(--duration-fast) var(--ease-smooth);
+}
+.spe-hint {
+    max-height: 0;
+    padding: 0 var(--space-3);
+    margin: 0;
+    opacity: 0;
+    overflow: hidden;
+    text-align: center;
+    font-size: var(--font-size-2xs);
+    line-height: 1.2;
+    transition:
+        max-height var(--duration-fast) var(--ease-smooth),
+        padding var(--duration-fast) var(--ease-smooth),
+        opacity var(--duration-fast) var(--ease-smooth);
+}
+.spe-hint-region:hover .spe-hint,
+.spe-hint.initial-visible {
+    max-height: 2rem;
+    padding: 0 var(--space-3) var(--space-3);
+    opacity: 1;
+}
+.spe-hint-region:hover::before {
+    opacity: 0;
+}
 .spe-resize { width: 6px; margin-left: -3px; flex-shrink: 0; cursor: ew-resize; background: transparent; transition: background var(--duration-fast) var(--ease-smooth); z-index: 6; }
 .spe-resize:hover, .spe-resize:active { background: var(--color-accent-subtle); }
 .spe-panel { flex-shrink: 0; overflow: hidden; border-left: 1px solid var(--color-border); background: var(--color-surface-0); }
