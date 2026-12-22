@@ -1,59 +1,36 @@
 # Devices and placement
 
-Open the Stage from the Kinetic header. The modal shows a placement board on the left and the device list with controls on the right. The board uses 16 pixels per canvas unit, so one device footprint of 10 by 10 units is drawn 160 by 160 pixels.
+Open **Stage** from the Kinetic header to arrange your Launchpads on the shared canvas and configure their output settings. The placement board represents canvas coordinates, with each device spanning a **10 × 10** footprint.
 
-## Adding devices
+## Adding and moving devices
 
-Use Add device in the Stage. The new device is auto-placed to the right of existing devices when it fits within a maximum row width of 44 canvas units, otherwise it wraps to a new row below. Automatic placement accounts for the rotated footprint of existing devices, so rotated devices do not leave obvious holes in a row.
+Select **Add device** to place another Launchpad on the board — Aerolux automatically positions new devices beside existing ones, wrapping onto a new row when needed.
 
-New devices have rotation 0. If you add a device already rotated in your intended rig, rotate it after placement.
+* **Repositioning:** Drag any device across the board to move it. Movement snaps to whole canvas units by default; hold `Shift` while dragging to move freely.
+* **Coordinates:** Devices can sit at negative canvas coordinates, though a device only displays effects that overlap its own **10 × 10** footprint.
+* **Minimum count:** At least one device must remain on the Stage, so Aerolux prevents deleting the final device. Keep devices positioned near your active effects unless you intentionally want a device offset from the main canvas area.
 
-You cannot remove the last device. Remove is disabled when only one device remains.
+## Rotation and layer order
 
-## Moving devices
-
-Drag a device on the placement board. Movement snaps to whole canvas units. Hold Shift to move freely without snapping. Note that devices can be placed at negative coordinates or far from the origin, and effects only appear where a device footprint actually covers the canvas, so stay near the action unless you mean to park a device off-canvas. Devices that are placed off-canvas are considered out-of-bounds and will not display anything.
-
-The board itself does not pan or zoom, but scrolls if the arrangement outgrows the modal. Keep arrangements reasonably compact, both for preview readability and for your own orientation in Kinetic, where generator origins are absolute canvas coordinates.
-
-## Rotation
-
-Each device has a rotation control, a number field and a slider from 0 to 359 degrees in steps of 1. Rotation is clockwise when viewed from above, in canvas terms where x increases to the right and y increases downwards.
-
-Rotation affects:
-
-- How local pad positions map into canvas coordinates during sampling.
-- The rotated footprint used for automatic placement and preview bounds.
-- The orientation of the device tile in the Kinetic preview.
-
-Generator origins such as the default 4.5, 4.5 are canvas coordinates. They do not follow a device when the device moves or rotates. After rearranging devices in the Stage, check effects that rely on centred origins.
-
-## Layers
-
-Layer is a z-order for overlapping placements. Devices added later start on a higher layer. In the device list you can bring a device forward, send it backward, or move it to the front or back outright. Layer order also determines tiling order in the preview when footprints overlap.
-
-Layer does not change sampling maths. Two devices over the same canvas region both sample the same field. Layer only changes which tile is drawn on top in previews and placement.
+* **Rotation (`0°` to `359°`):** Rotates how the device's pad grid maps onto the canvas and how its tile renders in the Kinetic preview. Rotation affects only the device's sampling grid — generator origins stay fixed in canvas coordinates.
+* **Layer order:** Controls which overlapping device draws on top in the Stage placement board and Kinetic preview. Layer order is visual only; overlapping devices still sample the exact same underlying canvas field.
 
 ## Device settings
 
-For each device you can set:
+Select a device in Stage to configure its individual properties:
 
-- Instance name, up to 32 characters. This name is used in the preview, Output target selector, export file name suggestions, and disconnect notifications.
-- Enabled. Disabled devices are not sampled in preview, live output or MIDI export.
-- Primary. One device is primary. The primary is marked with a star in the preview and used as a reference where a fallback device is needed, notably particle seeding stamps.
-- Logo or Mode preference. The physical Launchpad Pro has a combined Logo and Mode light area. In Aerolux preview, Logo and Mode can be shown as separate lights, but real SysEx output and MIDI export use one shared address and note. This setting chooses which preview light is the real one. See [MIDI output](../midi/output.md).
-- Display mode, Palette or SysEx. Palette, the default, snaps colours to the nearest usable Launchpad palette entry before sending. SysEx sends the full 6-bit RGB values unquantised. See [MIDI output](../midi/output.md).
+* **Name:** Identifies the device in the Kinetic preview and inside **Output** node target menus.
+* **Enabled:** Includes or excludes the device from the on-screen preview, live hardware output, and MIDI export.
+* **Primary:** Marks one device as the reference placement used by features that require a single target device (indicated by a badge in the preview).
+* **Logo or Mode light:** Because the physical Launchpad Pro combines its Logo and Mode lights into a single LED, this setting chooses which of the two preview cells Aerolux transmits to that LED. Reconnect the device's MIDI port after changing this setting so its hardware address mapping refreshes.
+* **Display mode:** **Palette** mode (the default) snaps colours to the nearest Launchpad palette index, whereas **SysEx** mode sends unsnapped 6-bit RGB values directly to hardware. Exported MIDI files always encode palette indices — see [MIDI output](../midi/output.md).
 
-## Ports
+## Connecting a MIDI port
 
-Each device row has a MIDI port selector populated from operating system MIDI outputs. Aerolux refreshes the port list when Stage opens.
+Use the **MIDI port** dropdown to select an operating-system MIDI output port for the device. Choosing a port enables live hardware lighting and automatically attempts to open the matching input port for pad recording; choosing no port disconnects the device.
 
-Choosing a port connects it as the device's live output, with an input connection attempted for pad events. Choosing no port disconnects live output. Connection failures show the underlying backend error, prefixed by Could not connect. Common backend errors are Device not connected, Output port not found and Input port not found, plus raw operating system MIDI errors from the MIDI library. If you encounter a unique error that you suspect might be a fault of Aerolux, report it to Airborne.
+MIDI port assignments belong to your active session and are not stored inside `.alx` project files. If a cable disconnects during a session, live output stops and Aerolux notifies you — reopen **Stage** and re-select the port to restore the connection. See [Connecting a device](../getting-started/connecting-a-device.md) for initial setup.
 
-If the operating system reports a port disconnected while Stage is closed, live output for that device stops and a notification names the device. Reopen Stage and reconnect the port.
+## Removing a device
 
-## Removing devices
-
-Removing a device deletes it from the project device list. Its placements, port connection and live output index are gone with it. Output nodes that targeted the removed device by ID fall back to canvas target on next compile, rather than failing. Export skips disabled devices and does not export removed ones.
-
-There is no undo specifically for Stage device removal beyond Kinetic's general undo behaviour for graph edits. Save before a large Stage rearrangement if the arrangement matters.
+Deleting a device removes its Stage placement and closes its active MIDI connection. Any **Output** node that specifically targeted the deleted device falls back to **Canvas** on the next graph compile. Because Stage does not maintain a separate removal undo stack, save your `.alx` project before making major layout changes you might want to revert.

@@ -1,49 +1,31 @@
 # Multi-device canvas
 
-The Stage turns a Kinetic field into device images. Understanding the sampling geometry explains most multi-device surprises.
+Kinetic evaluates a single shared canvas field and samples it through each enabled **Stage** device. Rather than duplicating effects per controller, you build an effect once in canvas space while each device's placement determines which portion of the canvas appears on its pads.
 
-## One field, many devices
+## How a device samples the canvas
 
-A project has one shared canvas. Devices are placed on it. The compiled canvas field is sampled once per enabled device, at the canvas positions corresponding to that device's pads.
+Every device occupies a **10 × 10** footprint. Before sampling the field, Aerolux rotates and translates each device's local pad coordinates into global canvas coordinates. Because generator origins use absolute canvas positions, moving a device shifts what it sees without moving the effect itself — for instance, a default origin of `(4.5, 4.5)` sits dead centre on a device placed at the canvas origin `(0, 0)`.
 
-Local device space runs x from 0 to 9 left to right and y from 0 to 9 top to bottom for pad centres in the Launchpad layout. Conversion to canvas rotates clockwise by the device rotation, then translates by the device position. The device centre in local terms is 4.5, 4.5, which is why so many generator defaults use 4.5, 4.5 as an origin: it is the centre of a single unrotated device at the canvas origin.
+Overlapping devices sample the underlying field independently rather than blending their outputs together. The Kinetic preview displays all enabled devices in their exact positions and rotations, while disabled devices are omitted from the preview, live hardware output, and MIDI export.
 
-If two devices overlap, they sample overlapping canvas regions independently. Nothing blends between devices on the canvas target. Overlap looks wrong only because you are probably seeing the same effect twice.
+## Making an effect span multiple devices
 
-## Preview tiles
+To run a continuous pattern across several Launchpads, place them side by side in **Stage** and align your generator coordinates to the combined layout:
 
-The Kinetic preview tiles enabled devices according to their rotated footprints. It fits the whole arrangement into the preview area, clamped between reasonable tile sizes, labels each tile with the instance name, adds a rotation indicator when a device is rotated, and marks the primary device. Tiles are not interactive. To change a device, open the Stage.
+* **Example layout:** With three adjacent devices placed at X positions `0`, `10`, and `20`, a single **Sweep** travels cleanly across all three grids, while a **Ripple** placed at `(14.5, 4.5)` centres directly on the middle device.
+* **Updating layouts:** Whenever you rearrange devices on the Stage, remember to update generator origins to match the new layout.
 
-Disabled devices do not appear in the multi-device preview. Disabled also means not sampled for live output or export.
+## Targeting a single device
 
-## Effects that span devices
+By default, an **Output** node targets **Canvas**, meaning every enabled device samples that shared field. To send a dedicated pattern to one specific controller instead, set that Output node's target to the named device — that branch routes exclusively to the chosen device while all other enabled devices continue reading from any **Canvas** output.
 
-Author spanning effects in canvas coordinates, not device coordinates.
+## Particle modifiers
 
-- A Sweep travelling along positive x crosses devices placed left to right in x if its band pattern extends over their combined width.
-- A Ripple centred at 14.5, 4.5 sits at the centre of the second device in a row of three placed at x offsets 0, 10 and 20 with no gap.
-- A Circle at 9.5, 4.5 straddles the boundary between the first and second device in that row.
+Particle modifiers seed particles onto a local grid anchored to the **first enabled device** on the Stage. When you add or rearrange devices, existing particle positions stay locked to that first enabled device even though the resulting visual field is still sampled across the whole Stage. If particles appear shifted after reorganising your layout, check the placement of your first enabled device.
 
-## Device-specific Output targets
+## Baking and export
 
-By default every device samples the canvas field. An Output node can instead target one Stage device by name. That device then samples the dedicated field for its target, bypassing shared canvas sampling for that branch. Other devices continue with the canvas field if a canvas Output exists.
+* **Baking:** Samples the total canvas area spanned by all enabled devices. On very large Stage layouts, Aerolux may widen the sample spacing to cap processing load, which can soften fine visual detail.
+* **MIDI export:** Generates one Standard MIDI File per enabled device, with each file sampling the shared field from its own placement (unless overridden by a device-specific **Output** node). See [Execution](../kinetic/execution.md) for details.
 
-Use device targets when one Launchpad must show something different, for example a drum pattern on a side device while the main pair shows the synths.
-
-Inside composites, device-targeted Outputs are collected separately and merged over the top-level field for that device, with nested fields sampled first in the merged result.
-
-## Particle seeding across devices
-
-Particle modifiers seed from a 0 to resolution grid in local terms, then stamp those particles into canvas space through the first enabled device's placement. On a single device this is transparent. On a multi-device Stage, understand that particle seeding is anchored to that first enabled device's transform, while sampling afterwards still happens per device. Effects that look correct on one device can therefore appear offset or stretched when the stage grows, particularly with rotated or widely separated devices.
-
-If particle effects misbehave after adding devices, check which device is first and enabled, and consider whether the effect should be authored for one device region rather than assumed to scale automatically.
-
-## Baking and multi-device limits
-
-Baking a composite samples the canvas bounds covered by the enabled Stage devices, including rotation. Baking with no devices in context falls back to the single square grid. Very large or widely scattered stages coarsen the bake sample step automatically to cap work per frame, so check fine detail after baking a large stage.
-
-MIDI export is per device. Each enabled device samples the same canvas field through its own placement, unless it has a dedicated Output target, and writes its own file. Exporting a three device stage therefore produces three files, one per Launchpad, ready to be loaded into three devices or one device at a time in an external player.
-
-## Ambience spatial difference
-
-Ambience has its own multi-device Stage arrangement inside the Ambience Stage pane, off by default via the spatial strip toggle. When spatial is on and more than one device is claimed, devices can be placed, rotated, layered and given model/firmware/port I/O overrides using the same placement and rotation conventions as Kinetic Stage. Without placements, devices default to the historical horizontal strip in lease order. See [Ambience](../ambience/index.md).
+> **Ambience note:** Ambience maintains its own separate Stage arrangement and spatial strip settings, independent of Kinetic's Stage. See [Ambience](../ambience/interface-and-layers.md).

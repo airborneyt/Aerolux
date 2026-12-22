@@ -1,27 +1,16 @@
 # Stage
 
-The Stage is Kinetic's device arrangement. It is opened from the Stage button in the Kinetic header, and it is the only interface that edits the project's device list. The Stage decides where each Launchpad sits in the shared canvas, how it is rotated, how bright it is, whether it is enabled, and which MIDI output port it uses.
+**Stage** manages your Launchpad hardware layout within Kinetic. It arranges one or more devices across Kinetic's shared canvas, controlling each device's position, rotation, layer order, brightness, enabled state, and MIDI output connection. Every device reads the visual field directly beneath its canvas footprint.
+
+>> **Note:** This section talks about Stage within Kinetic, not Stage within Ambience. See [Ambience](../ambience/interface-and-layers.md).
 
 ## Pages in this section
 
-- [Devices and placement](devices-and-placement.md): adding devices, moving and rotating them, layers, naming, brightness, primary device and the Logo or Mode light preference.
-- [Multi-device canvas](multi-device-canvas.md): how one field is sampled across several devices, how previews are tiled, and what happens with device-specific Output targets.
+* [Devices and placement](devices-and-placement.md): Add devices, set their canvas coordinates, and configure hardware output.
+* [Multi-device canvas](multi-device-canvas.md): See how multiple devices sample a shared field and how the preview handles overlapping grids.
 
-## TL;DR
+## Canvas placement
 
-Author effects in canvas coordinates. Place devices in the Stage. Each device samples the canvas region under its own 10 by 10 footprint, rotated and translated into place. A sweep authored across a 30 unit wide canvas therefore appears to travel from the left Launchpad to the right Launchpad without any per-device animation.
+Each placed device spans a **10 × 10** footprint in canvas coordinates, with its position and rotation determining which field samples map onto its pads. Because generator origins sit in fixed canvas coordinates, moving a device across the Stage shifts which part of an effect it captures without moving the generator itself.
 
-There is no maximum device count in the Stage interface. In practice you are limited by USB bandwidth, MIDI ports your operating system exposes, and your own ability to read the preview.
-
-## Defaults
-
-A new Stage device starts with:
-
-- Instance name LP 1, LP 2, and so on, editable up to 32 characters.
-- Position chosen by automatic placement (see below), rotation 0 degrees.
-- Layer assigned automatically above existing devices when added.
-- Device enabled, which can be disabled.
-- Logo light preference, palette display mode.
-- No MIDI port connected until you choose one.
-
-The first device in a new project is primary. Exactly one device is primary at a time. Removing the primary promotes the first remaining device.
+Every new project begins with one enabled device placed at the canvas origin (`0, 0`) and marked as **primary**. Aerolux uses this primary device whenever a feature needs a single reference placement — see [Devices and placement](devices-and-placement.md).
