@@ -7,7 +7,7 @@ import { toHex } from '../../lib/aerolux/velocity/palette.js';
 import { gradToText, downloadText } from '../../lib/aerolux/utils.js';
 import { showToast } from '../../lib/aerolux/toast.js';
 import { playSound } from '../../lib/aerolux/sound.js';
-import GradientBar from '../shared/GradientBar.svelte';
+import OutputBar from './OutputBar.svelte';
 import { encodeState, buildShareUrl } from '../../lib/aerolux/velocity/share.js';
 import { onMount } from 'svelte';
 import { t } from '../../stores/locale.svelte.js';
@@ -146,7 +146,7 @@ function handleShare() {
         </div>
     {/if}
 
-    <GradientBar gradResult={gr} palette={editor.palette} height="28px" />
+    <OutputBar gradResult={gr} palette={editor.palette} height="28px" />
 
     <div id="out-chips">
         {#each gr as { step, velocity }}
