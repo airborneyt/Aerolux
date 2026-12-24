@@ -7,16 +7,6 @@
 // streamed with progress events for a split progress bar on the
 // frontend ('llama:download-progress' with a target field).
 //
-// ACCELERATION BACKEND FOR 2.0: Metal (macOS) and Vulkan (Windows/
-// Linux) only. CUDA is deliberately NOT used in 2.0, even on NVIDIA
-// hardware — CUDA builds require the installed CUDA toolkit version
-// to match the build (12.x vs 13.x), and a mismatch causes a SILENT
-// fallback to CPU-only inference with no error, which would look like
-// "Aerolux/the model is just slow" to a user with no obvious cause.
-// Vulkan works correctly regardless of installed CUDA version. Proper
-// CUDA-toolkit-version detection (so we can pick the matching build)
-// is deferred to 2.1.
-//
 // No resume support yet (restart-from-scratch on failure/retry) —
 // deliberately deferred to 2.1. The streaming-with-known-total-size
 // approach here is structured so resume can be added later as an
@@ -27,12 +17,6 @@
 //   app_data_dir/bin/llama-server(.exe)      — extracted from archive
 //   app_data_dir/models/<model file>.gguf
 //   app_data_dir/models/<mmproj file>.gguf
-//
-// Add `mod llama_download;` near the top of lib.rs and register
-// llama_download::download_llama_binary,
-// llama_download::download_llama_model,
-// llama_download::get_llama_paths
-// in invoke_handler.
 // ════════════════════════════════════════════════════════════════════
 
 use std::fs::{self, File};
@@ -52,16 +36,15 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 const LLAMA_CPP_TAG: &str = "b9740";
 
 // ── model source (Hugging Face, ggml-org first-party GGUF release) ──
-const HF_MODEL_BASE: &str = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/main";
-// NOTE: exact filenames on the HF repo were not directly re-verified
-// in this session — confirmed only via earlier general search results
-// referencing this collection's existence and naming convention. Spot
-// check the actual repo file listing before shipping; if these are
-// wrong, download_llama_model will fail loudly with an HTTP error
-// rather than silently producing a bad file, so this is a "verify
-// before ship" item, not a silent-failure risk like the CUDA case.
+// Pinned to an exact repo revision (not the moving `main` branch) plus
+// SHA-256 digests of both files at that revision (HF tree API `lfs.oid`
+// values). A mismatch fails the download closed and deletes the partial
+// file — bump revision + digests together, deliberately.
+const HF_MODEL_BASE: &str = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880";
 const MODEL_FILENAME: &str = "gemma-4-E2B-it-Q4_0.gguf";
+const MODEL_SHA256: &str = "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52";
 const MMPROJ_FILENAME: &str = "mmproj-gemma-4-E2B-it-Q8_0.gguf";
+const MMPROJ_SHA256: &str = "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429";
 
 #[derive(serde::Serialize, Clone)]
 pub struct LlamaPaths {
@@ -79,28 +62,37 @@ enum ArchiveKind {
     Zip,
 }
 
-fn binary_asset() -> Result<(String, ArchiveKind), String> {
+/// SHA-256 digests for LLAMA_CPP_TAG's assets, from the GitHub release
+/// API (`assets[].digest`) for tag b9740, fetched 2026-12-17. When the
+/// tag above is bumped, these pins must be refreshed from the new
+/// release in the same change — a mismatch fails downloads closed.
+fn binary_asset() -> Result<(String, ArchiveKind, &'static str), String> {
     let combo = (std::env::consts::OS, std::env::consts::ARCH);
-    let (filename, kind) = match combo {
+    let (filename, kind, sha256) = match combo {
         ("macos", "aarch64") => (
             format!("llama-{LLAMA_CPP_TAG}-bin-macos-arm64.tar.gz"),
             ArchiveKind::TarGz,
+            "cc976ae81bd5716d1b55efc5de14327c41957be2d6b7bf767f15ea965e61e8d1",
         ),
         ("macos", "x86_64") => (
             format!("llama-{LLAMA_CPP_TAG}-bin-macos-x64.tar.gz"),
             ArchiveKind::TarGz,
+            "944d152b3c5860605cc4b701a5722613458f4a11d0d331be2f21940913a31165",
         ),
         ("windows", "x86_64") => (
             format!("llama-{LLAMA_CPP_TAG}-bin-win-vulkan-x64.zip"),
             ArchiveKind::Zip,
+            "6a74f46aa247746d16612e9203542bef2ce95e46d2d89c9c41b775687e6a5415",
         ),
         ("linux", "x86_64") => (
             format!("llama-{LLAMA_CPP_TAG}-bin-ubuntu-vulkan-x64.tar.gz"),
             ArchiveKind::TarGz,
+            "586862d7b364605d45d6da98b5ba3ecf7fa67af560a32e1fd4c94c00520bc32c",
         ),
         ("linux", "aarch64") => (
             format!("llama-{LLAMA_CPP_TAG}-bin-ubuntu-vulkan-arm64.tar.gz"),
             ArchiveKind::TarGz,
+            "f3415e7cd580bca9844641128a2c32007185195a005aeb30c5e8d1355d8899b0",
         ),
         _ => {
             return Err(format!(
@@ -109,17 +101,27 @@ fn binary_asset() -> Result<(String, ArchiveKind), String> {
             ))
         }
     };
-    Ok((filename, kind))
+    Ok((filename, kind, sha256))
 }
 
-fn binary_asset_url() -> Result<(String, ArchiveKind), String> {
-    let (filename, kind) = binary_asset()?;
+fn binary_asset_url() -> Result<(String, ArchiveKind, &'static str), String> {
+    let (filename, kind, sha256) = binary_asset()?;
     Ok((
         format!(
             "https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_CPP_TAG}/{filename}"
         ),
         kind,
+        sha256,
     ))
+}
+
+/// Case-insensitive SHA-256 comparison for pinned-digest verification.
+fn sha256_matches(actual_hex: &str, expected_hex: &str) -> bool {
+    actual_hex.trim().eq_ignore_ascii_case(expected_hex.trim())
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // ── paths ────────────────────────────────────────────────────────────
@@ -179,11 +181,21 @@ pub fn get_llama_paths<R: Runtime>(app: AppHandle<R>) -> Result<LlamaPaths, Stri
 
 // ── streaming download with progress events ─────────────────────────
 
+/// Best-effort removal of a partial download, off the async runtime.
+async fn remove_partial_file(dest: &Path) {
+    let dest = dest.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = fs::remove_file(&dest);
+    })
+    .await;
+}
+
 async fn download_with_progress<R: Runtime>(
     app: &AppHandle<R>,
     url: &str,
     dest: &Path,
     target: &str,
+    expected_sha256: Option<&str>,
 ) -> Result<(), String> {
     let client = reqwest::Client::builder()
         // GitHub Releases and HF both redirect; reqwest follows
@@ -201,16 +213,57 @@ async fn download_with_progress<R: Runtime>(
         ));
     }
 
+    // Integrity: when `expected_sha256` is pinned (all current call
+    // sites), the writer thread hashes the stream as it writes and the
+    // result is verified below; a mismatch deletes the file and fails.
+    // The streamed byte count must also match a declared
+    // Content-Length when the server sends one, and any failure
+    // removes the partial destination file so a truncated download
+    // can never be mistaken for a complete model/binary
+    // (get_llama_paths existence checks).
+
     let total_size = response.content_length().unwrap_or(0);
     let mut downloaded: u64 = 0;
 
-    let mut file = File::create(dest).map_err(|e| e.to_string())?;
+    // A blocking writer thread owns the destination file and drains
+    // chunks from a channel (tokio has no "fs" feature in this
+    // build, so no tokio::fs::File); the async loop only forwards
+    // network chunks and emits progress. Collecting every chunk in
+    // memory before writing was rejected: the model download is
+    // multiple GiB. The channel is unbounded, so sends never block
+    // the runtime thread.
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let writer_dest = dest.to_path_buf();
+    let writer = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let mut file = File::create(&writer_dest).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        while let Ok(chunk) = rx.recv() {
+            hasher.update(&chunk);
+            file.write_all(&chunk).map_err(|e| e.to_string())?;
+        }
+        let digest = hasher.finalize();
+        Ok(hex_lower(&digest))
+    });
+
     let mut stream = response.bytes_stream();
     let mut last_emitted_pct = u32::MAX; // force the first emit
+    let mut stream_err: Option<String> = None;
+    let mut send_failed = false;
 
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(e) => {
+                stream_err = Some(e.to_string());
+                break;
+            }
+        };
+        if tx.send(chunk.to_vec()).is_err() {
+            // Writer thread is gone (its error is reported below).
+            send_failed = true;
+            break;
+        }
         downloaded += chunk.len() as u64;
 
         let pct = if total_size > 0 {
@@ -233,6 +286,44 @@ async fn download_with_progress<R: Runtime>(
                 }),
             );
         }
+    }
+
+    drop(tx);
+    let writer_result = match writer.await {
+        Ok(r) => r,
+        Err(_) => Err("download writer task failed".to_string()),
+    };
+
+    // Every failure path below deletes the partial destination
+    // (after the writer has finished, so the file is closed).
+    if let Some(e) = stream_err {
+        remove_partial_file(dest).await;
+        return Err(e);
+    }
+    let actual_sha256 = match writer_result {
+        Ok(hex) if !send_failed => hex,
+        Ok(_) => {
+            remove_partial_file(dest).await;
+            return Err("download writer stopped".into());
+        }
+        Err(e) => {
+            remove_partial_file(dest).await;
+            return Err(e);
+        }
+    };
+    if let Some(expected) = expected_sha256 {
+        if !sha256_matches(&actual_sha256, expected) {
+            remove_partial_file(dest).await;
+            return Err(format!(
+                "Checksum mismatch for {target}: expected sha256 {expected}, got {actual_sha256} — download deleted"
+            ));
+        }
+    }
+    if total_size > 0 && downloaded != total_size {
+        remove_partial_file(dest).await;
+        return Err(format!(
+            "Download incomplete for {target}: {downloaded} of {total_size} bytes"
+        ));
     }
 
     let _ = app.emit(
@@ -309,7 +400,7 @@ fn find_extracted_binary(search_root: &Path, expected_name: &str) -> Option<Path
 
 #[tauri::command]
 pub async fn download_llama_binary<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
-    let (url, kind) = binary_asset_url()?;
+    let (url, kind, binary_sha256) = binary_asset_url()?;
     let bin_destination_dir = bin_dir(&app)?;
 
     let archive_ext = match kind {
@@ -318,7 +409,7 @@ pub async fn download_llama_binary<R: Runtime>(app: AppHandle<R>) -> Result<Stri
     };
     let archive_path = bin_destination_dir.join(format!("download.{archive_ext}"));
 
-    download_with_progress(&app, &url, &archive_path, "binary").await?;
+    download_with_progress(&app, &url, &archive_path, "binary", Some(binary_sha256)).await?;
 
     let _ = app.emit(
         "llama:download-progress",
@@ -327,9 +418,21 @@ pub async fn download_llama_binary<R: Runtime>(app: AppHandle<R>) -> Result<Stri
         }),
     );
 
-    match kind {
-        ArchiveKind::TarGz => extract_tar_gz(&archive_path, &bin_destination_dir)?,
-        ArchiveKind::Zip => extract_zip(&archive_path, &bin_destination_dir)?,
+    // Extraction is blocking file IO; keep it off the async runtime.
+    let extract_archive = archive_path.clone();
+    let extract_dir = bin_destination_dir.clone();
+    let extract_result = match tokio::task::spawn_blocking(move || match kind {
+        ArchiveKind::TarGz => extract_tar_gz(&extract_archive, &extract_dir),
+        ArchiveKind::Zip => extract_zip(&extract_archive, &extract_dir),
+    })
+    .await
+    {
+        Ok(r) => r,
+        Err(_) => Err("archive extraction task failed".to_string()),
+    };
+    if let Err(e) = extract_result {
+        remove_partial_file(&archive_path).await;
+        return Err(e);
     }
 
     let _ = fs::remove_file(&archive_path); // archive itself is no longer needed once extracted
@@ -375,8 +478,15 @@ pub async fn download_llama_model<R: Runtime>(
     let model_dest = models_dir(&app)?.join(MODEL_FILENAME);
     let mmproj_dest = models_dir(&app)?.join(MMPROJ_FILENAME);
 
-    download_with_progress(&app, &model_url, &model_dest, "model").await?;
-    download_with_progress(&app, &mmproj_url, &mmproj_dest, "mmproj").await?;
+    download_with_progress(&app, &model_url, &model_dest, "model", Some(MODEL_SHA256)).await?;
+    download_with_progress(
+        &app,
+        &mmproj_url,
+        &mmproj_dest,
+        "mmproj",
+        Some(MMPROJ_SHA256),
+    )
+    .await?;
 
     Ok((
         model_dest.to_string_lossy().to_string(),

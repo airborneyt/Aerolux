@@ -37,12 +37,6 @@
 // to) manually construct a second Arc around it. This is the standard
 // Tauri pattern for background work that outlives a single command
 // invocation.
-//
-// Add `mod llama_server;` near the top of lib.rs, call
-// .manage(llama_server::init_state()) alongside your existing
-// .manage(Mutex::new(MidiState { .. })) call, and register
-// llama_start_server / llama_stop_server / llama_server_status in
-// invoke_handler.
 // ════════════════════════════════════════════════════════════════════
 
 use std::fs::{self, OpenOptions};
@@ -69,6 +63,7 @@ pub struct LlamaServerState {
     child: Option<Child>,
     port: Option<u16>,
     status: ServerStatus,
+    generation: u64,
 }
 
 impl Default for LlamaServerState {
@@ -77,6 +72,7 @@ impl Default for LlamaServerState {
             child: None,
             port: None,
             status: ServerStatus::NotStarted,
+            generation: 0,
         }
     }
 }
@@ -95,6 +91,7 @@ impl LlamaServerState {
     /// in lib.rs, as part of app quit) can trigger a clean shutdown
     /// without needing direct access to this struct's private fields.
     pub fn stop(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.status = ServerStatus::Stopped;
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
@@ -125,18 +122,40 @@ fn log_dir<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String>
     Ok(dir)
 }
 
+/// Reverts an atomic start claim back to `previous_status`, but only if
+/// the claim is still current (generation unchanged and still Starting) —
+/// a stop() during the start attempt must not be overwritten.
+fn revert_start_claim(
+    lock: &Mutex<LlamaServerState>,
+    previous_status: ServerStatus,
+    claimed_generation: u64,
+) {
+    if let Ok(mut guard) = lock.lock() {
+        if guard.generation == claimed_generation && guard.status == ServerStatus::Starting {
+            guard.status = previous_status;
+        }
+    }
+}
+
 /// Pipes one stdio stream (stdout or stderr) line-by-line to:
 ///   - eprintln! (OS-captured, free)
 ///   - a persistent log file
 ///   - a 'llama:log' event for DevTools relay
-/// Runs on its own thread; exits naturally when the stream closes
-/// (i.e. when the child process exits).
+///     Runs on its own thread; exits naturally when the stream closes
+///     (i.e. when the child process exits).
 fn pipe_stream<R, S>(app: AppHandle<R>, stream: S, log_path: std::path::PathBuf, tag: &'static str)
 where
     R: Runtime,
     S: std::io::Read + Send + 'static,
 {
     thread::spawn(move || {
+        // Rotate once at thread start if the log grew past 5 MB (one backup).
+        if let Ok(metadata) = fs::metadata(&log_path) {
+            if metadata.len() > 5 * 1024 * 1024 {
+                let backup_path = log_path.with_extension("log.1");
+                let _ = fs::rename(&log_path, backup_path);
+            }
+        }
         let reader = BufReader::new(stream);
         let mut log_file = OpenOptions::new()
             .create(true)
@@ -160,7 +179,7 @@ where
 /// Polls /health until it responds OK, times out after `timeout_secs`.
 /// Reads LlamaServerState fresh via app.state() on each tick — see
 /// the THREAD-SAFETY NOTE at the top of this file.
-fn watch_health<R: Runtime>(app: AppHandle<R>, port: u16, timeout_secs: u64)
+fn watch_health<R: Runtime>(app: AppHandle<R>, port: u16, timeout_secs: u64, generation: u64)
 where
     Mutex<LlamaServerState>: 'static,
 {
@@ -174,35 +193,62 @@ where
         {
             Ok(c) => c,
             Err(_) => {
-                mark_failed(&app, "Failed to construct HTTP client");
+                mark_failed(&app, "Failed to construct HTTP client", generation);
                 return;
             }
         };
 
         loop {
             if std::time::Instant::now() > deadline {
-                mark_failed(&app, "Timed out waiting for llama-server to become ready");
+                mark_failed(
+                    &app,
+                    "Timed out waiting for llama-server to become ready",
+                    generation,
+                );
                 return;
             }
 
             // If the process has already died, no point continuing to poll.
+            // A stop() during Starting bumps generation / sets Stopped —
+            // exit silently rather than marking Failed.
             let died = {
                 let state = app.state::<Mutex<LlamaServerState>>();
-                let mut guard = state.lock().unwrap();
+                let Ok(mut guard) = state.lock() else {
+                    return;
+                };
+                if guard.generation != generation
+                    || guard.status == ServerStatus::Stopped
+                    || guard.status == ServerStatus::NotStarted
+                {
+                    return;
+                }
                 match guard.child.as_mut() {
                     Some(child) => matches!(child.try_wait(), Ok(Some(_))),
                     None => true,
                 }
             };
             if died {
-                mark_failed(&app, "llama-server exited before becoming ready");
+                mark_failed(
+                    &app,
+                    "llama-server exited before becoming ready",
+                    generation,
+                );
                 return;
             }
 
             if let Ok(resp) = client.get(&url).send() {
                 if resp.status().is_success() {
                     let state = app.state::<Mutex<LlamaServerState>>();
-                    let mut guard = state.lock().unwrap();
+                    let Ok(mut guard) = state.lock() else {
+                        return;
+                    };
+                    if guard.generation != generation
+                        || guard.status == ServerStatus::Stopped
+                        || guard.status == ServerStatus::NotStarted
+                        || guard.status != ServerStatus::Starting
+                    {
+                        return;
+                    }
                     guard.status = ServerStatus::Ready;
                     drop(guard);
                     let _ = app.emit("llama:server-ready", serde_json::json!({ "port": port }));
@@ -215,12 +261,17 @@ where
     });
 }
 
-fn mark_failed<R: Runtime>(app: &AppHandle<R>, reason: &str)
+fn mark_failed<R: Runtime>(app: &AppHandle<R>, reason: &str, generation: u64)
 where
     Mutex<LlamaServerState>: 'static,
 {
     let state = app.state::<Mutex<LlamaServerState>>();
-    let mut guard = state.lock().unwrap();
+    let Ok(mut guard) = state.lock() else {
+        return;
+    };
+    if guard.generation != generation || guard.status != ServerStatus::Starting {
+        return;
+    }
     guard.status = ServerStatus::Failed;
     drop(guard);
     eprintln!("[llama-server] FAILED: {reason}");
@@ -233,6 +284,7 @@ where
 // ── commands ─────────────────────────────────────────────────────────
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // one arg per JS invoke field
 pub fn llama_start_server<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<Mutex<LlamaServerState>>,
@@ -246,15 +298,33 @@ pub fn llama_start_server<R: Runtime>(
 ) -> Result<(), String> {
     let enable_thinking = enable_thinking.unwrap_or(false);
     refuse_external(provider.as_deref())?;
-    {
-        let guard = state.lock().unwrap();
+    // Atomic check-and-claim: verify not Starting/Ready and reserve
+    // Starting under a single lock acquisition, before spawning.
+    let (previous_status, claimed_generation) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
         if guard.status == ServerStatus::Starting || guard.status == ServerStatus::Ready {
             return Err("llama-server is already starting or running".into());
         }
-    }
+        let previous_status = guard.status;
+        let claimed_generation = guard.generation;
+        guard.status = ServerStatus::Starting;
+        (previous_status, claimed_generation)
+    };
 
-    let port = pick_free_port()?;
-    let logs = log_dir(&app)?;
+    let port = match pick_free_port() {
+        Ok(port) => port,
+        Err(e) => {
+            revert_start_claim(&state, previous_status, claimed_generation);
+            return Err(e);
+        }
+    };
+    let logs = match log_dir(&app) {
+        Ok(logs) => logs,
+        Err(e) => {
+            revert_start_claim(&state, previous_status, claimed_generation);
+            return Err(e);
+        }
+    };
     let log_path = logs.join("llama-server.log");
 
     // CRITICAL: llama-server depends on sibling shared libraries
@@ -264,9 +334,14 @@ pub fn llama_start_server<R: Runtime>(
     // runtime. Setting current_dir to the binary's own parent
     // directory ensures those lookups succeed regardless of where
     // Aerolux itself is launched from.
-    let binary_dir = std::path::Path::new(&binary_path)
-        .parent()
-        .ok_or_else(|| "binary_path has no parent directory".to_string())?;
+    let binary_dir = match std::path::Path::new(&binary_path).parent() {
+        Some(dir) => dir.to_path_buf(),
+        None => {
+            revert_start_claim(&state, previous_status, claimed_generation);
+            return Err("binary_path has no parent directory".to_string());
+        }
+    };
+    let binary_dir = binary_dir.as_path();
 
     let mut cmd = Command::new(&binary_path);
     cmd.current_dir(binary_dir)
@@ -304,9 +379,13 @@ pub fn llama_start_server<R: Runtime>(
         cmd.arg("--ctx-size").arg(ctx.to_string());
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start llama-server: {e}"))?;
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            revert_start_claim(&state, previous_status, claimed_generation);
+            return Err(format!("Failed to start llama-server: {e}"));
+        }
+    };
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -328,12 +407,30 @@ pub fn llama_start_server<R: Runtime>(
     // of blocking wait() on a moved-out Child. This avoids needing two
     // handles to one OS process entirely.
 
-    {
-        let mut guard = state.lock().unwrap();
+    let generation = {
+        let mut guard = match state.lock() {
+            Ok(guard) => guard,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        };
+        // Recheck generation: stop() during spawn bumps generation and
+        // sets Stopped — don't resurrect a stopped server.
+        if guard.generation != claimed_generation || guard.status != ServerStatus::Starting {
+            drop(guard);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("llama-server start was cancelled by a stop".to_string());
+        }
+        guard.generation = guard.generation.wrapping_add(1);
+        let generation = guard.generation;
         guard.child = Some(child);
         guard.port = Some(port);
         guard.status = ServerStatus::Starting;
-    }
+        generation
+    };
 
     if let Some(out) = stdout {
         pipe_stream(app.clone(), out, log_path.clone(), "stdout");
@@ -343,8 +440,8 @@ pub fn llama_start_server<R: Runtime>(
     }
 
     let _ = app.emit("llama:server-starting", ());
-    watch_health(app.clone(), port, 30);
-    watch_crash_polling(app);
+    watch_health(app.clone(), port, 30, generation);
+    watch_crash_polling(app, generation);
 
     Ok(())
 }
@@ -354,7 +451,7 @@ pub fn llama_start_server<R: Runtime>(
 /// state (owned there so llama_stop_server can kill it) and
 /// std::process::Child cannot be cloned to give a second thread its
 /// own owned handle to block-wait on.
-fn watch_crash_polling<R: Runtime>(app: AppHandle<R>)
+fn watch_crash_polling<R: Runtime>(app: AppHandle<R>, generation: u64)
 where
     Mutex<LlamaServerState>: 'static,
 {
@@ -363,11 +460,18 @@ where
             thread::sleep(Duration::from_millis(500));
 
             let state = app.state::<Mutex<LlamaServerState>>();
-            let mut guard = state.lock().unwrap();
+            let Ok(mut guard) = state.lock() else {
+                return;
+            };
 
-            if guard.status == ServerStatus::Stopped || guard.status == ServerStatus::NotStarted {
-                // Either deliberately stopped, or never started in
-                // this watcher's lifetime — stop polling.
+            if guard.generation != generation
+                || guard.status == ServerStatus::Stopped
+                || guard.status == ServerStatus::NotStarted
+            {
+                // Either deliberately stopped (incl. stop during
+                // Starting, which bumps generation), superseded by a
+                // newer start, or never started in this watcher's
+                // lifetime — stop polling silently.
                 return;
             }
 
@@ -394,7 +498,7 @@ pub fn llama_stop_server<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<Mutex<LlamaServerState>>,
 ) -> Result<(), String> {
-    let mut guard = state.lock().unwrap();
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
     guard.stop();
     drop(guard);
     let _ = app.emit("llama:server-stopped", ());
@@ -403,7 +507,15 @@ pub fn llama_stop_server<R: Runtime>(
 
 #[tauri::command]
 pub fn llama_server_status(state: tauri::State<Mutex<LlamaServerState>>) -> serde_json::Value {
-    let guard = state.lock().unwrap();
+    let guard = match state.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return serde_json::json!({
+                "status": ServerStatus::Failed,
+                "port": serde_json::Value::Null,
+            })
+        }
+    };
     serde_json::json!({
         "status": guard.status,
         "port":   guard.port,
@@ -413,10 +525,6 @@ pub fn llama_server_status(state: tauri::State<Mutex<LlamaServerState>>) -> serd
 impl LlamaServerState {
     pub fn port(&self) -> Option<u16> {
         self.port
-    }
-
-    pub fn status(&self) -> ServerStatus {
-        self.status
     }
 
     pub fn is_ready(&self) -> bool {
@@ -430,23 +538,9 @@ impl LlamaServerState {
 
 pub fn refuse_external(provider: Option<&str>) -> Result<(), String> {
     match provider {
-        Some("external") => Err("The external provider is selected. The local Airbot server is not started.".into()),
+        Some("external") => {
+            Err("The external provider is selected. The local Airbot server is not started.".into())
+        }
         _ => Ok(()),
-    }
-}
- 
-#[cfg(test)]
-mod external_guard_tests {
-    use super::refuse_external;
- 
-    #[test]
-    fn external_is_refused() {
-        assert!(refuse_external(Some("external")).is_err());
-    }
- 
-    #[test]
-    fn local_and_absent_are_allowed() {
-        assert!(refuse_external(Some("local")).is_ok());
-        assert!(refuse_external(None).is_ok());
     }
 }

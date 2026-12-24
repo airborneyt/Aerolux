@@ -68,10 +68,17 @@ pub struct LlamaGenerateRequest {
     pub max_tokens: Option<u32>,
     pub temperature: Option<f32>,
     // JSON schema for structured output — passed as response_format to
-    // the completions endpoint. None = plain text generation.
+    // the completions endpoint. None = plain text generation. Ignored
+    // when a grammar is supplied (grammar already constrains output).
     pub json_schema: Option<serde_json::Value>,
     // GBNF grammar string for grammar-constrained decoding.
     // When set, takes precedence over json_schema for output format.
+    #[serde(default)]
+    pub grammar: Option<String>,
+    // Whether to request an SSE stream from llama.cpp. Defaults to true;
+    // the frontend's streaming event contract assumes streaming, so this
+    // only exists to let callers opt out explicitly.
+    #[serde(default)]
     pub stream: Option<bool>,
 }
 
@@ -110,7 +117,10 @@ pub async fn llama_generate<R: Runtime>(
 ) -> Result<(), String> {
     // Get the server port — fails fast if server isn't running yet.
     let port = {
-        let guard = state.lock().unwrap();
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        if !guard.is_ready() {
+            return Err("Llama server is not running".to_string());
+        }
         guard
             .port()
             .ok_or_else(|| "Llama server is not running".to_string())?
@@ -126,22 +136,31 @@ pub async fn llama_generate<R: Runtime>(
     }
 
     // Build the request body.
+    let stream_enabled = request.stream.unwrap_or(true);
+    let grammar_present = request.grammar.is_some();
+    let grammar_value = request.grammar.clone();
     let mut body = serde_json::json!({
         "messages":   request.messages,
         "max_tokens": request.max_tokens.unwrap_or(1024),
         "temperature":request.temperature.unwrap_or(0.4),
-        "stream":     true,
+        "stream":     stream_enabled,
     });
+
+    if let Some(grammar) = grammar_value {
+        body["grammar"] = serde_json::Value::String(grammar);
+    }
 
     // Grammar takes precedence — when provided it already constrains the
     // output shape, so adding response_format on top is redundant and can
     // confuse some llama.cpp builds. Only add response_format when there
     // is no grammar.
-    if let Some(schema) = request.json_schema {
-        body["response_format"] = serde_json::json!({
-            "type":        "json_schema",
-            "json_schema": { "name": "response", "schema": schema },
-        });
+    if !grammar_present {
+        if let Some(schema) = request.json_schema {
+            body["response_format"] = serde_json::json!({
+                "type":        "json_schema",
+                "json_schema": { "name": "response", "schema": schema },
+            });
+        }
     }
 
     // Spawn the actual streaming work on a separate task so this
@@ -200,7 +219,7 @@ async fn stream_generation<R: Runtime>(
     let mut prompt_tokens = 0u32;
     let mut completion_tokens = 0u32;
     let mut finish_reason = "stop".to_string();
-    let mut buffer = String::new();
+    let mut buffer: Vec<u8> = Vec::new();
 
     while let Some(chunk) = stream.next().await {
         // Check abort flag before processing each chunk.
@@ -215,13 +234,15 @@ async fn stream_generation<R: Runtime>(
         }
 
         let chunk = chunk.map_err(|e| format!("Stream error: {e}"))?;
-        let text = String::from_utf8_lossy(&chunk);
-        buffer.push_str(&text);
+        buffer.extend_from_slice(&chunk);
 
         // SSE lines arrive as "data: {...}\n\n" — process complete lines.
-        while let Some(newline_pos) = buffer.find('\n') {
-            let line = buffer[..newline_pos].trim().to_string();
-            buffer = buffer[newline_pos + 1..].to_string();
+        // Keep the buffer as raw bytes so a multi-byte UTF-8 sequence split
+        // across chunks is never lossily decoded; only complete lines are
+        // decoded.
+        while let Some(newline_pos) = buffer.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = buffer.drain(..=newline_pos).collect();
+            let line = String::from_utf8_lossy(&line_bytes).trim().to_string();
 
             if line.is_empty() || line == "data: [DONE]" {
                 continue;
