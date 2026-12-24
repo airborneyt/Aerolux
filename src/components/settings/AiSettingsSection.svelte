@@ -40,16 +40,12 @@ let switching = $state(false);
 let testing = $state(false);
 let result = $state('');
 let showKey = $state(false);
-// The API key is never part of persisted settings: it lives in the OS
-// keychain (Rust commands). This field only holds a not-yet-committed
-// key; `hasApiKey` reflects keychain status without exposing the key.
 let apiKeyInput = $state('');
 let hasApiKey = $state(false);
 
 onMount(async () => {
     ai = await loadAiSettings(settingsStore);
     try {
-        // One-time migration: older builds stored a typed key in settings.
         const legacy = legacyApiKeyFrom(await settingsStore.get('ai'));
         if (legacy) {
             await invoke('set_airbot_api_key', { key: legacy });
@@ -58,7 +54,7 @@ onMount(async () => {
         } else {
             hasApiKey = await invoke('airbot_api_key_status');
         }
-    } catch { /* keychain unavailable (e.g. browser dev): treat as no key */ }
+    } catch { /* keychain unavailable: treat as no key */ }
 });
 
 async function commitApiKey() {
@@ -205,7 +201,7 @@ function radioNav(e, values, current, pick) {
         </div>
 
         {#if warning}
-            <div class="al-warning" role="status">
+            <div class="al-warning" style="justify-content:space-between;" role="status">
                 <span>{warning}</span>
                 <button class="al-btn al-btn-sm al-btn-ghost" aria-label={t('settings.airbot.dismissWarning')}
                     onclick={() => (warning = '')}>{t('settings.airbot.dismiss')}</button>
