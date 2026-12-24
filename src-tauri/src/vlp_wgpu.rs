@@ -818,27 +818,6 @@ async fn render_frames_packed(
     Ok(out)
 }
 
-// render a batch of frames
-#[cfg(test)]
-pub async fn render_frames_with(
-    renderer: &Renderer,
-    instances: &mut HashMap<String, InstanceGpu>,
-    disposed: &HashSet<String>,
-    grid: &[Cell],
-    frames: &[FrameRequest],
-) -> Result<Vec<Vec<u8>>, String> {
-    let packed = render_frames_packed(renderer, instances, disposed, grid, frames).await?;
-    let mut out_frames: Vec<Vec<u8>> = Vec::with_capacity(frames.len());
-    let mut offset = 0usize;
-    for req in frames {
-        let len = req.byte_len();
-        out_frames.push(packed[offset..offset + len].to_vec());
-        offset += len;
-    }
-    debug_assert_eq!(offset, packed.len());
-    Ok(out_frames)
-}
-
 // tauri state + commands
 
 // shared state

@@ -5,8 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "predev": "npm run knowledge:build",
     "build": "vite build",
+    "prebuild": "npm run knowledge:build",
     "preview": "vite preview",
+    "knowledge:build": "node scripts/build-knowledge.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "i18n:check": "node scripts/i18n-check.mjs",
     "tauri": "tauri"
   },
   "devDependencies": {
@@ -16,7 +21,6 @@
     "vite": "^8.0.12"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.106.2",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/api": "^2.11.0",
     "@tauri-apps/cli": "^2.11.2",
@@ -26,12 +30,9 @@
     "@tauri-apps/plugin-notification": "^2.3.3",
     "@tauri-apps/plugin-opener": "^2.5.4",
     "@tauri-apps/plugin-process": "^2.3.1",
-    "@tauri-apps/plugin-shell": "^2.3.5",
     "@tauri-apps/plugin-store": "^2.4.3",
     "@tauri-apps/plugin-updater": "^2.10.1",
-    "@tonejs/midi": "^2.0.28",
     "jszip": "^3.10.1",
-    "qrcode": "^1.5.4",
     "tailwindcss": "^4.3.3",
     "tauri-plugin-drpc": "^1.0.3",
     "tauri-plugin-liquid-glass-api": "^0.1.6"

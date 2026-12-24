@@ -1,3 +1,4 @@
+<!-- src/components/shared/VirtualLP.svelte -->
 <script>
 import { onMount, onDestroy } from 'svelte';
 import { scheduleVlpFrame, cancelVlpFrame, disposeVlpInstance } from '../../lib/aerolux/vlpScheduler.js';

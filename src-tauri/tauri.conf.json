@@ -12,10 +12,10 @@
     "windows": [
     {
         "title": "Aerolux",
-        "width": 1440,
-        "height": 900,
-        "minWidth": 900,
-        "minHeight": 600,
+        "width": 1920,
+        "height": 1080,
+        "minWidth": 1440,
+        "minHeight": 900,
         "resizable": true,
         "decorations": true,
         "transparent": true
@@ -23,7 +23,7 @@
     ],
     "macOSPrivateApi": true,
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://esm.run https://huggingface.co https://cdn-lfs.huggingface.co https://supabase.co https://*.supabase.co; worker-src blob:; img-src 'self' data: https:;"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; worker-src blob:; img-src 'self' data: https:;"
     }
   },
   "bundle": {
@@ -37,7 +37,21 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "fileAssociations": [
+      {
+        "ext": ["alx"],
+        "name": "Aerolux Project",
+        "description": "Aerolux project file",
+        "role": "Editor",
+        "mimeType": "application/x-aerolux-project",
+        "exportedType": {
+          "identifier": "com.airborneyt.aerolux.project",
+          "conformsTo": ["public.json", "public.data"]
+        }
+      }
+    ],
     "macOS": {
+      "infoPlist": "Info.plist",
       "dmg": {
         "background": "assets/downloadbg.png",
         "appPosition": {

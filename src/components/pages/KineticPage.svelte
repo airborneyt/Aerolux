@@ -7,11 +7,12 @@ import { setDiscordContext } from '../../lib/aerolux/discord.js';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
 import {
-    kinetic, getPrimaryDevice, deviceLabel, currentInstances, currentWires, advancePlayhead, play, pause, addNode, seekTo, setLoop,
+    kinetic, getPrimaryDevice, deviceLabel, currentInstances, currentWires, advancePlayhead, play, pause, addNode, seekTo, setLoop, setBpm,
     availableGradients, initKineticLiveDisconnectListener, buildEngineContext
 } from '../../stores/kinetic.svelte.js';
-import { nodeDragGhost, stageEditor } from '../../stores/kineticUiSignals.svelte.js';
-import { kineticPreview, tickPreview } from '../../stores/kineticPreview.svelte.js';
+import { nodeDragGhost, stageEditor, touchbarSelection } from '../../stores/kineticUiSignals.svelte.js';
+import { suggestNodePosition } from '../../lib/aerolux/kinetic/graphNavigation.js';
+import { kineticPreview, tickPreview, resetPreview } from '../../stores/kineticPreview.svelte.js';
 import { compileGraph } from '../../lib/aerolux/kinetic/compileGraph.js';
 import { resolveField } from '../../lib/aerolux/kinetic/nodeRegistry.js';
 import { exportDeviceToMidi, exportAllDevicesToMidi } from '../../lib/aerolux/kinetic/midiExport.js';
@@ -27,12 +28,13 @@ import { showToast } from '../../lib/aerolux/toast.js';
 import { hapticSnap } from '../../lib/aerolux/haptics.js';
 import NodeGraph from '../studio/NodeGraph.svelte';
 import NodeMenu from '../studio/NodeMenu.svelte';
+import NodeIcon from '../studio/NodeIcon.svelte';
 import NodeInspector from '../studio/NodeInspector.svelte';
 import SplinePanel from '../studio/SplinePanel.svelte';
 import TransportBar from '../studio/TransportBar.svelte';
 import MultiDevicePreview from '../studio/MultiDevicePreview.svelte';
 import StageModal from '../modals/StageModal.svelte';
-import { setActiveEditor } from '../../stores/projects.svelte.js';
+import { projects, setActiveEditor } from '../../stores/projects.svelte.js';
 import { focusKineticSurface, registerKineticKeyboardActions } from '../../stores/kineticKeyboard.svelte.js';
 import NoteEditorModal from '../modals/NoteEditorModal.svelte';
 import SplineEditorModal from '../modals/SplineEditorModal.svelte';
@@ -148,7 +150,11 @@ onMount(() => {
         if (typeof loop?.enabled === 'boolean' && loop.enabled !== kinetic.transport.loop) setLoop(loop.enabled);
     });
     setClipImportHandler(({ clipId, clipData }) => {
-        const node = addNode('clipImport', { clipData }, { x: 80 + currentInstances().length * 220, y: 80 });
+        const selectedIds = touchbarSelection.ids ?? [];
+        const position = selectedIds.length
+            ? suggestNodePosition(currentInstances(), selectedIds)
+            : undefined;
+        const node = addNode('clipImport', { clipData }, position);
         showToast(t('toasts.kinetic.clipImported', { clipId }), 'success', 4000);
         return node?.instanceId ?? null;
     });
@@ -491,10 +497,21 @@ function toggleNodeMenu() {
         <div class="kp-preview al-pane">
             <div class="al-pane-head kp-region-head">
                 <h2 class="al-pane-title">{t('kinetic.page.devicePreview')}</h2>
-                <span class="al-pane-meta">
-                    <span class="kp-status-light active" aria-hidden="true"></span>
-                    {t('kinetic.page.enabledCount', { count: kinetic.devices.filter(device => device.enabled).length })}
-                </span>
+                <div class="kp-preview-meta">
+                    <span class="al-pane-meta">
+                        <span class="kp-status-light active" aria-hidden="true"></span>
+                        {t('kinetic.page.enabledCount', { count: kinetic.devices.filter(device => device.enabled).length })}
+                    </span>
+                    <button
+                        type="button"
+                        class="al-icon-btn al-btn-ghost kp-preview-reset"
+                        onclick={resetPreview}
+                        aria-label={t('kinetic.page.resetPreview')}
+                        title={t('kinetic.page.resetPreviewTitle')}
+                    >
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10a5.5 5.5 0 1 0 1.6-3.9M4.5 4.2v3.2h3.2"/></svg>
+                    </button>
+                </div>
             </div>
             <MultiDevicePreview />
         </div>
@@ -550,7 +567,7 @@ function toggleNodeMenu() {
 
 {#if nodeDragGhost.active}
     <div class="kp-drag-ghost" style="left:{nodeDragGhost.x}px; top:{nodeDragGhost.y}px">
-        <span class="kp-drag-ghost-icon">{nodeDragGhost.icon}</span>
+        <span class="kp-drag-ghost-icon" style="color:{nodeDragGhost.color}" aria-hidden="true"><NodeIcon icon={nodeDragGhost.icon} size={16} gradient={nodeDragGhost.gradient} /></span>
         <span>{nodeDragGhost.labelKey ? t(nodeDragGhost.labelKey) : nodeDragGhost.label}</span>
     </div>
 {/if}
@@ -591,6 +608,26 @@ function toggleNodeMenu() {
     justify-content: flex-end;
     gap: var(--space-4);
     min-width: 0;
+}
+
+.kp-project-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 220px;
+    color: var(--color-text-dim);
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+}
+.kp-project-name { overflow: hidden; text-overflow: ellipsis; }
+.kp-project-status.dirty .kp-project-name { color: var(--color-text-secondary); }
+.kp-project-dot {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 auto;
+    border-radius: var(--radius-full);
+    background: var(--color-warning);
+    box-shadow: var(--glow-warning);
 }
 
 .kp-bridge-status {
@@ -657,6 +694,37 @@ function toggleNodeMenu() {
 
 .kp-preview { overflow: hidden; }
 .kp-region-head { min-height: 38px; }
+.kp-preview-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+}
+.kp-preview-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--color-text-dim);
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+}
+.kp-preview-state.playing { color: var(--color-text-secondary); }
+.kp-preview-reset {
+    width: 24px;
+    height: 24px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+}
+.kp-preview-reset svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
 
 .kp-shell .mdp-wrap {
     flex: 1;
@@ -882,13 +950,17 @@ function toggleNodeMenu() {
     pointer-events: none;
     white-space: nowrap;
 }
-.kp-drag-ghost-icon { opacity: 0.85; }
+.kp-drag-ghost-icon { display: inline-flex; align-items: center; opacity: 0.85; }
 
 /* narrow */
 
+@media (max-width: 1100px) {
+    .kp-project-status { display: none; }
+}
 @media (max-width: 900px) {
     :global(.kp-shell > .al-header) { padding: 0 var(--space-3); }
     .kp-bridge-status { display: none; }
+    .kp-preview-state { display: none; }
     .kp-content-row,
     .kp-bottom-row { padding-inline: var(--space-2); }
     .kp-transport { margin-inline: var(--space-2); }

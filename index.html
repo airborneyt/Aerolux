@@ -5,9 +5,242 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Aerolux</title>
+    <script>
+      window.__AL_BOOT_START = performance.now();
+      (function () {
+        var supported = ['en', 'es', 'de', 'zh-Hans', 'zh-Hant', 'hi', 'fr', 'ja', 'ko', 'ta', 'tr', 'id', 'ms', 'ru', 'pt-BR', 'it', 'uk', 'vi', 'ar', 'th', 'fil'];
+        var langs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+        for (var i = 0; i < langs.length; i++) {
+          var tag = String(langs[i] || '').toLowerCase();
+          var hit = null;
+          for (var j = 0; j < supported.length; j++) {
+            if (tag === supported[j].toLowerCase()) { hit = supported[j]; break; }
+          }
+          if (!hit && tag.split('-')[0] === 'zh') hit = (/(^|-)hant(-|$)/.test(tag) || /(^|-)(tw|hk|mo)(-|$)/.test(tag)) ? 'zh-Hant' : 'zh-Hans';
+          if (!hit && tag.split('-')[0] === 'tl') hit = 'fil';
+          if (!hit) {
+            for (var k = 0; k < supported.length; k++) {
+              if (supported[k].toLowerCase().split('-')[0] === tag.split('-')[0]) { hit = supported[k]; break; }
+            }
+          }
+          if (hit) { document.documentElement.lang = hit; break; }
+        }
+      })();
+    </script>
+    <style>
+      /* boot splash */
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      #app {
+        height: 100%;
+        opacity: 0;
+        transition: opacity 560ms cubic-bezier(0.2, 0.7, 0.1, 1);
+      }
+      body:not(.al-booting) #app {
+        opacity: 1;
+      }
+      body.al-calm #app {
+        transition-duration: 0.001ms;
+      }
+
+      #al-boot {
+        --boot-ink: #f4f0e7;
+        --boot-glow: rgba(172, 175, 190, 0.22);
+        --boot-veil: rgba(12, 12, 16, 0.42);
+        --boot-filter: blur(36px) saturate(1.15) brightness(0.9);
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        isolation: isolate;
+        color: var(--boot-ink);
+        background: var(--boot-veil);
+        -webkit-backdrop-filter: var(--boot-filter);
+        backdrop-filter: var(--boot-filter);
+        transition:
+          color 420ms ease,
+          opacity 900ms cubic-bezier(0.4, 0, 0.2, 1);
+        -webkit-user-select: none;
+        user-select: none;
+        touch-action: none;
+      }
+      body.light #al-boot {
+        --boot-ink: #17130d;
+        --boot-glow: rgba(120, 112, 96, 0.18);
+        --boot-veil: rgba(248, 245, 240, 0.46);
+        --boot-filter: blur(36px) saturate(1.08) brightness(1.04);
+      }
+      body.no-transparency #al-boot {
+        --boot-veil: #0b0a10;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      body.light.no-transparency #al-boot { --boot-veil: #f4f0e9; }
+
+      #al-boot .al-boot-stage {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        place-items: center;
+        width: 100%;
+        padding: 24px;
+        transform: translateY(-1.5vh);
+      }
+
+      #al-boot .al-boot-mark {
+        position: relative;
+        width: min(62vw, 560px);
+        aspect-ratio: 5002 / 589;
+        -webkit-mask-image: url("/brand/aerolux-wordmark-mask.svg");
+        mask-image: url("/brand/aerolux-wordmark-mask.svg");
+        -webkit-mask-repeat: no-repeat;
+        mask-repeat: no-repeat;
+        -webkit-mask-position: center;
+        mask-position: center;
+        -webkit-mask-size: contain;
+        mask-size: contain;
+        filter: drop-shadow(0 0 30px var(--boot-glow));
+        transition:
+          transform 1050ms cubic-bezier(0.16, 0.8, 0.12, 1),
+          opacity 820ms cubic-bezier(0.4, 0, 0.2, 1),
+          filter 900ms ease;
+      }
+      #al-boot .al-boot-fill,
+      #al-boot .al-boot-ink {
+        position: absolute;
+        inset: 0;
+        display: block;
+      }
+      #al-boot .al-boot-fill {
+        background: linear-gradient(
+          90deg,
+          #ffd27a 0%,
+          #e5a2d8 18%,
+          #b9a6ff 38%,
+          #7fb0ff 56%,
+          #e8c17a 76%,
+          #ffd27a 100%
+        );
+        background-size: 280% 100%;
+        background-position: 0% 50%;
+        animation: al-boot-sweep 1.35s linear infinite;
+        transition: opacity 420ms cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      body.light #al-boot .al-boot-fill {
+        background: linear-gradient(
+          90deg,
+          #a5730c 0%,
+          #b45a94 18%,
+          #6d4ed6 38%,
+          #3f6fb0 56%,
+          #a5730c 76%,
+          #a5730c 100%
+        );
+      }
+      #al-boot .al-boot-ink {
+        background: var(--boot-ink);
+        opacity: 0;
+        transition: opacity 420ms cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      #al-boot.is-settled .al-boot-fill {
+        opacity: 0;
+      }
+      #al-boot.is-settled .al-boot-ink {
+        opacity: 1;
+      }
+
+      #al-boot.is-exiting .al-boot-mark {
+        animation: al-boot-mark-exit 760ms linear both;
+      }
+      #al-boot.is-leaving {
+        opacity: 0;
+        pointer-events: none;
+        transition-delay: 90ms;
+      }
+
+      @keyframes al-boot-sweep {
+        0%   { background-position: 300% 50%; }
+        100% { background-position: 0% 50%; }
+      }
+
+      @keyframes al-boot-mark-exit {
+        0% {
+          transform: scale(1);
+          opacity: 1;
+          filter: drop-shadow(0 0 30px var(--boot-glow));
+          animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        24% {
+          transform: scale(1.16);
+          opacity: 1;
+          filter: drop-shadow(0 0 40px var(--boot-glow));
+          animation-timing-function: cubic-bezier(0.62, 0, 0.86, 0);
+        }
+        34% {
+          transform: scale(1.16);
+          filter: drop-shadow(0 0 40px var(--boot-glow));
+        }
+        52% {
+          transform: scale(0.5);
+          opacity: 0;
+          filter: blur(4px) drop-shadow(0 0 26px var(--boot-glow));
+        }
+        100% {
+          transform: scale(0.012);
+          opacity: 0;
+          filter: blur(7px) drop-shadow(0 0 26px var(--boot-glow));
+        }
+      }
+
+      @media (max-width: 720px) {
+        #al-boot .al-boot-mark { width: min(82vw, 420px); }
+      }
+
+      body.al-calm #al-boot,
+      body.al-calm #al-boot .al-boot-mark,
+      body.al-calm #al-boot .al-boot-fill,
+      body.al-calm #al-boot .al-boot-ink {
+        transition-duration: 0.001ms;
+      }
+      body.al-calm #al-boot .al-boot-fill,
+      body.al-calm #al-boot .al-boot-mark {
+        animation: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #al-boot .al-boot-mark { animation: none; }
+        #al-boot,
+        #al-boot .al-boot-mark,
+        #al-boot .al-boot-fill,
+        #al-boot .al-boot-ink,
+        #app { transition-duration: 0.001ms; }
+      }
+    </style>
   </head>
-  <body>
+  <body class="al-booting">
     <div id="app"></div>
+
+    <div id="al-boot" role="status" aria-live="polite" aria-label="Loading Aerolux">
+      <div class="al-boot-stage">
+        <div class="al-boot-mark" aria-hidden="true">
+          <span class="al-boot-fill"></span>
+          <span class="al-boot-ink"></span>
+        </div>
+      </div>
+    </div>
+
+    <noscript>
+      <style>
+        #al-boot { display: none; }
+        body.al-booting #app { opacity: 1; }
+      </style>
+    </noscript>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

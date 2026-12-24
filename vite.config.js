@@ -24,5 +24,7 @@ export default defineConfig(async () => ({
     // Don't minify in debug builds
     minify: !process.env.TAURI_ENV_DEBUG ? 'oxc' : false,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // pages
+    rollupOptions: { input: { main: 'index.html', airbot: 'airbot.html' } },
   },
 }))

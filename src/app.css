@@ -38,6 +38,29 @@
 @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400..800&display=swap');
 @import "tailwindcss";
 
+/* self-hosted fallback */
+@font-face {
+    font-family: 'Syne';
+    font-style: normal;
+    font-weight: 400 800;
+    font-display: block;
+    src: url('/fonts/syne-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+                   U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122,
+                   U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+    font-family: 'Syne';
+    font-style: normal;
+    font-weight: 400 800;
+    font-display: block;
+    src: url('/fonts/syne-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+                   U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF,
+                   U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+
 /* ── 2. Primitive tokens ─────────────────────────────────────────────── */
 
 :root {
@@ -76,7 +99,6 @@
     --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
     --ease-out:    cubic-bezier(0, 0, 0.2, 1);
 
-    /* kinetic node colours */
     --kinetic-node-generator: hsl(345, 100%, 65%);
     --kinetic-node-shape: hsl(345, 100%, 65%);
     --kinetic-node-transform: hsl(260, 100%, 65%);
@@ -87,14 +109,12 @@
     --kinetic-node-modifier: hsl(220, 100%, 65%);
 }
 
-
 /* ── Dark theme (default + fallback) ─────────────────────────────── */
 
 :root,
 .dark {
     color-scheme: dark;
 
-    /* accent — derived from hue slider, default gold */
     --accent-s: 88%;
     --accent-l: 58%;
     --color-accent:        hsl(var(--accent-h), var(--accent-s), var(--accent-l));
@@ -105,37 +125,30 @@
     --color-accent-text:   hsl(var(--accent-h), 100%, 76%);
     --color-accent-border: hsl(var(--accent-h), 60%, 50%, 0.55);
 
-    /* backgrounds — transparent so vibrancy shows through */
     --color-bg:        #0c0f1cad;
     --color-bg-solid:  #0c0f1c;
 
-    /* surfaces — semi-transparent, sit above vibrancy */
     --color-surface-0: rgba(255,255,255, 0.03);
     --color-surface-1: rgba(255,255,255, 0.06);
     --color-surface-2: rgba(255,255,255, 0.10);
     --color-surface-3: rgba(255,255,255, 0.16);
 
-    /* glass — header + modals only */
     --color-glass-header:  rgba(12, 15, 28, 0.70);
     --color-glass-modal:   rgba(10, 13, 24, 0.85);
     --color-glass-overlay: rgba(5,  8,  18, 0.65);
 
-    /* borders */
     --color-border:        rgba(255,255,255, 0.08);
     --color-border-bright: rgba(255,255,255, 0.16);
     --color-border-input:  rgba(255,255,255, 0.11);
 
-    /* catch-light — Aero top-edge specular highlight */
     --catchlight:        linear-gradient(180deg, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0.00) 60%);
     --catchlight-strong: linear-gradient(180deg, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.00) 50%);
 
-    /* text */
     --color-text:           #ebe7de;
     --color-text-secondary: rgba(235,231,222, 0.55);
     --color-text-dim:       rgba(235,231,222, 0.30);
     --color-text-inverse:   #0c0f1c;
 
-    /* semantic */
     --color-success:        #4ecb71;
     --color-success-glow:   rgba(78,203,113, 0.32);
     --color-success-subtle: rgba(78,203,113, 0.10);
@@ -151,33 +164,27 @@
     --color-danger-subtle:  rgba(242,100,100, 0.10);
     --color-danger-border:  rgba(242,100,100, 0.40);
 
-    /* glows */
     --glow-accent:  0 0 14px hsl(var(--accent-h), 80%, 55%, 0.45);
     --glow-success: 0 0 12px rgba(78, 203,113, 0.38);
     --glow-warning: 0 0 12px rgba(245,166, 35, 0.38);
     --glow-danger:  0 0 12px rgba(242,100,100, 0.38);
 
-    /* shadows — card depth without backdrop-filter */
     --shadow-card:       0 1px 3px rgba(0,0,0,0.40), 0 4px 16px rgba(0,0,0,0.28);
     --shadow-card-hover: 0 2px 8px rgba(0,0,0,0.50), 0 8px 28px rgba(0,0,0,0.32);
     --shadow-modal:      0 24px 80px rgba(0,0,0,0.65), 0 4px 20px rgba(0,0,0,0.40);
     --shadow-btn:        0 1px 3px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.07);
     --shadow-btn-hover:  0 2px 8px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.10);
 
-    /* sliders */
     --slider-track: rgba(255,255,255,0.12);
     --slider-thumb: #ebe7de;
     --slider-thumb-border: rgba(12,15,28,0.8);
 
-    /* stop markers */
     --stop-bg:     rgba(245,243,240,0.92);
     --stop-shadow: 0 2px 8px rgba(0,0,0,0.70);
 
-    /* misc */
     --color-mono-bg:   rgba(0,0,0,0.28);
     --scrollbar-thumb: rgba(255,255,255,0.10);
 
-    /* kinetic node colours */
     --kinetic-node-generator: hsl(345, 100%, 65%);
     --kinetic-node-shape: hsl(345, 100%, 65%);
     --kinetic-node-transform: hsl(260, 100%, 65%);
@@ -188,13 +195,11 @@
     --kinetic-node-modifier: hsl(220, 100%, 65%);
 }
 
-
 /* ── Light theme ──────────────────────────────────────────────────── */
 
 .light {
     color-scheme: light;
 
-    /* accent — default blue in light mode */
     --accent-s: 85%;
     --accent-l: 52%;
     --color-accent:        hsl(var(--accent-h), var(--accent-s), var(--accent-l));
@@ -265,7 +270,6 @@
     --color-mono-bg:   rgba(0,0,0,0.05);
     --scrollbar-thumb: rgba(0,0,0,0.12);
 
-    /* kinetic node colours */
     --kinetic-node-generator: hsl(345, 100%, 35%);
     --kinetic-node-shape: hsl(345, 100%, 35%);
     --kinetic-node-transform: hsl(260, 100%, 35%);
@@ -276,9 +280,7 @@
     --kinetic-node-modifier: hsl(220, 100%, 35%);
 }
 
-
 /* ── System preference auto-switch ───────────────────────────────── */
-/* Applies when neither .dark nor .light is set on body              */
 
 @media (prefers-color-scheme: light) {
     :root:not(.dark):not(.light) {
@@ -332,7 +334,6 @@
     }
 }
 
-
 /* ── Motion tiers ─────────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -351,10 +352,11 @@ body.motion-none *::after {
     transition-duration:       0.001ms !important;
 }
 
-
 /* ── Base reset ───────────────────────────────────────────────────── */
 
-*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none;  }
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+/* text entry must stay selectable even though the app UI is not */
+input, textarea, [contenteditable="true"] { user-select: text; -webkit-user-select: text; }
 
 html {
     height: 100%;
@@ -369,24 +371,33 @@ body {
     background:  var(--color-bg);
     color:       var(--color-text);
     font-family: "Syne", -apple-system, BlinkMacSystemFont,
-                 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+                 'Segoe UI Variable', 'Segoe UI', system-ui,
+                 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Hiragino Sans GB',
+                 'Noto Sans Devanagari', 'Noto Tamil', 'Noto Sans Tamil', 'Noto Sans JP', 'Hiragino Sans', 'Noto Sans KR', 'Apple SD Gothic Neo',
+                 'Noto Sans Arabic', 'Noto Naskh Arabic', 'Noto Sans Thai', sans-serif;
     font-size:   var(--font-size-md);
     font-weight: var(--font-weight-regular);
     line-height: var(--line-height-base);
-    /* theme transitions on these properties only */
     transition:  color var(--duration-slow) var(--ease-smooth),
                  background var(--duration-slow) var(--ease-smooth);
     isolation:   isolate;
 }
 
-/* fallback when vibrancy is unavailable — see troubleshooting */
+/* fallback when vibrancy is unavailable: see troubleshooting */
 body.no-transparency       { background: var(--color-bg-solid); }
 body.no-transparency .dark { background: #0c0f1c; }
+body.no-transparency .al-sidebar,
+body.no-transparency .al-header,
+body.no-transparency .al-card,
+body.no-transparency .al-modal-overlay,
+body.no-transparency .al-modal,
+body.no-transparency .al-pm-overlay,
+body.no-transparency .al-pm-container,
+body.no-transparency .al-toast { backdrop-filter: none; -webkit-backdrop-filter: none; }
 
 #app { height: 100%; }
 
 .dragging, .dragging * { user-select: none; }
-
 
 /* ── Typography ───────────────────────────────────────────────────── */
 
@@ -411,7 +422,7 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     display:        block;
 }
 .al-dim       { color: var(--color-text-dim); font-size: var(--font-size-xs); }
-.al-hint-text { color: var(--color-text-dim); font-size: var(--font-size-xs); line-height: var(--line-height-loose); }
+.al-hint-text { color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: var(--line-height-loose); }
 .al-val       { font-family: 'Syne', monospace; font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); min-width: 32px; text-align: right; }
 .al-mono      { font-family: 'Syne', monospace; font-size: var(--font-size-xs); }
 
@@ -424,14 +435,11 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
 .al-logo-accent { color: var(--color-accent); }
 .al-logo-sub    { font-size: var(--font-size-xs); color: var(--color-text-dim); }
 
-
 /* ── App shell layout ─────────────────────────────────────────────── */
 
-/* Page slot system — keeps all pages mounted, shows only active */
 .page-slot             { display: none; }
 .page-slot.page-active { display: block; height: 100%; }
 
-/* Scroll container for sticky headers */
 .al-content { overflow-y: auto; height: 100vh; }
 
 #aerolux { 
@@ -440,7 +448,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     min-height: 100vh; 
 }
 
-/* Accent tint pseudo-element — requires #aerolux wrapper */
 #aerolux::before {
     content:        '';
     position:       fixed;
@@ -450,9 +457,12 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     z-index:        0;
     transition:     background var(--duration-slow) var(--ease-smooth);
 }
-#aerolux > * { position: relative; z-index: 1; }
+/* Keep ordinary shell children in the app's stacking context, but let the
+   route veil (and toasts) remain viewport-fixed overlays. Without this
+   exclusion #aerolux's id specificity overrides position: fixed on the veil,
+   collapsing it to a zero-height element and hiding page transitions. */
+#aerolux > *:not(.al-route-veil):not(#al-toasts) { position: relative; z-index: 1; }
 
-/* sidebar nav — used across editor, home, settings pages */
 .al-app-shell {
     display: grid;
     grid-template-columns: 56px 1fr;
@@ -472,12 +482,13 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     gap:            var(--space-2);
     border-right:   1px solid var(--color-border);
     background:              var(--color-glass-header);
-    backdrop-filter:         blur(16px) saturate(1.4);
-    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter:         blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border-right:            1px solid var(--color-border);
     position:       sticky;
     top:            0;
     height:         100vh;
+    z-index:        1;
     transition: opacity var(--duration-slow) var(--ease-smooth);
 }
 .al-app-shell.sidebar-hidden .al-sidebar {
@@ -515,7 +526,9 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     overflow-y:  auto;
     height:      100vh;
 }
-
+.al-content-home {
+    overflow: hidden;
+}
 
 /* ── Header ───────────────────────────────────────────────────────── */
 
@@ -527,15 +540,14 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     border-bottom:    1px solid var(--color-border);
     position:         sticky;
     top:              0;
-    z-index:          100;
+    z-index:          1;
     background:       var(--color-glass-header);
-    backdrop-filter:         blur(16px) saturate(1.5);
-    -webkit-backdrop-filter: blur(16px) saturate(1.5);
+    backdrop-filter:         blur(16px);
+    -webkit-backdrop-filter: blur(16px);
 }
 
 .al-header-brand   { display: flex; align-items: baseline; gap: var(--space-2); }
 .al-header-actions { display: flex; align-items: center; gap: var(--space-2); }
-
 
 /* ── Editor layout ────────────────────────────────────────────────── */
 
@@ -589,7 +601,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
 .al-prompt-row .al-input { flex: 1; min-width: 0; }
 .al-divider      { height: 1px; background: var(--color-border); margin: var(--space-3) 0; }
 
-
 /* ── Cards ────────────────────────────────────────────────────────── */
 
 .al-card {
@@ -600,7 +611,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     position:                relative;
     overflow:                hidden;
     box-shadow:              var(--shadow-card);
-    /* very low-cost local blur — OS vibrancy did the heavy lifting */
     backdrop-filter:         blur(4px);
     -webkit-backdrop-filter: blur(4px);
     transition:
@@ -608,7 +618,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
         border-color var(--duration-base) var(--ease-smooth);
 }
 
-/* Aero catch-light on card top edge */
 .al-card::before {
     content:        '';
     position:       absolute;
@@ -624,7 +633,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
 
 .al-settings-card { padding: var(--space-3); }
 
-/* settings page sub-card */
 .al-setting-row {
     display:         flex;
     align-items:     center;
@@ -638,7 +646,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
 .al-setting-desc   { font-size: var(--font-size-xs); color: var(--color-text-dim); margin-top: 2px; }
 .al-setting-control{ flex-shrink: 0; display: flex; align-items: center; gap: var(--space-2); }
 
-/* settings group */
 .al-settings-group {
     margin-bottom: var(--space-6);
 }
@@ -651,12 +658,176 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     margin-bottom:  var(--space-3);
 }
 .al-settings-subgroup-title {
-    font-size:      var(--font-size-l);
+    font-size:      var(--font-size-lg);
     font-weight:    var(--font-weight-bold);
     color:          var(--color-text);
     padding:        var(--space-3) 0;
     letter-spacing: 0.03em;
 }
+
+
+
+.al-pane {
+    position:        relative;
+    display:         flex;
+    flex-direction:  column;
+    min-width:       0;
+    min-height:      0;
+    background:      var(--color-surface-1);
+    border:          1px solid var(--color-border);
+    border-radius:   var(--radius-lg);
+    box-shadow:      var(--shadow-card);
+    overflow:        hidden;
+}
+.al-pane::before {
+    content:       '';
+    position:      absolute;
+    top: 0; left: 0; right: 0;
+    height:        42%;
+    border-radius: inherit;
+    background:    var(--catchlight);
+    pointer-events: none;
+    z-index:       0;
+}
+.al-pane > * { position: relative; z-index: 1; }
+
+.al-pane-head {
+    flex:            0 0 auto;
+    display:         flex;
+    align-items:     center;
+    justify-content: space-between;
+    gap:             var(--space-2);
+    min-height:      38px;
+    padding:         0 var(--space-3);
+    border-bottom:   1px solid var(--color-border);
+    background:      linear-gradient(180deg, rgba(255,255,255,0.035) 0%, rgba(255,255,255,0.00) 100%);
+}
+.light .al-pane-head {
+    background: linear-gradient(180deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0.00) 100%);
+}
+.al-pane-title {
+    font-size:      var(--font-size-sm);
+    font-weight:    var(--font-weight-semibold);
+    letter-spacing: -0.005em;
+    color:          var(--color-text);
+}
+.al-pane-meta {
+    font-size:            var(--font-size-xs);
+    color:                var(--color-text-dim);
+    font-variant-numeric: tabular-nums;
+    white-space:          nowrap;
+}
+.al-pane-body {
+    flex:       1;
+    min-height: 0;
+    overflow:   auto;
+}
+
+.al-group {
+    position:      relative;
+    border:        1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background:    var(--color-surface-0);
+    overflow:      hidden;
+}
+.al-group-head {
+    display:         flex;
+    align-items:     center;
+    justify-content: space-between;
+    gap:             var(--space-2);
+    padding:         var(--space-2) var(--space-3);
+    border-bottom:   1px solid var(--color-border);
+    background:      var(--color-surface-1);
+}
+.al-group-title {
+    font-size:      var(--font-size-2xs);
+    font-weight:    var(--font-weight-semibold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color:          var(--color-text-dim);
+}
+.al-group-body { padding: 0 var(--space-3); }
+
+.al-note {
+    border:        1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background:    var(--color-surface-0);
+    padding:       var(--space-2) var(--space-3);
+    font-size:     var(--font-size-xs);
+    line-height:   var(--line-height-base);
+    color:         var(--color-text-secondary);
+}
+
+.al-field {
+    display:        flex;
+    flex-direction: column;
+    gap:            4px;
+    min-width:      0;
+}
+.al-field-label {
+    font-size:      var(--font-size-2xs);
+    line-height:    1.2;
+    letter-spacing: 0.01em;
+    color:          var(--color-text-secondary);
+    white-space:    nowrap;
+}
+
+.al-swatch-grid {
+    display:               grid;
+    grid-template-columns: repeat(16, 1fr);
+    gap:                   2px;
+    padding:               4px;
+    border:                1px solid var(--color-border);
+    border-radius:         var(--radius-sm);
+    background:            var(--color-surface-0);
+}
+.al-swatch {
+    aspect-ratio: 1;
+    min-width:    0;
+    padding:      0;
+    border:       0;
+    border-radius: 2px;
+    cursor:       pointer;
+}
+.al-swatch:hover:not(:disabled) {
+    position:       relative;
+    z-index:        1;
+    outline:        1px solid var(--color-text-secondary);
+    outline-offset: 1px;
+}
+.al-swatch:focus-visible {
+    position:       relative;
+    z-index:        3;
+    outline:        2px solid var(--color-accent);
+    outline-offset: 1px;
+}
+.al-swatch.current {
+    position:   relative;
+    z-index:    2;
+    box-shadow: 0 0 0 2px var(--color-text);
+}
+.al-swatch:disabled { opacity: 0.15; cursor: not-allowed; }
+
+/* Index 0 is reserved in the Launchpad palette: show it as an unavailable
+   tile rather than a hole in the grid. */
+.al-swatch.reserved { position: relative; }
+.al-swatch.reserved:disabled {
+    background: var(--color-surface-1);
+    opacity:     1;
+    cursor:      not-allowed;
+}
+.al-swatch.reserved::after {
+    content:       '';
+    position:      absolute;
+    inset:         2px;
+    border-radius: 1px;
+    background:    linear-gradient(135deg, transparent 45%, var(--color-border-bright) 46%, var(--color-border-bright) 54%, transparent 55%);
+}
+.al-swatch-inherit {
+    border:     1px dashed var(--color-border-bright);
+    background: transparent;
+}
+.al-swatch-inherit:disabled { opacity: 0.3; }
 
 
 /* ── Buttons ──────────────────────────────────────────────────────── */
@@ -690,7 +861,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
         transform    var(--duration-fast) var(--ease-smooth);
 }
 
-/* catch-light on button */
 .al-btn::before {
     content:        '';
     position:       absolute;
@@ -700,7 +870,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     border-radius:  inherit;
     pointer-events: none;
 }
-/* bottom refraction shadow */
 .al-btn::after {
     content:        '';
     position:       absolute;
@@ -720,7 +889,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
 .al-btn:active:not(:disabled) { transform: scale(0.97); }
 .al-btn:disabled               { opacity: 0.32; cursor: not-allowed; }
 
-/* variants */
 .al-btn-blue, .al-btn-primary {
     background: var(--color-accent-subtle); border-color: var(--color-accent-border); color: var(--color-accent-text);
 }
@@ -747,14 +915,12 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
 .al-btn-ghost::before, .al-btn-ghost::after { display: none; }
 .al-btn-ghost:hover:not(:disabled) { background: var(--color-surface-2); border-color: var(--color-border); color: var(--color-text-secondary); box-shadow: var(--shadow-btn); }
 
-/* size/width modifiers */
 .al-btn-sm    { height: 24px; padding: 0 var(--space-2); font-size: var(--font-size-xs); border-radius: var(--radius-sm); }
 .al-btn--w-sm { width: var(--w-btn-sm); }
 .al-btn--w-md { width: var(--w-btn-md); }
 .al-btn--w-lg { width: var(--w-btn-lg); }
 .al-btn--full { width: 100%; }
 
-/* icon button */
 .al-icon-btn {
     display:         inline-flex;
     align-items:     center;
@@ -784,7 +950,6 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
 
 .al-link { background:none; border:none; padding:0; color:var(--color-text-dim); font-size:var(--font-size-xs); font-family:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:2px; transition:color var(--duration-fast) var(--ease-smooth); }
 .al-link:hover { color:var(--color-text-secondary); }
-
 
 /* ── Inputs & selects ─────────────────────────────────────────────── */
 
@@ -835,18 +1000,17 @@ textarea.al-text-input {
     padding:     var(--space-2);
     resize:      vertical;
     line-height: var(--line-height-base);
-    font-family: 'Geist Mono', monospace;
+    font-family: 'Syne', monospace;
     font-size:   var(--font-size-xs);
     box-shadow:  inset 0 2px 6px rgba(0,0,0,0.15);
 }
 
-.al-num-input { width:var(--w-input-xs); text-align:center; font-family:'Geist Mono',monospace; }
+.al-num-input { width:var(--w-input-xs); text-align:center; font-family:'Syne', monospace; }
 .al-num-input::-webkit-outer-spin-button,
 .al-num-input::-webkit-inner-spin-button { -webkit-appearance:none; }
 
 .al-checkbox-label { display:flex; align-items:center; gap:var(--space-2); font-size:var(--font-size-sm); color:var(--color-text-secondary); cursor:pointer; user-select:none; }
 .al-checkbox-label input[type="checkbox"] { width:14px; height:14px; accent-color:var(--color-accent); cursor:pointer; }
-
 
 /* ── Toggle switch ────────────────────────────────────────────────── */
 
@@ -886,7 +1050,6 @@ textarea.al-text-input {
     transform:  translateX(14px);
     background: var(--color-accent);
 }
-
 
 /* ── Pills & tabs ─────────────────────────────────────────────────── */
 
@@ -940,7 +1103,7 @@ textarea.al-text-input {
     height:          22px; min-width:28px; padding:0 var(--space-1);
     border:          1px solid var(--color-border); border-radius:var(--radius-sm);
     background:      var(--color-surface-1); color:var(--color-text-secondary);
-    font-family:     'Geist Mono',monospace; font-size:var(--font-size-2xs); font-weight:var(--font-weight-medium);
+    font-family:     'Syne', monospace; font-size:var(--font-size-2xs); font-weight:var(--font-weight-medium);
     cursor:          pointer;
     transition:      background var(--duration-fast) var(--ease-smooth),
                      border-color var(--duration-fast) var(--ease-smooth),
@@ -949,7 +1112,6 @@ textarea.al-text-input {
 .al-chip:hover          { background:var(--color-surface-2); border-color:var(--color-border-bright); }
 .al-chip.just-copied    { border-color:var(--color-success); color:var(--color-success); box-shadow:var(--glow-success); }
 .al-chip.al-chip-repeat { border-color:var(--color-warning); color:var(--color-warning); }
-
 
 /* ── Sliders ──────────────────────────────────────────────────────── */
 
@@ -982,7 +1144,6 @@ input[type="range"]::-moz-range-thumb {
     background:var(--slider-thumb); border:2.5px solid var(--slider-thumb-border);
 }
 
-/* hue slider — rainbow track for the accent picker */
 .al-hue-slider {
     background: linear-gradient(
         90deg,
@@ -993,7 +1154,6 @@ input[type="range"]::-moz-range-thumb {
         hsl(360,90%,60%)
     ) !important;
 }
-
 
 /* ── Gradient bar ─────────────────────────────────────────────────── */
 
@@ -1021,7 +1181,6 @@ input[type="range"]::-moz-range-thumb {
 .grad-bar     { display:flex; width:100%; border-radius:var(--radius-sm); overflow:hidden; }
 .grad-bar > div { flex:1; }
 
-
 /* ── Palette grid ─────────────────────────────────────────────────── */
 
 #palette-grid {
@@ -1029,7 +1188,7 @@ input[type="range"]::-moz-range-thumb {
     grid-template-columns: repeat(16, 1fr);
     gap:                   2px;
     margin:                var(--space-2) 0;
-    /* layout + style containment only — NOT size containment */
+    /* layout + style containment only: NOT size containment */
     /* size containment breaks responsive resizing */
     contain:               layout style;
     width:                 100%;
@@ -1056,7 +1215,6 @@ input[type="range"]::-moz-range-thumb {
 .al-colour-dot   { width:20px; height:20px; border-radius:var(--radius-sm); border:1px solid var(--color-border-bright); flex-shrink:0; background:var(--color-surface-2); }
 .al-stop-dot     { width:16px; height:16px; border-radius:var(--radius-sm); border:1px solid rgba(255,255,255,0.25); flex-shrink:0; }
 
-
 /* ── Stop markers ─────────────────────────────────────────────────── */
 
 #stops-track { position:relative; height:20px; margin:2px 0 var(--space-2); cursor:crosshair; }
@@ -1067,21 +1225,19 @@ input[type="range"]::-moz-range-thumb {
 .al-stop-mk.selected .al-body { box-shadow:0 0 0 2px rgba(255,255,255,0.90),var(--stop-shadow); }
 .al-stop-mk.selected .al-tri  { border-bottom-color:rgba(255,255,255,0.90); }
 
-
 /* ── Warning bar ──────────────────────────────────────────────────── */
 
 .al-warning { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-2) var(--space-3); border:1px solid var(--color-warning-border); border-radius:var(--radius-md); background:var(--color-warning-subtle); color:var(--color-warning); font-size:var(--font-size-xs); margin-top:var(--space-2); }
 
-
 /* ── Misc card content ────────────────────────────────────────────── */
 
-.al-compat-box { background:var(--color-surface-0); border:1px solid var(--color-border); border-radius:var(--radius-md); padding:var(--space-3); font-size:var(--font-size-xs); font-family:'Geist Mono',monospace; color:var(--color-text-secondary); line-height:var(--line-height-loose); margin:var(--space-2) 0; }
+.al-compat-box { background:var(--color-surface-0); border:1px solid var(--color-border); border-radius:var(--radius-md); padding:var(--space-3); font-size:var(--font-size-xs); font-family:'Syne', monospace; color:var(--color-text-secondary); line-height:var(--line-height-loose); margin:var(--space-2) 0; }
 .al-progress-track { height:4px; background:var(--color-surface-2); border-radius:var(--radius-full); overflow:hidden; margin:var(--space-2) 0; }
 .al-progress-fill  { height:100%; background:linear-gradient(90deg,var(--color-accent),var(--color-accent-hover)); border-radius:var(--radius-full); box-shadow:var(--glow-accent); transition:width var(--duration-base) var(--ease-smooth); }
 .al-progress-header{ display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-1); }
 .al-stream-header  { display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-1); }
-.al-stream-pre     { background:var(--color-mono-bg); border:1px solid var(--color-border); border-radius:var(--radius-md); padding:var(--space-2) var(--space-3); font-family:'Geist Mono',monospace; font-size:var(--font-size-xs); color:var(--color-text-secondary); max-height:160px; overflow-y:auto; white-space:pre-wrap; word-break:break-all; margin-bottom:var(--space-2); }
-.al-tps-badge      { display:flex; align-items:center; gap:var(--space-1); font-family:'Geist Mono',monospace; font-size:var(--font-size-xs); color:var(--color-text-dim); }
+.al-stream-pre     { background:var(--color-mono-bg); border:1px solid var(--color-border); border-radius:var(--radius-md); padding:var(--space-2) var(--space-3); font-family:'Syne', monospace; font-size:var(--font-size-xs); color:var(--color-text-secondary); max-height:160px; overflow-y:auto; white-space:pre-wrap; word-break:break-all; margin-bottom:var(--space-2); }
+.al-tps-badge      { display:flex; align-items:center; gap:var(--space-1); font-family:'Syne', monospace; font-size:var(--font-size-xs); color:var(--color-text-dim); }
 .al-ai-card        { border:1px solid var(--color-border); border-radius:var(--radius-lg); overflow:hidden; background:var(--color-surface-0); margin-bottom:var(--space-2); box-shadow:var(--shadow-card); transition:border-color var(--duration-fast) var(--ease-smooth),box-shadow var(--duration-fast) var(--ease-smooth); }
 .al-ai-card:hover  { border-color:var(--color-border-bright); box-shadow:var(--shadow-card-hover); }
 .al-ai-bar         { height:32px; display:flex; }
@@ -1093,8 +1249,7 @@ input[type="range"]::-moz-range-thumb {
 .al-upload-label:hover { background:var(--color-surface-3); }
 .al-pm-name-prompt { display:none; align-items:center; gap:var(--space-2); padding:var(--space-2) 0; flex-wrap:wrap; }
 .al-pm-name-prompt.open { display:flex; }
-code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-size-xs); background:var(--color-mono-bg); border:1px solid var(--color-border); border-radius:var(--radius-xs); padding:1px 5px; }
-
+code.al-code       { font-family:'Syne', monospace; font-size:var(--font-size-xs); background:var(--color-mono-bg); border:1px solid var(--color-border); border-radius:var(--radius-xs); padding:1px 5px; }
 
 /* ── Modals & overlays ────────────────────────────────────────────── */
 
@@ -1138,7 +1293,6 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 .al-pm-close-btn  { position:absolute; top:var(--space-3); right:var(--space-3); width:28px; height:28px; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-2); color:var(--color-text-secondary); font-size:18px; cursor:pointer; display:flex; align-items:center; justify-content:center; box-shadow:var(--shadow-btn); z-index:10; transition:background var(--duration-fast) var(--ease-smooth),color var(--duration-fast) var(--ease-smooth),border-color var(--duration-fast) var(--ease-smooth); }
 .al-pm-close-btn:hover { background:var(--color-danger-subtle); color:var(--color-danger); border-color:var(--color-danger-border); }
 
-
 /* ── Toasts ───────────────────────────────────────────────────────── */
 
 #al-toasts { position:fixed; bottom:var(--space-6); right:var(--space-6); display:flex; flex-direction:column; gap:var(--space-2); z-index:9999; pointer-events:none; }
@@ -1153,7 +1307,6 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 .light .al-toast.warning { background:rgba(255,248,232,0.96); }
 .light .al-toast.info    { background:rgba(248,244,236,0.96); }
 
-
 /* ── Status indicators ────────────────────────────────────────────── */
 
 .al-status-pill { display:flex; align-items:center; gap:var(--space-2); font-size:var(--font-size-xs); color:var(--color-text-dim); }
@@ -1162,7 +1315,6 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 .al-status-dot.busy  { background:var(--color-warning); box-shadow:var(--glow-warning); animation:al-pulse 1.2s ease-in-out infinite; }
 .al-status-dot.error { background:var(--color-danger);  box-shadow:var(--glow-danger);  }
 
-
 /* ── History panel ────────────────────────────────────────────────── */
 
 .al-history-list { display:flex; flex-direction:column; gap:var(--space-1); max-height:260px; overflow-y:auto; }
@@ -1170,8 +1322,7 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 .al-hist-item:hover { background:var(--color-surface-1); border-color:var(--color-border-bright); box-shadow:var(--shadow-card); }
 .al-hist-bar     { flex:1; height:18px; display:flex; border-radius:var(--radius-xs); overflow:hidden; min-width:0; }
 .al-hist-bar > div { flex:1; }
-.al-hist-ts      { font-family:'Geist Mono',monospace; font-size:var(--font-size-2xs); color:var(--color-text-dim); flex-shrink:0; }
-
+.al-hist-ts      { font-family:'Syne', monospace; font-size:var(--font-size-2xs); color:var(--color-text-dim); flex-shrink:0; }
 
 /* ── Home page ────────────────────────────────────────────────────── */
 
@@ -1217,7 +1368,6 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 .al-home-card-title { font-size:var(--font-size-lg); font-weight:var(--font-weight-semibold); margin-bottom:var(--space-1); }
 .al-home-card-desc  { font-size:var(--font-size-sm); color:var(--color-text-secondary); }
 
-/* primary new project card gets accent treatment */
 .al-home-card-primary {
     background:   var(--color-accent-subtle);
     border-color: var(--color-accent-border);
@@ -1248,7 +1398,7 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 .al-recent-name     { font-size:var(--font-size-sm); font-weight:var(--font-weight-medium); }
 .al-recent-meta     { font-size:var(--font-size-xs); color:var(--color-text-dim); margin-top:2px; }
 .al-recent-spacer   { flex:1; }
-.al-recent-time     { font-size:var(--font-size-xs); color:var(--color-text-dim); font-family:'Geist Mono',monospace; flex-shrink:0; }
+.al-recent-time     { font-size:var(--font-size-xs); color:var(--color-text-dim); font-family:'Syne', monospace; flex-shrink:0; }
 
 .al-tip-card {
     display:       flex;
@@ -1264,7 +1414,6 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 }
 .al-tip-icon { font-size:18px; flex-shrink:0; }
 .al-tip-label{ font-weight:var(--font-weight-semibold); color:var(--color-accent-text); margin-right:var(--space-1); }
-
 
 /* ── Settings page ────────────────────────────────────────────────── */
 
@@ -1296,7 +1445,6 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 
 .al-settings-content { display:flex; flex-direction:column; gap:var(--space-6); }
 
-/* hue slider preview dot */
 .al-accent-preview {
     width:         28px;
     height:        28px;
@@ -1309,7 +1457,6 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
                    box-shadow  var(--duration-fast) var(--ease-smooth);
 }
 
-
 /* ── Scrollbars ───────────────────────────────────────────────────── */
 
 * {
@@ -1321,13 +1468,11 @@ code.al-code       { font-family:'Geist Mono',monospace; font-size:var(--font-si
 *::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius-full); }
 *::-webkit-scrollbar-thumb:hover { background: var(--color-border-bright); }
 
-
 /* ── Utilities ────────────────────────────────────────────────────── */
 
 .al-truncate { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .al-sr-only  { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 .al-gpu      { transform:translateZ(0); will-change:transform; }
-
 
 /* ── Keyframes ────────────────────────────────────────────────────── */
 

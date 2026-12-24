@@ -25,4 +25,7 @@ dist-ssr
 .aider*
 
 # personal files
-m4l
+backups
+tests
+internal
+src-tauri/src/ambience/docs

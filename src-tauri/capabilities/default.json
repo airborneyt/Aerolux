@@ -20,10 +20,10 @@
     "fs:allow-read-file",
     "fs:allow-write-file",
     "fs:allow-exists",
-    "fs:allow-remove",    
+    "fs:allow-remove",
     "fs:allow-mkdir",
+    "fs:allow-rename",
     { "identifier": "fs:scope", "allow": ["$HOME/**"] },
-    "shell:allow-open",
     "notification:allow-request-permission",
     "notification:allow-notify",
     "notification:default",
@@ -43,6 +43,8 @@
     "core:window:allow-set-focus",
     "core:window:allow-close",
     "core:event:allow-emit",
-    "core:event:allow-listen"
+    "core:event:allow-listen",
+    "clipboard-manager:default",
+    "clipboard-manager:allow-write-text"
   ]
 }
