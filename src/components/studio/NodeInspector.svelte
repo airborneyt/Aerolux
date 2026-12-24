@@ -4,8 +4,9 @@ import { onMount, onDestroy } from 'svelte';
 import {
     kinetic, currentInstances, setParam, toggleNode, removeNode, setTimeRange, openComposite,
     rebakeComposite, unbakeComposite, renameNode, addAutoPoint, removeAutoPoints, updateAutoPoint,
-    pushKineticUndo, runKineticBatch, seekTo, convertClipToNote,
+    pushKineticUndo, runKineticBatch, seekTo, convertClipToNote, convertBakeToNote,
 } from '../../stores/kinetic.svelte.js';
+import { bakeCacheToPattern } from '../../lib/aerolux/kinetic/bake.js';
 import {
     registerRenameRequestHandler, unregisterRenameRequestHandler,
     openNoteEditor, openSplineEditor,
@@ -182,6 +183,16 @@ function onDeleteClick() {
     removeNode(instance.instanceId);
 }
 
+// remember scroll position per node and restore it when switching selection
+let inspectorEl = $state(null);
+const inspectorScroll = new Map();
+let activeScrollId = null;
+
+function onInspectorScroll() {
+    if (!activeScrollId || !inspectorEl) return;
+    inspectorScroll.set(activeScrollId, inspectorEl.scrollTop);
+}
+
 // leave rename and delete-confirm state when the selection changes
 let lastInstanceId = null;
 $effect(() => {
@@ -190,6 +201,8 @@ $effect(() => {
         lastInstanceId = id;
         renaming = false;
         disarmDelete();
+        activeScrollId = id;
+        if (inspectorEl) inspectorEl.scrollTop = id ? (inspectorScroll.get(id) ?? 0) : 0;
     }
 });
 
@@ -276,9 +289,21 @@ function handleConvertClip() {
     else if (r.dropped) showToast(t('toasts.kinetic.droppedEvents', { count: r.dropped }), 'info', 4000);
     openNoteEditor(r.instanceId ?? instance.instanceId);
 }
+
+function handleBakedNoteEditor() {
+    if (!instance) return;
+    if (!instance.bakedCache) {
+        showToast(t('toasts.kinetic.bakeFailed'), 'error');
+        return;
+    }
+    const { pattern } = bakeCacheToPattern(instance.bakedCache, editor.palette);
+    const r = convertBakeToNote(instance.instanceId, pattern);
+    if (!r.ok) { showToast(r.reason ?? t('toasts.kinetic.invalidPattern'), 'error'); return; }
+    openNoteEditor(r.instanceId ?? instance.instanceId);
+}
 </script>
 
-<div class="insp">
+<div class="insp" bind:this={inspectorEl} onscroll={onInspectorScroll}>
 {#if instance && def}
 
 <header class="head" style="--node-category-color:{def.color ?? 'var(--color-accent)'}; --node-category-glow: {def.glowColor ?? def.color ?? 'var(--color-accent)'};">
@@ -361,7 +386,7 @@ function handleConvertClip() {
                     {#if instance.baked}
                         <button type="button" class="al-btn al-btn-sm" onclick={handleRebake} disabled={baking}>{t('studio.inspector.rebake')}</button>
                         <button type="button" class="al-btn al-btn-sm al-btn-ghost" onclick={handleUnbake}>{t('studio.inspector.unbake')}</button>
-                        <button type="button" class="al-btn al-btn-sm" onclick={() => openNoteEditor(instance.instanceId)}>{t('studio.inspector.noteEditor')}</button>
+                        <button type="button" class="al-btn al-btn-sm" onclick={handleBakedNoteEditor}>{t('studio.inspector.noteEditor')}</button>
                     {:else}
                         <button type="button" class="al-btn al-btn-sm al-btn-blue" onclick={handleRebake} disabled={baking}>{t('studio.inspector.bake')}</button>
                     {/if}

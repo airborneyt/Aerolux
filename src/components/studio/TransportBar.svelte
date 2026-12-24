@@ -82,6 +82,8 @@ function tapTempo() {
         type="range" class="tb-scrub"
         min="0" max={kinetic.transport.totalDuration} step="1"
         value={kinetic.transport.playheadTick}
+        aria-label={t('touchbar.playhead')}
+        title={t('studio.transport.scrubTitle')}
         oninput={onScrub}
         onchange={onScrubCommit}
     />

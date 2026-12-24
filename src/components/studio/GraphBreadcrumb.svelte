@@ -8,10 +8,13 @@ const labels = $derived(breadcrumbLabels());
 {#if kinetic.graphPath.length > 0}
 <div class="gb-wrap">
     {#each labels as label, i}
-        <button class="gb-crumb {i === labels.length - 1 ? 'active' : ''}" onclick={() => goToBreadcrumb(i)}>
-            {label}
-        </button>
-        {#if i < labels.length - 1}<span class="gb-sep">›</span>{/if}
+        {@const isActive = i === labels.length - 1}
+        {#if isActive}
+            <span class="gb-crumb active" aria-current="location">{label}</span>
+        {:else}
+            <button type="button" class="gb-crumb" onclick={() => goToBreadcrumb(i)}>{label}</button>
+        {/if}
+        {#if !isActive}<span class="gb-sep" aria-hidden="true">›</span>{/if}
     {/each}
 </div>
 {/if}
@@ -24,7 +27,7 @@ const labels = $derived(breadcrumbLabels());
     border-radius:var(--radius-xs);
 }
 .gb-crumb:hover  { background:var(--color-surface-2); color:var(--color-text-secondary); }
-.gb-crumb.active { color:var(--color-accent-text); font-weight:600; cursor:default; }
+.gb-crumb.active { color:var(--color-accent-text); font-weight:600; cursor:default; padding:2px 4px; border-radius:var(--radius-xs); }
 .gb-crumb.active:hover { background:transparent; }
 .gb-sep   { color:var(--color-text-dim); font-size:10px; }
 </style>
