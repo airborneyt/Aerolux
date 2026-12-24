@@ -2,7 +2,12 @@
 // todo: remove gpu tier thing
 import { settings, saveSetting } from './settings.svelte.js';
 
-// apply DOM classes based on settings (single source of truth)
+export const MOTION_TIERS = [
+    { tier: 'motion-full',    labelKey: 'settings.motion.full'    },
+    { tier: 'motion-reduced', labelKey: 'settings.motion.reduced' },
+    { tier: 'motion-none',    labelKey: 'settings.motion.none'    },
+];
+
 export function applyMotion() {
     document.body.classList.remove(
         'motion-full',
@@ -13,7 +18,6 @@ export function applyMotion() {
     document.body.classList.add(settings.motion.tier);
 }
 
-// detect preferred motion + optional GPU tier hint
 export async function detectMotion(gpuTier = null) {
     const reduced =
         typeof window !== 'undefined' &&
@@ -33,8 +37,8 @@ export async function detectMotion(gpuTier = null) {
     applyMotion();
 }
 
-// explicit setter (replaces old direct state mutation)
 export async function setMotionTier(tier) {
-    await saveSetting('motion.tier', tier);
+    settings.motion.tier = tier;
     applyMotion();
+    await saveSetting('motion.tier', tier);
 }

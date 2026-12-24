@@ -1,6 +1,6 @@
 // src/stores/projects.svelte.js
 // orchestration layer for .alx project files. ties together:
-//   - project-velocity.js / project-kinetic.js (serialization)
+//   - project-velocity.js / project-kinetic.js (serialisation)
 //   - project-io.js (Tauri file I/O, dialogs)
 //   - recents.json (Tauri store, via recentsStore below)
 //   - settings.svelte.js (lastProjectDir, maxRecentProjects)
@@ -13,6 +13,7 @@ import { emitter } from '../lib/aerolux/aerolux-init.svelte.js';
 import { settings, saveSetting } from './settings.svelte.js';
 import { navigate } from './router.svelte.js';
 import { showToast } from '../lib/aerolux/toast.js';
+import { t } from './locale.svelte.js';
 import {
   defaultVelocityState,
   serializeVelocityState,
@@ -38,40 +39,32 @@ import {
 const recentsStore = new LazyStore('recents.json');
 const RECENTS_KEY = 'recents';
 
-// store ─────────────────────────────────────────────────────────────
 
 export const projects = $state({
   currentPath:      null,
-  activeEditor:      null,   // 'velocity' | 'kinetic' | null
-  currentName:      'Untitled',
+  activeEditor:     null,  
+  currentName:      t('projects.untitled'),
   currentCreatedAt: null,    // preserved across re-saves; set on new/open
   isDirty:          false,
-  recents:          [],      // hydrated by loadRecents()
+  recents:          [],     
 });
 
-// State replacement during project deserialization is expected and must not
-// be mistaken for a user edit by the reactive editor change detectors.
+// load-time state replacement must not count as a user edit
 let loadingProject = false;
 
-// dirty tracking ────────────────────────────────────────────────────
-// subscribes once to the shared emitter. any meaningful Velocity edit
-// fires 'gradient:change', and any meaningful Kinetic edit fires 
-// 'kinetic:change', both of which is enough to mark the project dirty.
-//
-// if no project is open yet when this fires, the edit itself implies
-// intent to start one. aerolux-init.svelte.js only emits this event
-// when state has genuinely diverged from its initial snapshot, so a
-// truly untouched app never reaches this branch. we silently stand up
-// an implicit Velocity project (no toast, no modal, it should feel
-// invisible) rather than letting the edit vanish into an untracked
-// limbo with nothing to save, recover, or warn about on quit.
+// bumped on every user edit so a save can tell whether the document
+// changed while its write was in flight (see writeCurrentProjectTo)
+let editRevision = 0;
+
+// with no project open, an edit silently starts an implicit Velocity project
 
 emitter.on('gradient:change', () => {
   if (loadingProject) return;
+  editRevision++;
   if (projects.activeEditor === null) {
     projects.activeEditor     = 'velocity';
     projects.currentPath      = null;
-    projects.currentName      = 'Untitled';
+    projects.currentName      = t('projects.untitled');
     projects.currentCreatedAt = null;
   }
   projects.isDirty = true;
@@ -79,16 +72,16 @@ emitter.on('gradient:change', () => {
 
 emitter.on('kinetic:change', () => {
   if (loadingProject) return;
+  editRevision++;
   if (projects.activeEditor === null) {
     projects.activeEditor     = 'kinetic';
     projects.currentPath      = null;
-    projects.currentName      = 'Untitled';
+    projects.currentName      = t('projects.untitled');
     projects.currentCreatedAt = null;
   }
   projects.isDirty = true;
 });
 
-// recents ───────────────────────────────────────────────────────────
 
 export async function loadRecents() {
   const list = await recentsStore.get(RECENTS_KEY);
@@ -101,10 +94,6 @@ async function persistRecents() {
   await recentsStore.save?.();
 }
 
-/**
- * adds or updates a recents entry for the given path, then evicts the
- * oldest unpinned entries beyond the configured soft cap.
- */
 async function upsertRecent({ path, name, activeEditor, thumbnail, touchModified }) {
   const now = Date.now();
   const existingIdx = projects.recents.findIndex(r => r.path === path);
@@ -160,12 +149,7 @@ export async function removeRecent(path) {
   await persistRecents();
 }
 
-// new project ───────────────────────────────────────────────────────
 
-/**
- * resets relevant editor state and clears the current path so the
- * next save acts as a "save as".
- */
 export function newProject(activeEditor) {
   loadingProject = true;
   try {
@@ -181,7 +165,7 @@ export function newProject(activeEditor) {
 
   projects.currentPath      = null;
   projects.activeEditor     = activeEditor;
-  projects.currentName      = 'Untitled';
+  projects.currentName      = t('projects.untitled');
   projects.currentCreatedAt = null;
   projects.isDirty          = false;
   } finally {
@@ -189,7 +173,6 @@ export function newProject(activeEditor) {
   }
 }
 
-// open ──────────────────────────────────────────────────────────────
 
 export async function openProject() {
   const path = await pickOpenPath(settings.paths?.lastProjectDir ?? null);
@@ -201,24 +184,26 @@ export async function loadRecentProject(path) {
   return loadProjectFromPath(path);
 }
 
+export async function loadProjectFile(path) {
+  return loadProjectFromPath(path);
+}
+
 async function loadProjectFromPath(path) {
   let data;
   try {
     data = await readProjectFile(path);
   } catch (err) {
     showToast(err.message, 'error', 5000);
-    // stale recents entry = file moved or deleted. surface but don't
-    // auto-remove, the user may want to relink rather than lose history.
     return false;
   }
 
   if (!isValidVelocityState(data.velocity)) {
-    showToast('Project file is missing valid Velocity data.', 'error', 5000);
+    showToast(t('toasts.projects.missingVelocityData'), 'error', 5000);
     return false;
   }
 
   if (!isValidKineticState(data.kinetic)) {
-    showToast('Project file is missing valid Kinetic data.', 'error', 5000);
+    showToast(t('toasts.projects.missingKineticData'), 'error', 5000);
     return false;
   }
 
@@ -233,14 +218,14 @@ async function loadProjectFromPath(path) {
       deserializeKineticState(data.kinetic)
     );
 
+    const loadedEditor = (data.activeEditor === 'kinetic' || data.activeEditor === 'velocity') ? data.activeEditor : 'velocity';
+
     projects.currentPath      = path;
-    projects.activeEditor     = data.activeEditor ?? 'velocity';
+    projects.activeEditor     = loadedEditor;
     projects.currentName      = data.name ?? basenameFromPath(path);
     projects.currentCreatedAt = data.createdAt ?? Date.now();
     projects.isDirty          = false;
 
-    // Allow the reactive load notifications to flush while the guard is
-    // active, then resume normal dirty tracking for subsequent edits.
     await Promise.resolve();
   } finally {
     loadingProject = false;
@@ -262,11 +247,10 @@ async function loadProjectFromPath(path) {
       ? 'kinetic'
       : 'velocity'
   );
-  showToast(`"${projects.currentName}" loaded`, 'success');
+  showToast(t('toasts.projects.loaded', { name: projects.currentName }), 'success');
   return true;
 }
 
-// save ──────────────────────────────────────────────────────────────
 
 export async function saveProject() {
   if (!projects.currentPath) return saveProjectAs();
@@ -283,12 +267,12 @@ async function writeCurrentProjectTo(path) {
   const name = basenameFromPath(path);
   const thumbnail = await buildThumbnailForCurrentProject();
 
-  // first-ever save of a brand new project: stamp createdAt now and
-  // keep it for the lifetime of the file. any subsequent save (even
-  // to a different path via "save as") preserves the original value.
+  // createdAt is stamped on first save and preserved on later saves, even save-as.
   if (projects.currentCreatedAt === null) {
     projects.currentCreatedAt = Date.now();
   }
+
+  const revAtStart = editRevision;
 
   const data = {
     aerolux: true,
@@ -305,13 +289,28 @@ async function writeCurrentProjectTo(path) {
   try {
     await writeProjectFile(path, data);
   } catch (err) {
-    showToast(`Save failed: ${err.message}`, 'error', 6000);
+    showToast(t('toasts.projects.saveFailed', { error: err.message }), 'error', 6000);
     return false;
   }
 
   projects.currentPath = path;
   projects.currentName = name;
-  projects.isDirty      = false;
+
+  if (editRevision === revAtStart) {
+    projects.isDirty = false;
+    try {
+      const { clearAutosave } = await import('../lib/aerolux/crash-recovery.svelte.js');
+      await clearAutosave();
+    } catch { /* autosave cleanup is best effort */ }
+
+    if (editRevision !== revAtStart) {
+      projects.isDirty = true;
+      emitter.emit(projects.activeEditor === 'kinetic' ? 'kinetic:change' : 'gradient:change');
+    }
+  } else {
+    projects.isDirty = true;
+    emitter.emit(projects.activeEditor === 'kinetic' ? 'kinetic:change' : 'gradient:change');
+  }
 
   await upsertRecent({
     path,
@@ -324,7 +323,7 @@ async function writeCurrentProjectTo(path) {
   const dir = dirnameFromPath(path);
   if (dir) await saveSetting('paths.lastProjectDir', dir);
 
-  showToast(`"${name}" saved`, 'success');
+  showToast(t('toasts.projects.saved', { name }), 'success');
   return true;
 }
 

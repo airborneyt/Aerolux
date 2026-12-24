@@ -1,3 +1,4 @@
+// src/stores/theme.svelte.js
 import { settings, saveSetting } from './settings.svelte.js';
 
 // resolved theme string ('dark' or 'light'). never 'system'
@@ -11,7 +12,6 @@ export function getResolvedMode() {
         : 'light';
 }
 
-// resolved hue
 export function getResolvedAccentH() {
     if (settings.theme.accentH !== null) return settings.theme.accentH;
     return getResolvedMode() === 'dark' ? 42 : 210;
@@ -41,22 +41,26 @@ export async function loadTheme() {
 }
 
 export async function setMode(mode) {
-    await saveSetting('theme.mode', mode);
+    // apply first, persist second
+    settings.theme.mode = mode;
     applyTheme();
+    await saveSetting('theme.mode', mode);
 }
 
 export async function setAccentH(h) {
     const value = Math.round(h);
-    await saveSetting('theme.accentH', value);
-
+    settings.theme.accentH = value;
+    applyTheme();
     document.documentElement.style.setProperty('--accent-h', String(value));
+    await saveSetting('theme.accentH', value);
 }
 
 export async function resetAccent() {
-    await saveSetting('theme.accentH', null);
-
+    settings.theme.accentH = null;
+    applyTheme();
     document.documentElement.style.setProperty(
         '--accent-h',
         String(getResolvedAccentH())
     );
+    await saveSetting('theme.accentH', null);
 }

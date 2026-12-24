@@ -51,6 +51,13 @@ export const settings = $state({
     lastProjectDir: null,
   },
   updates: { skippedVersion: null },
+  locale: {
+    preference: "system",
+  },
+  launchpad: {
+    model: null,
+    firmware: null,
+  },
 });
 
 function defaultSettings() {
@@ -71,30 +78,84 @@ function defaultSettings() {
     ost: { enabled: true, pack: 'default' },
     paths: { lastProjectDir: null },
     updates: { skippedVersion: null },
+    locale: { preference: 'system' },
+    launchpad: { model: null, firmware: null },
   };
+}
+
+const pendingRoots = new Set();
+const SETTINGS_FLUSH_MS = 150;
+let flushTimer = null;
+let flushPromise = null;
+
+function scheduleSettingsFlush() {
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushSettings().catch(() => { /* best effort; the next saveSetting reschedules */ });
+  }, SETTINGS_FLUSH_MS);
+}
+
+export function flushSettings() {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (flushPromise) return flushPromise;
+
+  flushPromise = (async () => {
+    try {
+      while (pendingRoots.size > 0) {
+        const roots = [...pendingRoots];
+        pendingRoots.clear();
+        try {
+          await Promise.all(roots.map(root => settingsStore.set(root, settings[root])));
+          await settingsStore.save?.();
+        } catch (err) {
+          for (const root of roots) pendingRoots.add(root);
+          throw err;
+        }
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+      }
+    } finally {
+      flushPromise = null;
+    }
+  })();
+
+  return flushPromise;
 }
 
 export async function resetSettings() {
   const defaults = defaultSettings();
-  for (const key of Object.keys(defaults)) settings[key] = defaults[key];
-  await Promise.all(Object.entries(defaults).map(([key, value]) => settingsStore.set(key, value)));
-  await settingsStore.save?.();
+  for (const key of Object.keys(defaults)) {
+    settings[key] = defaults[key];
+    pendingRoots.add(key);
+  }
+  scheduleSettingsFlush();
+  await settingsStore.set('ai', null);
+  await flushSettings();
+  // best-effort keychain cleanup
+  try {
+    void import('@tauri-apps/api/core')
+      .then(m => m.invoke('delete_airbot_api_key'))
+      .catch(() => {});
+  } catch { /* keychain unavailable */ }
   return settings;
 }
 
 export async function loadSettings() {
-  // 1. manually hydrate each known top-level key
-  const theme = await settingsStore.get("theme");
-  const motion = await settingsStore.get("motion");
-  const activity = await settingsStore.get("activity");
-  const editor = await settingsStore.get("editor");
-  const vram = await settingsStore.get("vram");
-  const constants = await settingsStore.get("constants");
-  const sound = await settingsStore.get("sound");
-  const haptics = await settingsStore.get("haptics");
-  const ost = await settingsStore.get("ost");
-  const paths = await settingsStore.get("paths");
-  const updates = await settingsStore.get("updates");
+  const keys = [
+    'theme', 'motion', 'activity', 'editor', 'vram', 'constants',
+    'sound', 'haptics', 'ost', 'paths', 'updates', 'locale', 'launchpad',
+  ];
+  const values = await Promise.all(keys.map(key => settingsStore.get(key)));
+  const [
+    theme, motion, activity, editor, vram, constants,
+    sound, haptics, ost, paths, updates, localePref, launchpad,
+  ] = values;
 
   if (theme) settings.theme = { ...settings.theme, ...theme };
   if (motion) settings.motion = { ...settings.motion, ...motion };
@@ -107,9 +168,8 @@ export async function loadSettings() {
   if (ost) settings.ost = { ...settings.ost, ...ost };
   if (paths) settings.paths = { ...settings.paths, ...paths };
   if (updates) settings.updates = { ...settings.updates, ...updates };
-
-  // 2. persist changes if required by LazyStore implementation
-  await settingsStore.save?.();
+  if (localePref) settings.locale = { ...settings.locale, ...localePref };
+  if (launchpad) settings.launchpad = { ...settings.launchpad, ...launchpad };
 
   return settings;
 }
@@ -130,8 +190,8 @@ export async function saveSetting(path, value) {
 
   target[parts[parts.length - 1]] = value;
 
-  await settingsStore.set(root, settings[root]);
-  await settingsStore.save?.();
+  pendingRoots.add(root);
+  scheduleSettingsFlush();
 
   return value;
 }

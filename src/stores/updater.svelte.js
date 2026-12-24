@@ -5,6 +5,7 @@ import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { settings, saveSetting } from './settings.svelte.js';
 import { showToast } from '../lib/aerolux/toast.js';
+import { t } from './locale.svelte.js';
 
 export const updater = $state({
     checking:     false,
@@ -19,8 +20,6 @@ export const updater = $state({
     modalOpen:    false,
 });
 
-// check for update
-// yes -> open modal / show button in settings
 export async function checkForUpdate({ promptIfNew = false } = {}) {
     updater.checking = true;
     updater.error = null;
@@ -52,7 +51,6 @@ export async function checkForUpdate({ promptIfNew = false } = {}) {
     return updater.available;
 }
 
-// download, install and relaunch
 export async function installUpdate() {
     if (!updater.update) return false;
     updater.downloading = true;
@@ -82,14 +80,13 @@ export async function installUpdate() {
         return true;
     } catch (err) {
         updater.error = err?.message ?? String(err);
-        showToast(`Update failed: ${updater.error}`, 'error', 6000);
+        showToast(t('toasts.settings.updateFailed', { error: updater.error }), 'error', 6000);
         return false;
     } finally {
         updater.downloading = false;
     }
 }
 
-// skip and persist skipped version in settings
 export async function skipUpdate() {
     if (updater.version) {
         await saveSetting('updates.skippedVersion', updater.version);
@@ -97,7 +94,6 @@ export async function skipUpdate() {
     updater.modalOpen = false;
 }
 
-// remind me later = close modal
 export function remindLater() {
     updater.modalOpen = false;
 }
@@ -106,7 +102,6 @@ export function closeUpdateModal() {
     updater.modalOpen = false;
 }
 
-// ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 export const newUpdate = $state({
     open: false,
@@ -134,7 +129,6 @@ export async function resolveNewUpdate(choice) {
         await installUpdate();
     }
     if (choice === 'skip') {
-        // persist skipped version.
     }
     newUpdate.update = null;
 }

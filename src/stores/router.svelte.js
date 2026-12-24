@@ -1,5 +1,5 @@
 // src/stores/router.svelte.js
-// 'home' | 'velocity' | 'kinetic' | 'settings'
+// 'home' | 'velocity' | 'kinetic' | 'ambience' | 'docs' | 'settings'
 
 export const router = $state({
     page:   'home',
@@ -7,8 +7,6 @@ export const router = $state({
     subPath: null,
 });
 
-// navigate to a page
-// intent is 'do something upon arrival'
 export function navigate(page, intent = null, subPath = null) {
     router.page    = page;
     router.intent  = intent;
@@ -19,7 +17,6 @@ export function clearIntent() {
     router.intent = null;
 }
 
-// convenence for deep-linking straight to a settings menu
 export function navigateToSettings(path = null) {
     navigate('settings', null, path);
 }
