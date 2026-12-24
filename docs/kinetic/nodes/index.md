@@ -7,7 +7,7 @@ Grouping nodes also creates internal composite boundary nodes. They are grouped 
 | Category | Node count |
 | --- | --- |
 | [Generators](generators/index.md) | 13 direct nodes, plus 10 shapes in [Shapes](generators/shapes/index.md) |
-| [Transforms](transforms/index.md) | 4 |
+| [Transforms](transforms/index.md) | 5 |
 | [Colour](colour/index.md) | 8 |
 | [Temporal](temporal/index.md) | 5 |
 | [Utility](utility/index.md) | 9 |
