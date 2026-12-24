@@ -1,21 +1,6 @@
 // src-tauri/src/kinetic_live.rs
 // ============================================================================
 // KINETIC LIVE OUTPUT
-//
-// One invoke() per frame carries ALL changed devices in a single batched
-// payload (kinetic_live_push_batch), instead of one invoke() per device.
-// Each device still gets its own OS thread + its own last-sent diff buffer,
-// so a slow/dead port never blocks another device's frame.
-//
-// Payload format (see JS livePush.js for the producer):
-//   concat of per-device slices, one slice per CHANGED device only:
-//   [device_index: u8][r,g,b * PAD_COUNT]
-//   fixed slice length = 1 + PAD_COUNT*3 bytes.
-//
-// Disconnect handling: a failed send() OR the background port-poll marks a
-// device paused and emits 'kinetic:device-disconnected'. The device's
-// thread stays alive, blocked, until kinetic_live_connect() is called again
-// for it (reconnect or a new port pick).
 // ============================================================================
 
 use std::collections::HashMap;
@@ -27,11 +12,9 @@ use std::time::{Duration, Instant};
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use tauri::{AppHandle, Emitter, Manager};
 
-const SYSEX_HEADER: [u8; 7] = [0xF0, 0x00, 0x20, 0x29, 0x02, 0x10, 0x0B];
-const SYSEX_FOOTER: u8 = 0xF7;
-const MAX_PADS_PER_MESSAGE: usize = 24;
+use crate::launchpad::{DeviceProfile, Firmware, LaunchpadModel};
 
-const SPIN_WINDOW: Duration = Duration::from_micros(750);
+const SPIN_WINDOW: Duration = Duration::from_micros(50);
 const IDLE_WAIT_TIMEOUT: Duration = Duration::from_millis(5);
 const PORT_POLL_INTERVAL: Duration = Duration::from_millis(750);
 
@@ -39,20 +22,23 @@ const PORT_POLL_INTERVAL: Duration = Duration::from_millis(750);
 // its logo/mode export choice. (addr, r-offset) pairs into the flat frame.
 pub type AddressList = Vec<u8>; // sysex/live addresses, in the same order the JS-side frame packs them
 
-// ── per-device shared state ─────────────────────────────────────────
+// per-device shared state ––––––––––––––––––––––––––––––––––––––––––
+
+type PendingFrame = Vec<(u8, [u8; 3])>; // (addr, rgb) pairs
 
 struct DeviceShared {
-    seq: AtomicU64,                       // bumped on every pending-frame write; the thread's wake signal
-    pending: Mutex<Option<Vec<(u8, [u8; 3])>>>, // latest unsent frame (addr, rgb) pairs. None = nothing new.
-    last_sent: Mutex<HashMap<u8, [u8; 3]>>, // addr -> last colour actually written, cleared on (re)connect
-    quantize: Mutex<Option<QuantizeConfig>>, // None = full SysEx colour, Some = snap to palette first
+    seq: AtomicU64,
+    pending: Mutex<Option<PendingFrame>>,
+    last_sent: Mutex<HashMap<u8, [u8; 3]>>,
+    quantize: Mutex<Option<QuantizeConfig>>,
+    quantize_epoch: AtomicU64,
     connected: AtomicBool,
     idle_gate: Mutex<()>,
     condvar: Condvar,
 }
 
 struct QuantizeConfig {
-    palette: Vec<[u8; 3]>, // index -> rgb, index 0 reserved/skipped same as everywhere else
+    palette: Vec<[u8; 3]>,
 }
 
 struct DeviceChannel {
@@ -62,27 +48,12 @@ struct DeviceChannel {
     stop_flag: Arc<AtomicBool>,
 }
 
-// device_index must be stable across the session so JS's per-frame batch
-// payload can address a device by a single byte without re-sending its
-// (variable-length) id string every frame. assigned once at connect,
-// never reused for a different device while the app is running (a HashMap
-// index into `devices` would NOT be stable across removals, hence this).
+#[derive(Default)]
 pub struct KineticLiveState {
-    devices: HashMap<String, DeviceChannel>, // device_id -> channel
+    devices: HashMap<String, DeviceChannel>,
     index_to_key: HashMap<u8, String>,
     key_to_index: HashMap<String, u8>,
     next_index: u8,
-}
-
-impl Default for KineticLiveState {
-    fn default() -> Self {
-        Self {
-            devices: HashMap::new(),
-            index_to_key: HashMap::new(),
-            key_to_index: HashMap::new(),
-            next_index: 0,
-        }
-    }
 }
 
 pub fn init_state() -> Mutex<KineticLiveState> {
@@ -96,20 +67,24 @@ fn stop_existing(state: &mut KineticLiveState, key: &str) {
     }
 }
 
-fn assign_index(state: &mut KineticLiveState, key: &str) -> u8 {
+fn assign_index(state: &mut KineticLiveState, key: &str) -> Result<u8, String> {
     if let Some(&idx) = state.key_to_index.get(key) {
-        return idx;
+        return Ok(idx);
     }
-    let idx = state.next_index;
-    state.next_index = state.next_index.wrapping_add(1);
-    state.key_to_index.insert(key.to_string(), idx);
-    state.index_to_key.insert(idx, key.to_string());
-    idx
+    let start = state.next_index;
+    for offset in 0..=255 {
+        let idx = start.wrapping_add(offset as u8);
+        if state.index_to_key.contains_key(&idx) {
+            continue;
+        }
+        state.next_index = idx.wrapping_add(1);
+        state.key_to_index.insert(key.to_string(), idx);
+        state.index_to_key.insert(idx, key.to_string());
+        return Ok(idx);
+    }
+    Err("no free device index available".to_string())
 }
 
-// nearest-palette-index lookup, cached per (r,g,b) key for the lifetime of
-// one QuantizeConfig. cheap regardless (<=127 entries) but avoided per-pad
-// where possible.
 fn quantize_rgb(rgb: [u8; 3], cfg: &QuantizeConfig, cache: &mut HashMap<u32, [u8; 3]>) -> [u8; 3] {
     let key = (rgb[0] as u32) << 16 | (rgb[1] as u32) << 8 | rgb[2] as u32;
     if let Some(hit) = cache.get(&key) {
@@ -118,7 +93,9 @@ fn quantize_rgb(rgb: [u8; 3], cfg: &QuantizeConfig, cache: &mut HashMap<u32, [u8
     let mut best = rgb;
     let mut best_dist = i32::MAX;
     for (i, entry) in cfg.palette.iter().enumerate() {
-        if i == 0 { continue; }
+        if i == 0 {
+            continue;
+        }
         let dr = entry[0] as i32 - rgb[0] as i32;
         let dg = entry[1] as i32 - rgb[1] as i32;
         let db = entry[2] as i32 - rgb[2] as i32;
@@ -128,21 +105,58 @@ fn quantize_rgb(rgb: [u8; 3], cfg: &QuantizeConfig, cache: &mut HashMap<u32, [u8
             best = *entry;
         }
     }
+    if cache.len() > 8192 {
+        cache.clear();
+    }
     cache.insert(key, best);
     best
 }
 
-// ── connect ──────────────────────────────────────────────────────────
+// connect ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 #[tauri::command]
-pub fn kinetic_live_connect(
+#[allow(clippy::too_many_arguments)]
+pub async fn kinetic_live_connect(
     app: AppHandle,
-    state: tauri::State<Mutex<KineticLiveState>>,
+    state: tauri::State<'_, Mutex<KineticLiveState>>,
     key: String,
     port_name: String,
     addresses: AddressList,
     tolerance: Option<u8>,
+    model: Option<String>,
+    firmware: Option<String>,
 ) -> Result<u8, String> {
+    let manual_model = match model.as_deref() {
+        None | Some("") | Some("auto") => None,
+        Some(id) => {
+            Some(LaunchpadModel::from_id(id).ok_or_else(|| format!("unknown model '{id}'"))?)
+        }
+    };
+    let manual_firmware = match firmware.as_deref() {
+        None | Some("") | Some("auto") => None,
+        Some(id) => Some(Firmware::from_id(id).ok_or_else(|| format!("unknown firmware '{id}'"))?),
+    };
+
+    let force_capability_query = manual_firmware == Some(Firmware::CoreFw);
+    let probe_port = port_name.clone();
+    let detection = tauri::async_runtime::spawn_blocking(move || {
+        crate::launchpad::commands::identify_endpoint_forced(&probe_port, force_capability_query)
+    })
+    .await
+    .ok();
+
+    let profile = match detection {
+        Some(detected) if detected.model != LaunchpadModel::Unknown => {
+            detected.with_manual_overrides(manual_model, manual_firmware)
+        }
+        _ => DeviceProfile::from_manual(
+            manual_model.unwrap_or(LaunchpadModel::ProMk1),
+            manual_firmware.unwrap_or(Firmware::Stock),
+            Some(port_name.clone()),
+            "No Device Inquiry reply; Kinetic defaulted to the Launchpad Pro Mk1 protocol.",
+        ),
+    };
+
     let output = MidiOutput::new("aerolux-kinetic-live").map_err(|e| e.to_string())?;
     let port = output
         .ports()
@@ -156,8 +170,9 @@ pub fn kinetic_live_connect(
     let shared = Arc::new(DeviceShared {
         seq: AtomicU64::new(0),
         pending: Mutex::new(None),
-        last_sent: Mutex::new(HashMap::new()), // empty = next frame is a full resend, always
+        last_sent: Mutex::new(HashMap::new()),
         quantize: Mutex::new(None),
+        quantize_epoch: AtomicU64::new(0),
         connected: AtomicBool::new(true),
         idle_gate: Mutex::new(()),
         condvar: Condvar::new(),
@@ -165,12 +180,31 @@ pub fn kinetic_live_connect(
     let stop_flag = Arc::new(AtomicBool::new(false));
 
     let tolerance_val = tolerance.unwrap_or(0);
-    spawn_device_thread(app, key.clone(), conn, shared.clone(), stop_flag.clone(), tolerance_val);
+    let device_key = key.clone();
 
-    let mut guard = state.lock().unwrap();
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
     stop_existing(&mut guard, &key);
-    let index = assign_index(&mut guard, &key);
-    guard.devices.insert(key, DeviceChannel { port_name, shared, addresses, stop_flag });
+    let index = assign_index(&mut guard, &key)?;
+    guard.devices.insert(
+        key,
+        DeviceChannel {
+            port_name,
+            shared: shared.clone(),
+            addresses,
+            stop_flag: stop_flag.clone(),
+        },
+    );
+    drop(guard);
+
+    spawn_device_thread(
+        app,
+        device_key,
+        conn,
+        shared,
+        stop_flag,
+        tolerance_val,
+        profile,
+    );
     Ok(index)
 }
 
@@ -181,50 +215,77 @@ fn spawn_device_thread(
     shared: Arc<DeviceShared>,
     stop_flag: Arc<AtomicBool>,
     tolerance: u8,
+    profile: DeviceProfile,
 ) {
     thread::spawn(move || {
         let mut last_seen_seq: u64 = 0;
         let mut quantize_cache: HashMap<u32, [u8; 3]> = HashMap::new();
+        let mut last_quantize_epoch: u64 = shared.quantize_epoch.load(Ordering::SeqCst);
 
         loop {
             if stop_flag.load(Ordering::SeqCst) {
                 return;
             }
             if !shared.connected.load(Ordering::SeqCst) {
-                // paused after a disconnect. park on the condvar until
-                // reconnected (kinetic_live_connect replaces this whole
-                // DeviceChannel, which also flips stop_flag, so a stuck
-                // park here always resolves via that path).
-                let guard = shared.idle_gate.lock().unwrap();
-                let _ = shared.condvar.wait_timeout(guard, IDLE_WAIT_TIMEOUT);
+                if let Ok(guard) = shared.idle_gate.lock() {
+                    let _ = shared.condvar.wait_timeout(guard, IDLE_WAIT_TIMEOUT);
+                } else {
+                    thread::sleep(IDLE_WAIT_TIMEOUT);
+                }
                 continue;
             }
 
-            // spin briefly for near-zero latency, then park.
             let spin_deadline = Instant::now() + SPIN_WINDOW;
             while shared.seq.load(Ordering::Acquire) == last_seen_seq {
-                if stop_flag.load(Ordering::SeqCst) { return; }
+                if stop_flag.load(Ordering::SeqCst) {
+                    return;
+                }
                 if Instant::now() >= spin_deadline {
-                    let guard = shared.idle_gate.lock().unwrap();
-                    let _ = shared.condvar.wait_timeout(guard, IDLE_WAIT_TIMEOUT);
+                    if let Ok(guard) = shared.idle_gate.lock() {
+                        let _ = shared.condvar.wait_timeout(guard, IDLE_WAIT_TIMEOUT);
+                    } else {
+                        thread::sleep(IDLE_WAIT_TIMEOUT);
+                    }
                 } else {
                     std::hint::spin_loop();
                 }
             }
 
             let seq_now = shared.seq.load(Ordering::Acquire);
-            let frame = shared.pending.lock().unwrap().take();
+            let frame = match shared.pending.lock() {
+                Ok(mut pending) => pending.take(),
+                Err(_) => {
+                    last_seen_seq = seq_now;
+                    continue;
+                }
+            };
             last_seen_seq = seq_now;
             let Some(frame) = frame else { continue };
 
-            send_frame(&mut conn, &shared, &frame, tolerance, &mut quantize_cache, &app, &key);
+            let quantize_epoch = shared.quantize_epoch.load(Ordering::SeqCst);
+            if quantize_epoch != last_quantize_epoch {
+                quantize_cache.clear();
+                last_quantize_epoch = quantize_epoch;
+            }
+            if quantize_cache.len() > 8192 {
+                quantize_cache.clear();
+            }
+
+            send_frame(
+                &mut conn,
+                &shared,
+                &frame,
+                tolerance,
+                &mut quantize_cache,
+                &app,
+                &key,
+                &profile,
+            );
         }
     });
 }
 
-// diffs `frame` (addr, rgb pairs) against last_sent, quantizes if
-// configured, sends only the pads that actually changed. marks the
-// device disconnected on send failure.
+#[allow(clippy::too_many_arguments)]
 fn send_frame(
     conn: &mut MidiOutputConnection,
     shared: &DeviceShared,
@@ -233,12 +294,17 @@ fn send_frame(
     quantize_cache: &mut HashMap<u32, [u8; 3]>,
     app: &AppHandle,
     key: &str,
+    profile: &DeviceProfile,
 ) {
     let tolerance = tolerance as i16;
-    let quantize_cfg = shared.quantize.lock().unwrap();
-    let mut last_sent = shared.last_sent.lock().unwrap();
+    let Ok(quantize_cfg) = shared.quantize.lock() else {
+        return;
+    };
+    let Ok(mut last_sent) = shared.last_sent.lock() else {
+        return;
+    };
 
-    let mut pad_data = Vec::new();
+    let mut updates: Vec<crate::launchpad::LedUpdate> = Vec::new();
     for (addr, rgb) in frame {
         let rgb = match quantize_cfg.as_ref() {
             Some(cfg) => quantize_rgb(*rgb, cfg, quantize_cache),
@@ -253,23 +319,24 @@ fn send_frame(
             }
             None => true,
         };
-        if !changed { continue; }
+        if !changed {
+            continue;
+        }
 
         last_sent.insert(*addr, rgb);
-        pad_data.push(*addr);
-        pad_data.extend_from_slice(&rgb);
+        updates.push(crate::launchpad::LedUpdate::new(
+            *addr,
+            crate::launchpad::Rgb6::from_array(rgb),
+        ));
     }
     drop(last_sent);
     drop(quantize_cfg);
 
-    if pad_data.is_empty() { return; }
+    if updates.is_empty() {
+        return;
+    }
 
-    for chunk in pad_data.chunks(MAX_PADS_PER_MESSAGE * 4) {
-        let mut msg = Vec::with_capacity(SYSEX_HEADER.len() + chunk.len() + 1);
-        msg.extend_from_slice(&SYSEX_HEADER);
-        msg.extend_from_slice(chunk);
-        msg.push(SYSEX_FOOTER);
-
+    for msg in profile.encode(&updates) {
         if conn.send(&msg).is_err() {
             mark_disconnected(shared, app, key);
             return;
@@ -283,34 +350,38 @@ fn mark_disconnected(shared: &DeviceShared, app: &AppHandle, key: &str) {
     }
 }
 
-// ── batched push (one call per frame, all devices) ──────────────────
+// batched push (one call per frame all devices) ––––––––––––––––––––
 
 #[tauri::command]
-pub fn kinetic_live_push_batch(
-    state: tauri::State<Mutex<KineticLiveState>>,
-    payload: Vec<u8>,
-) {
-    let guard = state.lock().unwrap();
+pub fn kinetic_live_push_batch(state: tauri::State<Mutex<KineticLiveState>>, payload: Vec<u8>) {
+    let Ok(guard) = state.lock() else {
+        return;
+    };
 
-    // payload = concat of [device_index_byte][r,g,b]*N per changed device.
-    // device_index is the stable index returned by kinetic_live_connect,
-    // NOT a position in any collection (see index_to_key/assign_index).
     let mut cursor = 0usize;
     while cursor < payload.len() {
         let device_index = payload[cursor];
         cursor += 1;
 
-        let Some(key) = guard.index_to_key.get(&device_index) else { break };
-        let Some(channel) = guard.devices.get(key) else { break };
+        let Some(key) = guard.index_to_key.get(&device_index) else {
+            break;
+        };
+        let Some(channel) = guard.devices.get(key) else {
+            break;
+        };
 
         let pad_count = channel.addresses.len();
         let bytes_needed = pad_count * 3;
-        if cursor + bytes_needed > payload.len() { break; }
+        if cursor + bytes_needed > payload.len() {
+            break;
+        }
 
         let slice = &payload[cursor..cursor + bytes_needed];
         cursor += bytes_needed;
 
-        if !channel.shared.connected.load(Ordering::SeqCst) { continue; }
+        if !channel.shared.connected.load(Ordering::SeqCst) {
+            continue;
+        }
 
         let mut frame = Vec::with_capacity(pad_count);
         for (i, addr) in channel.addresses.iter().enumerate() {
@@ -318,13 +389,15 @@ pub fn kinetic_live_push_batch(
             frame.push((*addr, [slice[base], slice[base + 1], slice[base + 2]]));
         }
 
-        *channel.shared.pending.lock().unwrap() = Some(frame);
-        channel.shared.seq.fetch_add(1, Ordering::Release);
-        channel.shared.condvar.notify_one();
+        if let Ok(mut pending) = channel.shared.pending.lock() {
+            *pending = Some(frame);
+            channel.shared.seq.fetch_add(1, Ordering::Release);
+            channel.shared.condvar.notify_one();
+        }
     }
 }
 
-// ── quantize toggle (rare command, not sent per-frame) ──────────────
+// quantise toggle ––––––––––––––––––––––––––––––––––––––––––––––––––
 
 #[tauri::command]
 pub fn kinetic_live_set_quantize(
@@ -337,45 +410,44 @@ pub fn kinetic_live_set_quantize(
     let channel = guard.devices.get(&key).ok_or("Device not connected")?;
     let mut q = channel.shared.quantize.lock().unwrap();
     *q = if enabled {
-        Some(QuantizeConfig { palette: palette.unwrap_or_default() })
+        Some(QuantizeConfig {
+            palette: palette.unwrap_or_default(),
+        })
     } else {
         None
     };
     Ok(())
 }
 
-// ── disconnect ───────────────────────────────────────────────────────
+// disconnect –––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 #[tauri::command]
 pub fn kinetic_live_disconnect(state: tauri::State<Mutex<KineticLiveState>>, key: String) {
     let mut guard = state.lock().unwrap();
     stop_existing(&mut guard, &key);
-    // index deliberately NOT freed/reused; a stale index in an in-flight
-    // JS payload should silently miss (index_to_key lookup fails) rather
-    // than ever be reassigned to a different device mid-session.
 }
 
-// ── background disconnect poll ──────────────────────────────────────
-// midir has no reliable cross-platform "port unplugged" callback, so this
-// periodically re-lists MIDI ports and marks any connected device whose
-// port name has vanished as disconnected, even if nothing was being sent
-// to it at the time (a failed send() also triggers this, see send_frame).
+// background disconnect poll –––––––––––––––––––––––––––––––––––––––
 
 pub fn spawn_port_poll(app: AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(PORT_POLL_INTERVAL);
 
         let live_ports: Vec<String> = match MidiOutput::new("aerolux-kinetic-poll") {
-            Ok(out) => out.ports().iter().filter_map(|p| out.port_name(p).ok()).collect(),
+            Ok(out) => out
+                .ports()
+                .iter()
+                .filter_map(|p| out.port_name(p).ok())
+                .collect(),
             Err(_) => continue,
         };
 
-        // re-fetched fresh each tick, same pattern llama_server.rs's
-        // watch_health uses for background threads touching managed state.
         let state = app.state::<Mutex<KineticLiveState>>();
         let guard = state.lock().unwrap();
         for (key, channel) in guard.devices.iter() {
-            if !channel.shared.connected.load(Ordering::SeqCst) { continue; }
+            if !channel.shared.connected.load(Ordering::SeqCst) {
+                continue;
+            }
             if !live_ports.contains(&channel.port_name) {
                 mark_disconnected(&channel.shared, &app, key);
             }
@@ -390,7 +462,9 @@ pub struct KineticInputState {
 
 impl KineticInputState {
     pub fn new() -> Self {
-        Self { connections: HashMap::new() }
+        Self {
+            connections: HashMap::new(),
+        }
     }
 }
 
@@ -436,7 +510,7 @@ pub fn kinetic_input_connect(
                 };
                 let _ = app.emit(
                     "kinetic:pad-input",
-                    serde_json::json!({ "key": emit_key, "pad": msg[1], "pressed": pressed }),
+                    serde_json::json!({ "key": emit_key, "pad": msg[1], "pressed": pressed, "velocity": msg[2] }),
                 );
             },
             (),
