@@ -1,9 +1,8 @@
-// src/stores/editorActions.svelte.js
-import { createEditorState } from '../lib/aerolux/velocity-state.js';
+// src/stores/velocityActions.svelte.js
+import { createEditorState } from '../lib/aerolux/velocity/velocity-state.js';
 import { showToast } from '../lib/aerolux/toast.js';
 import { editor } from './velocity.svelte.js';
 
-// snapshot ──────────────────────────────────────────────────────────
 
 function snapState() {
     return {
@@ -35,12 +34,10 @@ function applyState(s) {
     editor.nextId     = s.nextId;
 }
 
-// reactive state ────────────────────────────────────────────────────
 
 export const historyEntries = $state({ list: [] });
 export const undoState      = $state({ canUndo: false, canRedo: false });
 
-// editorState singleton ─────────────────────────────────────────────
 
 const _es = createEditorState({
     getSnapshot:     snapState,
@@ -54,7 +51,6 @@ const _es = createEditorState({
     },
 });
 
-// exports ───────────────────────────────────────────────────────────
 
 export function pushUndo()         { _es.pushUndo(); }
 export function undo()             { _es.undo(); }

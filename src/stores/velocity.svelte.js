@@ -1,6 +1,6 @@
 // src/stores/velocity.svelte.js
-import { DEFAULT_PALETTE, rgbToLab } from '../lib/aerolux/palette.js';
-import { buildGradient } from '../lib/aerolux/gradient.js';
+import { DEFAULT_PALETTE, rgbToLab } from '../lib/aerolux/velocity/palette.js';
+import { buildGradient } from '../lib/aerolux/velocity/gradient.js';
 
 export const editor = $state({
     palette: DEFAULT_PALETTE.map((c, i) => ({ i, r: c[0], g: c[1], b: c[2] })),
