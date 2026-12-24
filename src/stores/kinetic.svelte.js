@@ -7,16 +7,19 @@
 // ============================================================================
 
 import { resolveField } from '../lib/aerolux/kinetic/nodeRegistry.js';
+import { suggestNodePosition } from '../lib/aerolux/kinetic/graphNavigation.js';
 import { bakeComposite as precomputeBakeCache } from '../lib/aerolux/kinetic/bake.js';
 import { createUndoEngine } from '../lib/aerolux/kinetic/kinetic-state.js';
+import { ticksPerSecondForTransport } from '../lib/aerolux/kinetic/simClock.js';
 import { emitter } from '../lib/aerolux/aerolux-init.svelte.js';
 import { editor } from './velocity.svelte.js';
 import { settings } from './settings.svelte.js';
 import { validatePattern } from '../lib/aerolux/kinetic/nodes/generators/notePattern.js';
 import { showToast } from '../lib/aerolux/toast.js';
 import { midiToPattern } from '../lib/aerolux/kinetic/noteImport.js';
+import { t } from './locale.svelte.js';
 
-// id helpers –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// id helpers
 
 let __idCounter = 0;
 function makeId(prefix) {
@@ -28,14 +31,13 @@ function makeId(prefix) {
 
 let __noCounter = 1;
 
-// replaces an array's contents in place, so callers holding a reference to
-// it (e.g. from currentWires()) see the change
+// replaces an array's contents in place, so callers holding a reference to it (e.g. from currentWires()) see the change
 function replaceContents(arr, newContents) {
     arr.length = 0;
     arr.push(...newContents);
 }
 
-// device factory –––––––––––––––––––––––––––––––––––––––––––––––––––
+// device factory
 
 function createDevice(overrides = {}) {
     return {
@@ -51,8 +53,9 @@ function createDevice(overrides = {}) {
         muted:       false,
         brightness:  1.0,
         logoOrMode:  'logo',
-        // Live MIDI push (Stage modal)
-        // null port = not connected
+        hardwareModel:    'auto',         // 'auto' | 'pro_mk1' | 'pro_mk3' | ...
+        hardwareFirmware: 'auto',         // 'auto' | 'stock' | 'performance_cfw' | 'corefw'
+        inputPort:    null,
         outputPort:   null,               // string | null (a real output port name)
         outputIndex:  null,                // stable u8 index assigned by kinetic_live_connect; null = not connected
         displayMode:  'palette',          // 'palette' (snap to editor.palette, quantized in Rust) | 'sysex' (full 262k-colour RGB)
@@ -60,11 +63,12 @@ function createDevice(overrides = {}) {
     };
 }
 
-// store ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// store
 
 export const kinetic = $state({
     rootInstances: [],   // NodeInstance[]
     rootWires:     [],   // Wire[]
+    rootGroups:    [],   // visual group boxes: { id, label, nodeIds[] }
     graphPath: [],
     selectedInstanceId: null,
     selectedWireId:     null,
@@ -80,21 +84,9 @@ export const kinetic = $state({
     },
 });
 
-// gradient registry ––––––––––––––––––––––––––––––––––––––––––––––––
-// the cross-workspace bridge between Velocity's live gradient editor and
-// Kinetic's engine. VelocityPage.svelte calls registerGradient('current', gr)
-// everytime its gradResult() changes, so Kinetic will always have a live view 
-// of whatever is in Velocity without either workspace importing the other store.
-// saved gradient presets are also stored.
+// VelocityPage.svelte calls registerGradient('current', gr) everytime its gradResult() changes
 export const availableGradients = $state({ map: new Map() });
 
-/**
-    registers (or updates) a named gradient result for Kinetic's engine to
-    read via context.gradients.
-
-@param {string} id
-@param {Array<{step:number, velocity:number}>} gradResult
-*/
 export function registerGradient(id, gradResult) {
     if (!id || !Array.isArray(gradResult)) return;
     availableGradients.map.set(id, gradResult);
@@ -105,43 +97,38 @@ export function unregisterGradient(id) {
     availableGradients.map.delete(id);
 }
 
-// graph resolution –––––––––––––––––––––––––––––––––––––––––––––––––
+// graph resolution
 
 function resolveGraphAtPath(path) {
     let instances = kinetic.rootInstances;
     let wires     = kinetic.rootWires;
+    let groups    = kinetic.rootGroups;
 
     for (const instanceId of path) {
         const composite = instances.find(n => n.instanceId === instanceId);
         if (!composite || composite.nodeId !== 'composite' || !composite.subgraph) {
-            return { nodeInstances: kinetic.rootInstances, wires: kinetic.rootWires, valid: false };
+            return { nodeInstances: kinetic.rootInstances, wires: kinetic.rootWires, groups: kinetic.rootGroups, valid: false };
         }
         instances = composite.subgraph.nodeInstances;
         wires     = composite.subgraph.wires;
+        groups    = composite.subgraph.groups ?? [];
     }
 
-    return { nodeInstances: instances, wires, valid: true };
+    return { nodeInstances: instances, wires, groups, valid: true };
 }
 
 const currentGraphRef = $derived.by(() => resolveGraphAtPath(kinetic.graphPath));
 
 export function currentInstances() { return currentGraphRef.nodeInstances; }
 export function currentWires()     { return currentGraphRef.wires; }
+export function currentGroups()    { return currentGraphRef.groups; }
 export function isGraphPathValid() { return currentGraphRef.valid; }
 
-// undo / redo ––––––––––––––––––––––––––––––––––––––––––––––––––––––
-// scope: rootInstances + rootWires and devices[]
-//
-// bake caches are stripped from every snapshot
-//
-// mutators call pushKineticUndo() themselves for anything that's a single
-// discrete gesture (addNode, removeNode, addWire, removeWire, duplicateNode,
-// groupSelectionIntoComposite, ungroupComposite, addAutoPoint,
-// removeAutoPoint, setTimeRange, toggleNode, pasteClipboard, addDevice,
-// removeDevice, setPrimaryDevice, etc etc). anything that can also fire continuously
-// (moveNode during a drag, setParam during a knob drag, updateDevice during
-// a Stage-modal drag) does not push internally; the calling UI
-// pushes once at gesture-start instead
+// undo scope: root graph + devices[]; bake caches stripped from snapshots
+
+function cloneGroups(groups) {
+    return (groups ?? []).map(g => ({ ...g, nodeIds: [...(g.nodeIds ?? [])] }));
+}
 
 function stripBakes(instances) {
     return instances.map(n => ({
@@ -155,7 +142,11 @@ function stripBakes(instances) {
         baked: false,
         bakedCache: null,
         subgraph: n.subgraph
-            ? { nodeInstances: stripBakes(n.subgraph.nodeInstances), wires: n.subgraph.wires.map(w => ({ ...w })) }
+            ? {
+                nodeInstances: stripBakes(n.subgraph.nodeInstances),
+                wires: n.subgraph.wires.map(w => ({ ...w })),
+                groups: cloneGroups(n.subgraph.groups),
+            }
             : null,
     }));
 }
@@ -164,13 +155,16 @@ function snapKineticState() {
     return {
         rootInstances: stripBakes(kinetic.rootInstances),
         rootWires: kinetic.rootWires.map(w => ({ ...w })),
+        rootGroups: cloneGroups(kinetic.rootGroups),
         devices: kinetic.devices.map(d => ({ ...d, position: { ...d.position } })),
     };
 }
 
 function applyKineticState(snap) {
+    kinetic.graphVersion++;
     kinetic.rootInstances = stripBakes(snap.rootInstances);
     kinetic.rootWires = snap.rootWires.map(w => ({ ...w }));
+    kinetic.rootGroups = cloneGroups(snap.rootGroups);
     kinetic.devices = snap.devices.map((d, index) => ({ ...d, layer: Number.isFinite(d.layer) ? d.layer : index, position: { ...d.position } }));
 
     if (!kinetic.devices.some(d => d.isPrimary) && kinetic.devices.length) {
@@ -181,12 +175,19 @@ function applyKineticState(snap) {
     }
     kinetic.selectedInstanceId = null;
     kinetic.selectedWireId = null;
+    markKineticDirty();
 }
 
+const UNDO_TOAST_KEYS = {
+    'Nothing to undo': 'toasts.kinetic.nothingToUndo',
+    'Undone': 'toasts.kinetic.undone',
+    'Nothing to redo': 'toasts.kinetic.nothingToRedo',
+    'Redone': 'toasts.kinetic.redone',
+};
 const kineticUndoEngine = createUndoEngine({
     getSnapshot: snapKineticState,
     applySnapshot: applyKineticState,
-    onToast: showToast,
+    onToast: (msg, kind, ms) => showToast(UNDO_TOAST_KEYS[msg] ? t(UNDO_TOAST_KEYS[msg]) : msg, kind, ms),
     onHistoryChange: () => {},
     onStackChange: () => {}
 });
@@ -207,14 +208,7 @@ export function pushKineticUndo() {
     syncKineticUndoState();
 }
 
-/**
-    runs `fn`, collapsing every pushKineticUndo() call made during it into a
-    single undo step; for gestures that loop a normally-single-action
-    mutator (multi-node delete, multi-node duplicate, disconnect-all-wires),
-    which would otherwise push once per iteration.
-
-@param {() => void} fn
-*/
+/* collapse all pushKineticUndo() calls inside fn into one undo step */
 export function runKineticBatch(fn) {
     if (batching) { fn(); return; }
     pushKineticUndo();
@@ -238,16 +232,12 @@ export function redoKinetic() {
     return did;
 }
 
-// dirty tracking + project persistence entry points ––––––––––––––––
+// dirty tracking + project persistence entry points
 
 function markKineticDirty() {
     emitter.emit('kinetic:change');
 }
 
-/**
-    resets Kinetic to a brand-new, empty project: single default device,
-    default transport settings, cleared undo history
-*/
 export function resetKineticState() {
     kinetic.graphVersion++;
     kinetic.rootInstances = settings.editor?.kineticDefaultOutput === false
@@ -259,6 +249,7 @@ export function resetKineticState() {
             subgraph: null, baked: false, bakedCache: null,
         }];
     kinetic.rootWires = [];
+    kinetic.rootGroups = [];
     kinetic.devices = [createDevice({ isPrimary: true })];
     kinetic.graphPath = [];
     kinetic.selectedInstanceId = null;
@@ -269,27 +260,21 @@ export function resetKineticState() {
     kinetic.transport.timeDiv = 96;
     kinetic.transport.totalDuration = 768;
     kinetic.transport.loop = false;
+    kineticUndoEngine.clear();
     markKineticDirty();
     syncKineticUndoState();
 }
 
-/**
-    applies a deserialized project snapshot (project-kinetic.js's
-    deserializeKineticState) into the live store upon project load.
-
-@param {{rootInstances:Array, rootWires:Array, devices:Array|null, transport:object}} loaded
-*/
 export function applyKineticProjectState(loaded) {
     kinetic.graphVersion++;
     kinetic.rootInstances = loaded.rootInstances;
     kinetic.rootWires = loaded.rootWires;
+    kinetic.rootGroups = cloneGroups(loaded.rootGroups);
     kinetic.devices = (loaded.devices && loaded.devices.length)
         ? loaded.devices.map((device, index) => ({ ...device, layer: Number.isFinite(device.layer) ? device.layer : index }))
         : [createDevice({ isPrimary: true })];
     if (!kinetic.devices.some(d => d.isPrimary)) kinetic.devices[0].isPrimary = true;
 
-    // loaded devices carry their own `seq` values (from whenever they were
-    // originally created)
     for (const d of kinetic.devices) {
         if (typeof d.seq === 'number' && d.seq > __deviceSeqCounter) __deviceSeqCounter = d.seq;
     }
@@ -308,18 +293,7 @@ export function applyKineticProjectState(loaded) {
     syncKineticUndoState();
 }
 
-// bake cache invalidation ––––––––––––––––––––––––––––––––––––––––––
-// the cache invalidates whenever that composite's internal subgraph is
-// edited while open (destructive-in-effect at the composite boundary,
-// non-destructive to anything outside it).
-// walks graphPath root-first, clearing the bake of every ancestor 
-// composite that's currently baked (not just the deepest one) since an 
-// ancestor's own bake would have captured whatever the edited composite 
-// used to output, and is therefore equally stale now. never touches 
-// siblings or anything outside the path. called at the top of every 
-// mutator that changes something a field actually depends on (params, 
-// wires, enabled state, time ranges, automation). not called from 
-// moveNode/renameNode, which are cosmetic and never change sampled output.
+// bake cache invalidation - the cache invalidates whenever that composite's internal subgraph is edited while open (destructive-in-effect at the composite boundary
 function invalidateBakesAlongPath() {
     kinetic.graphVersion++;
     let instances = kinetic.rootInstances;
@@ -334,7 +308,7 @@ function invalidateBakesAlongPath() {
     }
 }
 
-// navigation –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// navigation
 
 export function openComposite(instanceId) {
     const composite = currentInstances().find(n => n.instanceId === instanceId);
@@ -359,24 +333,25 @@ export function goToBreadcrumb(depth) {
 }
 
 export function breadcrumbLabels() {
-    const labels = ['Root'];
+    const labels = [t('kinetic.breadcrumb.root')];
     let instances = kinetic.rootInstances;
     for (const instanceId of kinetic.graphPath) {
         const composite = instances.find(n => n.instanceId === instanceId);
-        if (!composite) { labels.push('(missing)'); break; }
-        labels.push(composite.label ?? 'Composite');
+        if (!composite) { labels.push(t('kinetic.breadcrumb.missing')); break; }
+        labels.push(composite.label ?? t('kinetic.node.composite.label'));
         instances = composite.subgraph?.nodeInstances ?? [];
     }
     return labels;
 }
 
-// node instance mutators –––––––––––––––––––––––––––––––––––––––––––
+// node instance mutators
 
 export function addNode(nodeId, params = {}, position) {
     pushKineticUndo();
     invalidateBakesAlongPath();
     const instances = currentInstances();
-    const pos = position ?? { x: 80 + instances.length * 220, y: 80 };
+    const selectedIds = kinetic.selectedInstanceId ? [kinetic.selectedInstanceId] : [];
+    const pos = position ?? suggestNodePosition(instances, selectedIds);
     const instance = {
         instanceId: makeId('node'),
         nodeId,
@@ -386,13 +361,20 @@ export function addNode(nodeId, params = {}, position) {
         timeRange:  null,
         automation: {},
         label:      null,
-        subgraph:   nodeId === 'composite' ? { nodeInstances: [], wires: [] } : null,
+        subgraph:   nodeId === 'composite' ? { nodeInstances: [], wires: [], groups: [] } : null,
         baked:      false,
         bakedCache: null,
     };
     instances.push(instance);
     kinetic.selectedInstanceId = instance.instanceId;
     return instances.find(n => n.instanceId === instance.instanceId);
+}
+
+function pruneGroupsToIds(groups, allowedIds) {
+    const next = (groups ?? [])
+        .map(g => ({ ...g, nodeIds: (g.nodeIds ?? []).filter(id => allowedIds.has(id)) }))
+        .filter(g => g.nodeIds.length);
+    replaceContents(groups, next);
 }
 
 export function removeNode(instanceId) {
@@ -405,10 +387,34 @@ export function removeNode(instanceId) {
     const wires = currentWires();
     replaceContents(wires, wires.filter(w => w.fromId !== instanceId && w.toId !== instanceId));
 
+    const remainingIds = new Set(instances.map(n => n.instanceId));
+    pruneGroupsToIds(currentGroups(), remainingIds);
+
     if (kinetic.selectedInstanceId === instanceId) kinetic.selectedInstanceId = null;
 
     const pathIdx = kinetic.graphPath.indexOf(instanceId);
     if (pathIdx !== -1) kinetic.graphPath = kinetic.graphPath.slice(0, pathIdx);
+}
+
+export function replaceRootGraph(nodeInstances, wires) {
+    pushKineticUndo();
+    invalidateBakesAlongPath();
+    kinetic.rootInstances = nodeInstances.map(n => ({ ...n, params: { ...n.params }, position: { ...n.position } }));
+    kinetic.rootWires = wires.map(w => ({ ...w }));
+    pruneGroupsToIds(kinetic.rootGroups, new Set(kinetic.rootInstances.map(n => n.instanceId)));
+    kinetic.selectedInstanceId = null;
+    kinetic.selectedWireId = null;
+}
+
+export function replaceCurrentLevel(nodeInstances, wires) {
+    if (!isGraphPathValid()) throw new Error(t('errors.compositeNoLongerExists'));
+    pushKineticUndo();
+    invalidateBakesAlongPath();
+    replaceContents(currentInstances(), nodeInstances.map(n => ({ ...n, params: { ...n.params }, position: { ...n.position } })));
+    replaceContents(currentWires(), wires.map(w => ({ ...w })));
+    pruneGroupsToIds(currentGroups(), new Set(nodeInstances.map(n => n.instanceId)));
+    kinetic.selectedInstanceId = null;
+    kinetic.selectedWireId = null;
 }
 
 export function moveNode(instanceId, x, y) {
@@ -440,13 +446,7 @@ export function selectNode(instanceId) {
     kinetic.selectedWireId = null;
 }
 
-// duplication ––––––––––––––––––––––––––––––––––––––––––––––––––––––
-// deep-clones a node instance; and for a composite, its entire nested
-// subgraph, with freshly-generated ids at every level so the clone never
-// shares an instanceId with the original anywhere in the tree; and
-// inserts it into the current graph level, offset slightly so it doesn't
-// sit exactly on top of the original. a duplicate never carries over the
-// original's wires; it starts disconnected, same as a freshly-added node.
+// duplication - deep-clones a node instance; and for a composite, its entire nested subgraph
 
 function cloneSubgraphWithFreshIds(subgraph) {
     if (!subgraph) return null;
@@ -456,9 +456,7 @@ function cloneSubgraphWithFreshIds(subgraph) {
         idMap.set(n.instanceId, newId);
         return { ...n, instanceId: newId };
     });
-    // recurse into any nested composites, now that every id at this level
-    // is known (nested subgraphs reference only their own children, never
-    // sibling ids at this level, so order doesn't matter here)
+    // recurse into any nested composites, now that every id at this level is known (nested subgraphs reference only their own children, never sibling ids at this level, so order doesn't matter here)
     for (let i = 0; i < nodeInstances.length; i++) {
         if (nodeInstances[i].subgraph) {
             nodeInstances[i] = { ...nodeInstances[i], subgraph: cloneSubgraphWithFreshIds(nodeInstances[i].subgraph) };
@@ -470,17 +468,14 @@ function cloneSubgraphWithFreshIds(subgraph) {
         fromId: idMap.get(w.fromId) ?? w.fromId,
         toId: idMap.get(w.toId) ?? w.toId,
     }));
-    return { nodeInstances, wires };
+    const groups = (subgraph.groups ?? []).map(g => ({
+        ...g,
+        id: makeId('group'),
+        nodeIds: (g.nodeIds ?? []).map(id => idMap.get(id)).filter(Boolean),
+    })).filter(g => g.nodeIds.length);
+    return { nodeInstances, wires, groups };
 }
 
-/**
-    duplicates a node instance (or a composite and its whole nested subgraph)
-    into the currently-open graph level. returns the new instance, or null if
-    the source instance doesn't exist at this level.
-
-@param {string} instanceId
-@returns {Object|null}
-*/
 export function duplicateNode(instanceId) {
     pushKineticUndo();
     invalidateBakesAlongPath();
@@ -506,13 +501,7 @@ export function duplicateNode(instanceId) {
     return instances.find(n => n.instanceId === clone.instanceId);
 }
 
-// copy / paste –––––––––––––––––––––––––––––––––––––––––––––––––––––
-// reuses duplicateNode's fresh-id subgraph cloning 
-// (cloneSubgraphWithFreshIds) so a paste never shares an instanceId with 
-// its source. only wires strictly internal to the copied selection survive 
-// the copy; any wire touching something outside the selection is dropped,
-// the same "starts disconnected at the boundary" precedent duplicateNode
-// already set for composites.
+// paste: fresh ids via cloneSubgraphWithFreshIds; only wires internal to the selection survive
 let clipboard = null; // { nodes: [...], wires: [...] } | null
 
 export function copySelectionToClipboard(instanceIds) {
@@ -544,15 +533,7 @@ export function copySelectionToClipboard(instanceIds) {
 
 export function hasClipboardContent() { return !!clipboard?.nodes?.length; }
 
-/**
-    pastes the clipboard into the currently-open graph level, with fresh ids
-    at every level. positions offset by `offset` (default a small diagonal 
-    nudge so a paste never lands exactly on top of its source. returns the 
-    pasted instanceIds (empty array if the clipboard is empty).
-
-@param {{x:number,y:number}} [offset]
-@returns {string[]}
-*/
+/* paste with fresh ids at every level; offset so it never lands on source */
 export function pasteClipboard(offset = { x: 32, y: 32 }) {
     if (!clipboard?.nodes?.length) return [];
     pushKineticUndo();
@@ -594,9 +575,6 @@ export function pasteClipboard(offset = { x: 32, y: 32 }) {
     return pastedIds;
 }
 
-// grouping –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-// pure graph transformation over whichever level is currently open
-// (currentInstances()/currentWires()).
 
 function externalKey(id, port) { return `${id}:${port}`; }
 
@@ -607,68 +585,55 @@ function averagePosition(nodes) {
     return { x, y };
 }
 
-/**
-    groups the given instanceIds (must all live at the currently-open graph
-    level) into a single new composite instance. returns
-    `{ ok: true, composite }` on success, or `{ ok: false, reason }` if the
-    selection doesn't fit v1's boundary-shape constraints. callers should
-    surface `reason` to the user rather than silently doing nothing.
- *
- * @param {string[]} instanceIds
- * @param {string} [label]
- * @returns {{ok:true, composite:Object} | {ok:false, reason:string}}
- */
-export function groupSelectionIntoComposite(instanceIds, label = 'Composite') {
-    invalidateBakesAlongPath();
+/* group open-level instanceIds into one composite. returns {ok,composite} | {ok:false,reason} */
+export function groupSelectionIntoComposite(instanceIds, label = null) {
     const instances = currentInstances();
     const wires = currentWires();
     const selectedSet = new Set(instanceIds);
 
     const selectedInstances = instances.filter(n => selectedSet.has(n.instanceId));
     if (selectedInstances.length !== new Set(instanceIds).size) {
-        return { ok: false, reason: 'One or more selected instances are not in the current graph.' };
+        return { ok: false, reason: t('toasts.kinetic.notInGraph') };
     }
     if (!selectedInstances.length) {
-        return { ok: false, reason: 'Nothing selected.' };
+        return { ok: false, reason: t('toasts.kinetic.nothingSelected') };
     }
 
     const incomingExternal = wires.filter(w => selectedSet.has(w.toId) && !selectedSet.has(w.fromId));
     const outgoingExternal = wires.filter(w => selectedSet.has(w.fromId) && !selectedSet.has(w.toId));
     const internalWires    = wires.filter(w => selectedSet.has(w.fromId) && selectedSet.has(w.toId));
 
-    // distinct external sources feeding in; dedupe: one external source
-    // wired to several selected nodes is still one composite input port.
     const entrySources = [...new Map(
         incomingExternal.map(w => [externalKey(w.fromId, w.fromPort), w])
     ).values()];
     if (entrySources.length > 2) {
         return {
             ok: false,
-            reason: `Selection has ${entrySources.length} distinct external inputs; composites support at most 2 (input + inputB).`,
+            reason: t('toasts.kinetic.tooManyInputs', { count: entrySources.length }),
         };
     }
 
-    // distinct internal sources feeding out; more than one means two
-    // independent internal signals would need to leave via a single output
-    // port, which isn't representable.
+    // distinct internal sources feeding out; more than one means two independent internal signals would need to leave via a single output port, which isn't representable
     const exitSources = [...new Map(
         outgoingExternal.map(w => [externalKey(w.fromId, w.fromPort), w])
     ).values()];
     if (exitSources.length > 1) {
         return {
             ok: false,
-            reason: `Selection has ${exitSources.length} distinct internal nodes feeding outside the selection; composites support exactly one exit point.`,
+            reason: t('toasts.kinetic.tooManyExits', { count: exitSources.length }),
         };
     }
 
     pushKineticUndo();
+    invalidateBakesAlongPath();
 
-    // build the subgraph –––––––––––––––––––––––––––––––––
+    // visual group boxes at this level only reference nodes that stay here
+    pruneGroupsToIds(currentGroups(), new Set(instances.filter(n => !selectedSet.has(n.instanceId)).map(n => n.instanceId)));
+
+    // build the subgraph
     const subInstances = selectedInstances.map(n => ({ ...n, params: { ...n.params }, position: { ...n.position } }));
     const subWires = internalWires.map(w => ({ ...w }));
 
-    // groupInput / groupInputB boundary nodes, one per distinct entry
-    // source, in first-encountered order.
     const boundaryNodes = entrySources.map((src, i) => ({
         instanceId: makeId('node'),
         nodeId: i === 0 ? 'groupInput' : 'groupInputB',
@@ -677,17 +642,13 @@ export function groupSelectionIntoComposite(instanceIds, label = 'Composite') {
     }));
     subInstances.push(...boundaryNodes);
 
-    // reroute each incoming-external wire: (external -> selected) becomes
-    // (boundary node -> selected), inside the subgraph.
     for (const w of incomingExternal) {
         const key = externalKey(w.fromId, w.fromPort);
         const boundary = boundaryNodes[entrySources.findIndex(e => externalKey(e.fromId, e.fromPort) === key)];
         subWires.push({ id: makeId('wire'), fromId: boundary.instanceId, fromPort: 'output', toId: w.toId, toPort: w.toPort });
     }
 
-    // internal output node (target: 'group'); the subgraph's own
-    // designated result. reuses compileGraph.js's already-generic
-    // target-keyed outputs map; nothing there needs to change.
+    // internal output node (target: 'group'); the subgraph's own designated result. reuses compileGraph.js's already-generic target-keyed outputs map; nothing there needs to change
     if (exitSources.length === 1) {
         const groupOutput = {
             instanceId: makeId('node'), nodeId: 'output',
@@ -702,25 +663,19 @@ export function groupSelectionIntoComposite(instanceIds, label = 'Composite') {
         });
     }
 
-    // build the composite instance –––––––––––––––––––––––
+    // build the composite instance
     const composite = {
         instanceId: makeId('node'), nodeId: 'composite',
         enabled: true, params: {}, position: averagePosition(selectedInstances),
         timeRange: null, automation: {},
-        label: label || 'Composite',
-        subgraph: { nodeInstances: subInstances, wires: subWires },
+        label: label || null,
+        subgraph: { nodeInstances: subInstances, wires: subWires, groups: [] },
         baked: false, bakedCache: null,
-        // per-instance port-count override; composites don't have a fixed
-        // hasInput/isMultiInput in NODE_DEFS the way every other node does,
-        // since different composite instances expose different numbers of
-        // ports depending on what was grouped. consumers should read
-        // `instance.hasInput ?? def.hasInput` (falls back to the registry
-        // default for every other node type).
         hasInput: entrySources.length >= 1,
         isMultiInput: entrySources.length >= 2,
     };
 
-    // splice the outer graph –––––––––––––––––––––––––––––
+    // splice the outer graph
     replaceContents(instances, instances.filter(n => !selectedSet.has(n.instanceId)));
     replaceContents(wires, wires.filter(w => !selectedSet.has(w.fromId) && !selectedSet.has(w.toId)));
     instances.push(composite);
@@ -739,28 +694,74 @@ export function groupSelectionIntoComposite(instanceIds, label = 'Composite') {
     return { ok: true, composite: instances.find(n => n.instanceId === composite.instanceId) };
 }
 
-// ungroup ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-// the inverse of groupSelectionIntoComposite: splices a composite's own
-// subgraph nodes/wires back into whichever level the composite currently
-// lives at, rewires whatever was externally connected to the composite's
-// input/inputB/output ports directly to the corresponding internal
-// node(s), and removes the composite along with its groupInput/
-// groupInputB/target:'group' Output boundary nodes; those have no
-// meaning outside a composite's own subgraph. a baked composite is
-// ungrouped exactly the same way; its (now-orphaned) bake cache is
-// discarded along with the composite instance itself.
+
+// visual group boxes (named, movable boxes that group nodes without creating a composite)
+
+function groupsArrayForCurrentLevel() {
+    if (!kinetic.graphPath.length) return kinetic.rootGroups;
+    let instances = kinetic.rootInstances;
+    let composite = null;
+    for (const instanceId of kinetic.graphPath) {
+        composite = instances.find(n => n.instanceId === instanceId);
+        if (!composite || composite.nodeId !== 'composite' || !composite.subgraph) return null;
+        instances = composite.subgraph.nodeInstances;
+    }
+    if (!Array.isArray(composite.subgraph.groups)) composite.subgraph.groups = [];
+    return composite.subgraph.groups;
+}
+
+export function createNodeGroup(instanceIds, label = null) {
+    const instances = currentInstances();
+    const selectedIds = [...new Set(instanceIds ?? [])].filter(id => instances.some(n => n.instanceId === id));
+    if (!selectedIds.length) return { ok: false, reason: t('toasts.kinetic.nothingSelected') };
+    const groups = groupsArrayForCurrentLevel();
+    if (!groups) return { ok: false, reason: t('toasts.kinetic.notInGraph') };
+    pushKineticUndo();
+    const group = {
+        id: makeId('group'),
+        label: String(label ?? '').trim() || t('studio.graph.defaultGroupBoxName', { count: groups.length + 1 }),
+        nodeIds: selectedIds,
+    };
+    groups.push(group);
+    markKineticDirty();
+    return { ok: true, group: groups.find(g => g.id === group.id) };
+}
+
+export function renameNodeGroup(groupId, label) {
+    const groups = groupsArrayForCurrentLevel();
+    const group = groups?.find(g => g.id === groupId);
+    if (!group) return false;
+    const nextLabel = String(label ?? '').trim();
+    if (!nextLabel || nextLabel === group.label) return false;
+    pushKineticUndo();
+    const liveGroup = groupsArrayForCurrentLevel()?.find(g => g.id === groupId);
+    if (!liveGroup) return false;
+    liveGroup.label = nextLabel;
+    markKineticDirty();
+    return true;
+}
+
+export function removeNodeGroup(groupId) {
+    const groups = groupsArrayForCurrentLevel();
+    if (!groups?.some(g => g.id === groupId)) return false;
+    pushKineticUndo();
+    const liveGroups = groupsArrayForCurrentLevel();
+    replaceContents(liveGroups, liveGroups.filter(g => g.id !== groupId));
+    markKineticDirty();
+    return true;
+}
 
 export function ungroupComposite(instanceId) {
-    invalidateBakesAlongPath();
     const instances = currentInstances();
     const wires = currentWires();
 
     const composite = instances.find(n => n.instanceId === instanceId);
     if (!composite || composite.nodeId !== 'composite' || !composite.subgraph) {
-        return { ok: false, reason: 'Not a composite instance.' };
+        return { ok: false, reason: t('toasts.kinetic.notCompositeInstance') };
     }
 
     pushKineticUndo();
+    invalidateBakesAlongPath();
 
     const sub = composite.subgraph;
     const boundaryIds = new Set(
@@ -768,9 +769,6 @@ export function ungroupComposite(instanceId) {
     );
     const groupOutputNode = sub.nodeInstances.find(n => n.nodeId === 'output' && n.params?.target === 'group');
 
-    // what did groupInput/groupInputB feed internally? an external wire
-    // that fed the composite's `input`/`inputB` should, post-ungroup, feed
-    // those same internal targets directly.
     const boundaryTargets = new Map(); // 'input'|'inputB' -> [{toId,toPort}]
     for (const n of sub.nodeInstances) {
         if (n.nodeId !== 'groupInput' && n.nodeId !== 'groupInputB') continue;
@@ -778,9 +776,6 @@ export function ungroupComposite(instanceId) {
         const outs = sub.wires.filter(w => w.fromId === n.instanceId);
         boundaryTargets.set(port, outs.map(w => ({ toId: w.toId, toPort: w.toPort })));
     }
-    // what fed the internal group output? an external wire that consumed
-    // the composite's `output` should, post-ungroup, be fed directly by
-    // that same internal source.
     const groupOutputSource = groupOutputNode
         ? sub.wires.find(w => w.toId === groupOutputNode.instanceId)
         : null;
@@ -800,13 +795,27 @@ export function ungroupComposite(instanceId) {
     const externalIncoming = wires.filter(w => w.toId === instanceId);
     const externalOutgoing = wires.filter(w => w.fromId === instanceId);
 
-    // splice into the outer graph: drop the composite and its own wires,
-    // insert the real subgraph nodes/wires, then reconnect the boundary.
     replaceContents(instances, instances.filter(n => n.instanceId !== instanceId));
     instances.push(...realNodes);
 
     replaceContents(wires, wires.filter(w => w.fromId !== instanceId && w.toId !== instanceId));
     wires.push(...realWires);
+
+    // Flatten the composite's visual group boxes onto the parent level.
+    const realNodeIds = new Set(realNodes.map(n => n.instanceId));
+    const inheritedGroups = (sub.groups ?? [])
+        .map(g => ({
+            id: makeId('group'),
+            label: g.label,
+            nodeIds: (g.nodeIds ?? []).filter(id => realNodeIds.has(id)),
+        }))
+        .filter(g => g.nodeIds.length);
+    const parentGroups = currentGroups();
+    const parentNodeIds = new Set(instances.map(n => n.instanceId));
+    const retainedGroups = parentGroups
+        .map(g => ({ ...g, nodeIds: (g.nodeIds ?? []).filter(id => parentNodeIds.has(id)) }))
+        .filter(g => g.nodeIds.length);
+    replaceContents(parentGroups, [...retainedGroups, ...inheritedGroups]);
 
     for (const ext of externalIncoming) {
         const targets = boundaryTargets.get(ext.toPort) ?? [];
@@ -828,7 +837,7 @@ export function ungroupComposite(instanceId) {
     return { ok: true };
 }
 
-// time-range –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// time-range
 
 export function setTimeRange(instanceId, start, end) {
     pushKineticUndo();
@@ -838,7 +847,7 @@ export function setTimeRange(instanceId, start, end) {
     node.timeRange = (start == null && end == null) ? null : { start, end };
 }
 
-// automation –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// automation
 
 export function addAutoPoint(instanceId, paramKey, tick, value) {
     pushKineticUndo();
@@ -852,17 +861,6 @@ export function addAutoPoint(instanceId, paramKey, tick, value) {
     node.automation[paramKey] = lane;
 }
 
-/**
-    moves/edits an existing breakpoint, identified by its current tick
-    (before this call). any combination of tick/value/interp can be patched
-    at once. if the new tick would land on top of a different existing point, 
-    that other point is replaced (removed).
-
-@param {string} instanceId
-@param {string} paramKey
-@param {number} originalTick
-@param {{tick?:number, value?:number, interp?:string}} patch
-*/
 export function updateAutoPoint(instanceId, paramKey, originalTick, patch) {
     pushKineticUndo();
     invalidateBakesAlongPath();
@@ -885,10 +883,10 @@ export function updateAutoPoint(instanceId, paramKey, originalTick, patch) {
 // apply a set of automation point patches as a single undoable edit
 export function updateAutoPoints(instanceId, paramKey, patches) {
     if (!Array.isArray(patches) || patches.length === 0) return;
-    invalidateBakesAlongPath();
     const node = currentInstances().find(n => n.instanceId === instanceId);
     const lane = node?.automation?.[paramKey];
     if (!lane) return;
+    invalidateBakesAlongPath();
 
     const movingTicks = new Set(patches.map(p => p.originalTick));
     const next = lane.filter(p => !movingTicks.has(p.tick));
@@ -903,18 +901,10 @@ export function updateAutoPoints(instanceId, paramKey, patches) {
     }
     next.sort((a, b) => a.tick - b.tick);
     node.automation[paramKey] = next;
+    markKineticDirty();
 }
 
-/**
-    batch delete. SplinePanel's multi-select Delete/Backspace uses this
-    instead of calling the single-point removeAutoPoint in a loop, so it's
-    one invalidateBakesAlongPath() + one reassignment regardless of how many
-    points are selected, not N of each (performance saving + doesnt hammer undo).
-
-@param {string} instanceId
-@param {string} paramKey
-@param {number[]} ticks
-*/
+/* bulk delete: one bake invalidation + reassignment, not a removeAutoPoint loop */
 export function removeAutoPoints(instanceId, paramKey, ticks) {
     pushKineticUndo();
     invalidateBakesAlongPath();
@@ -925,17 +915,6 @@ export function removeAutoPoints(instanceId, paramKey, ticks) {
     node.automation[paramKey] = lane.filter(p => !ticksSet.has(p.tick));
 }
 
-/**
-    duplicates the given breakpoints, offsetting every clone's tick by the
-    same `tickOffset`. a clone that would land on an existing point's tick
-    replaces it). returns the clones' new ticks.
-
-@param {string} instanceId
-@param {string} paramKey
-@param {number[]} ticks
-@param {number} tickOffset
-@returns {number[]}
-*/
 export function duplicateAutoPoints(instanceId, paramKey, ticks, tickOffset) {
     pushKineticUndo();
     invalidateBakesAlongPath();
@@ -965,7 +944,7 @@ export function removeAutoPoint(instanceId, paramKey, tick) {
     node.automation[paramKey] = lane.filter(p => p.tick !== tick);
 }
 
-// wire mutators ––––––––––––––––––––––––––––––––––––––––––––––––––––
+// wire mutators
 
 export function addWire(fromId, fromPort, toId, toPort) {
     pushKineticUndo();
@@ -991,7 +970,7 @@ export function selectWire(wireId) {
     kinetic.selectedInstanceId = null;
 }
 
-// device mutators (unaffected by graph nesting) ––––––––––––––––––––
+// device mutators (unaffected by graph nesting)
 
 export function addDevice(overrides = {}) {
     pushKineticUndo();
@@ -1011,11 +990,12 @@ export function renameDevice(deviceId, label) {
     markKineticDirty();
 }
 
-export function deviceLabel(device) { return device?.instanceNo ?? 'Device'; }
+export function deviceLabel(device) { return device?.instanceNo ?? t('kinetic.device.fallback'); }
 
 export function removeDevice(deviceId) {
     pushKineticUndo();
     const wasPrimary = kinetic.devices.find(d => d.id === deviceId)?.isPrimary;
+    disconnectDeviceInput(deviceId).catch(() => {});
     disconnectDeviceOutput(deviceId).catch(() => {});
     kinetic.devices = kinetic.devices.filter(d => d.id !== deviceId);
     --__noCounter;
@@ -1066,15 +1046,7 @@ export function updateDevice(deviceId, patch) {
     markKineticDirty();
 }
 
-// live MIDI push connection lifecycle ––––––––––––––––––––––––––––––
-// connection lifetime is tied to the Stage modal's own port-select UI,
-//  not to addDevice/removeDevice (a device can exist with 
-// outputPort:null (no live push) indefinitely).
-//
-// connect flow: resolve this device's address list -> kinetic_live_connect
-// -> tell rust the current quantise mode -> push one clear frame so the
-// physical unit starts from a known-dark state rather than inheriting
-// whatever a previous session/tool left lit
+// live MIDI push connection lifecycle - connection lifetime is tied to the Stage modal's own port-select UI
 
 function paletteToBytes(palette) {
     const out = new Array(128).fill(null).map(() => [0, 0, 0]);
@@ -1082,6 +1054,18 @@ function paletteToBytes(palette) {
         if (entry.i >= 0 && entry.i < 128) out[entry.i] = [entry.r, entry.g, entry.b];
     }
     return out;
+}
+
+export async function connectDeviceInput(deviceId, portName) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('kinetic_input_connect', { key: deviceId, portName });
+    updateDevice(deviceId, { inputPort: portName });
+}
+
+export async function disconnectDeviceInput(deviceId) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('kinetic_input_disconnect', { key: deviceId });
+    updateDevice(deviceId, { inputPort: null });
 }
 
 export async function connectDeviceOutput(deviceId, portName) {
@@ -1099,6 +1083,8 @@ export async function connectDeviceOutput(deviceId, portName) {
         portName,
         addresses: addresses.map(a => a.addr),
         tolerance: 0,
+        model: device.hardwareModel ?? 'auto',
+        firmware: device.hardwareFirmware ?? 'auto',
     });
 
     updateDevice(deviceId, { outputPort: portName, outputIndex: index });
@@ -1118,9 +1104,7 @@ export async function disconnectDeviceOutput(deviceId) {
     const device = kinetic.devices.find(d => d.id === deviceId);
     if (!device?.outputPort || device.outputIndex == null) return;
 
-    // leave the physical unit dark rather than stuck on whatever it last
-    // displayed. bypasses the coarse diff, so give the send thread a brief
-    // moment to actually drain it before tearing the connection down.
+    // leave the physical unit dark rather than stuck on whatever it last displayed. bypasses the coarse diff, so give the send thread a brief moment to actually drain it before tearing the connection down
     await pushClearFrame(deviceId, device.outputIndex, device.logoOrMode ?? 'logo');
     await new Promise(r => setTimeout(r, 50));
 
@@ -1129,13 +1113,7 @@ export async function disconnectDeviceOutput(deviceId) {
     updateDevice(deviceId, { outputPort: null, outputIndex: null });
 }
 
-/**
-    changes a connected device's quantise mode ('palette' snaps to
-    editor.palette in rust; 'sysex' sends full RGB63 untouched)
-
-@param {string} deviceId
-@param {'palette'|'sysex'} displayMode
-*/
+/* changes a connected device's quantise mode ('palette' snaps to editor.palette in rust; 'sysex' sends full RGB63 untouched) */
 export async function setDeviceDisplayMode(deviceId, displayMode) {
     updateDevice(deviceId, { displayMode });
     const device = kinetic.devices.find(d => d.id === deviceId);
@@ -1149,13 +1127,7 @@ export async function setDeviceDisplayMode(deviceId, displayMode) {
     });
 }
 
-// disconnect toasts ––––––––––––––––––––––––––––––––––––––––––––––––
-// Rust emits 'kinetic:device-disconnected' (payload = the device's own
-// id/key) on a failed send or when the background port-poll notices a
-// port has vanished. the device's send thread stays alive, paused, until
-// connectDeviceOutput() is called again for it (reconnect or a new pick).
-// this listener is registered once, at module load, since it's a global
-// concern rather than something any one component owns.
+// Rust: 'kinetic:device-disconnected' on failed send/port vanish; send thread stays alive paused until reconnect
 
 let __liveDisconnectListenerRegistered = false;
 
@@ -1169,16 +1141,16 @@ export async function initKineticLiveDisconnectListener() {
     await listen('kinetic:device-disconnected', (event) => {
         const deviceId = event.payload;
         const device = kinetic.devices.find(d => d.id === deviceId);
-        const label = device?.instanceNo ?? 'A device';
-        showToast(`${label} disconnected. Reconnect it from the Stage.`, 'warning', 5000);
+        const label = device?.instanceNo ?? t('kinetic.device.aDevice');
+        showToast(t('toasts.kinetic.deviceDisconnected', { name: label }), 'warning', 5000);
     });
 }
 
-// transport ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// transport
 
 // real ticks-per-second for the current bpm/timeDiv (standard MIDI PPQ conversion)
 export function transportTicksPerSecond() {
-    return (kinetic.transport.timeDiv * kinetic.transport.bpm) / 60;
+    return ticksPerSecondForTransport(kinetic.transport);
 }
 
 export function play()  { kinetic.transport.playing = true; }
@@ -1212,16 +1184,7 @@ export function setBpm(bpm)         { kinetic.transport.bpm = Math.max(1, bpm); 
 export function setTimeDiv(timeDiv) { kinetic.transport.timeDiv = Math.max(1, Math.round(timeDiv)); markKineticDirty(); }
 export function setLoop(enabled)    { kinetic.transport.loop = !!enabled; markKineticDirty(); }
 
-/**
-    advances the playhead by a real-time delta (seconds), converted through
-    the current bpm/timeDiv. no-ops while paused. when `transport.loop` is
-    off (the default), stops at the end of the authoring window rather than
-    looping. When on, wraps back to the start, carrying over any overshoot
-    so looping stays smooth even at a high playback rate relative to a short
-    window, rather than snapping to exactly tick 0 every time.
-
-@param {number} deltaSeconds
-*/
+/* loop wraps carrying overshoot, not snapping to tick 0 */
 export function advancePlayhead(deltaSeconds) {
     if (!kinetic.transport.playing) return;
     const next = kinetic.transport.playheadTick + deltaSeconds * transportTicksPerSecond();
@@ -1252,10 +1215,6 @@ export function selectedNode()     { return selNode; }
 export function selectedWire()     { return selWire; }
 export function getPrimaryDevice() { return primaryDevice; }
 
-// shared engine context ––––––––––––––––––––––––––––––––––––––––––––
-// this is where both tick loops for VirtualLPs and livePush.js 
-// assemble what they compile/sample against. any future field the 
-// engine needs goes here once and reaches both runtimes automatically
 
 export function buildEngineContext(t) {
     return {
@@ -1267,23 +1226,17 @@ export function buildEngineContext(t) {
         devices:      kinetic.devices,
         gradients:    availableGradients.map,
         currentTick:  t,
+        ticksPerSecond: ticksPerSecondForTransport(kinetic.transport),
+        bpm:          kinetic.transport.bpm,
+        timeDiv:      kinetic.transport.timeDiv,
+        totalDuration: kinetic.transport.totalDuration,
         playing:      kinetic.transport.playing,
     };
 }
 
-// bake orchestration –––––––––––––––––––––––––––––––––––––––––––––––
+// bake orchestration
 
-/**
-    searches the whole nested tree (root plus every subgraph, arbitrary
-    depth) for an instance by id, regardless of what's currently open.
-    baking/un-baking a composite should work even if the user is not 
-    currently navigated into it (e.g. baking from a top-level view of a 
-    composite whose insides the user has never opened).
-
-@param {string} instanceId
-@param {Array} [instances]
-@returns {Object|null}
-*/
+/* searches the whole nested tree (root plus every subgraph, arbitrary depth) for an instance by id */
 function findInstanceAnywhere(instanceId, instances = kinetic.rootInstances) {
     for (const n of instances) {
         if (n.instanceId === instanceId) return n;
@@ -1295,24 +1248,26 @@ function findInstanceAnywhere(instanceId, instances = kinetic.rootInstances) {
     return null;
 }
 
-/**
-    (re)computes and stores the bake cache for an existing composite
-    instance; e.g. one grouped earlier whose cache was since invalidated by
-    an edit (see invalidateBakesAlongPath), or one being baked for the first
-    time via bakeSelection below.
-
-@param {string} instanceId
-@param {Object} [engineContext]  passed through to the subgraph compile (palette, devices, etc.)
-@param {Object} [bakeOpts]  totalDuration/tickStep/resolution/ticksPerSecond
-@returns {{ok:true, composite:Object} | {ok:false, reason:string}}
-*/
 export function rebakeComposite(instanceId, engineContext = {}, bakeOpts = {}) {
     const instance = findInstanceAnywhere(instanceId);
     if (!instance || instance.nodeId !== 'composite') {
-        return { ok: false, reason: 'Not a composite instance.' };
+        return { ok: false, reason: t('toasts.kinetic.notCompositeInstance') };
     }
-    instance.bakedCache = precomputeBakeCache(instance, resolveField, engineContext, bakeOpts);
+    const fullContext = {
+        palette: editor.palette,
+        devices: kinetic.devices,
+        gradients: availableGradients.map,
+        ticksPerSecond: ticksPerSecondForTransport(kinetic.transport),
+        bpm: kinetic.transport.bpm,
+        timeDiv: kinetic.transport.timeDiv,
+        totalDuration: kinetic.transport.totalDuration,
+        currentTick: kinetic.transport.playheadTick,
+        ...engineContext,
+    };
+    instance.bakedCache = precomputeBakeCache(instance, resolveField, fullContext, bakeOpts);
     instance.baked = true;
+    kinetic.graphVersion++;
+    markKineticDirty();
     return { ok: true, composite: instance };
 }
 
@@ -1322,33 +1277,23 @@ export function unbakeComposite(instanceId) {
     if (!instance) return;
     instance.baked = false;
     instance.bakedCache = null;
+    kinetic.graphVersion++;
+    markKineticDirty();
 }
 
-/**
-    the "Bake" button's full action: group the given selection into a
-    composite then immediately precompute and cache its output. grouping
-    failures surface identically to calling groupSelectionIntoComposite
-    directly; nothing gets baked if grouping itself was refused.
-
-@param {string[]} instanceIds
-@param {string} [label]
-@param {Object} [engineContext]
-@param {Object} [bakeOpts]
-@returns {{ok:true, composite:Object} | {ok:false, reason:string}}
-*/
-export function bakeSelection(instanceIds, label = 'Composite', engineContext = {}, bakeOpts = {}) {
+export function bakeSelection(instanceIds, label = null, engineContext = {}, bakeOpts = {}) {
     const grouped = groupSelectionIntoComposite(instanceIds, label);
     if (!grouped.ok) return grouped;
     return rebakeComposite(grouped.composite.instanceId, engineContext, bakeOpts);
 }
 
-// note node ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// note node
 
 export function setNotePattern(instanceId, pattern) {
     const v = validatePattern(pattern);
-    if (!v.ok) return { ok: false, reason: v.errors[0]?.reason ?? 'invalid pattern' };
+    if (!v.ok) return { ok: false, reason: v.errors[0]?.reason ?? t('toasts.kinetic.invalidPattern') };
     const node = currentInstances().find(n => n.instanceId === instanceId);
-    if (!node || node.nodeId !== 'noteNode') return { ok: false, reason: 'not a Note node' };
+    if (!node || node.nodeId !== 'noteNode') return { ok: false, reason: t('toasts.kinetic.notNoteNode') };
     pushKineticUndo();
     invalidateBakesAlongPath();
     node.params.pattern = v.pattern;
@@ -1369,9 +1314,6 @@ function findOwnerLevel(instanceId, instances = kinetic.rootInstances, wires = k
     return null;
 }
 
-// turns an instance into a noteNode IN PLACE: instanceId, label, position,
-// timeRange and outgoing wires survive. incoming wires are dropped (Note is
-// a generator).
 function becomeNoteNode(level, pattern) {
     const { instance, wires } = level;
     const params = {};
@@ -1391,22 +1333,22 @@ function becomeNoteNode(level, pattern) {
 /** a baked composite -> Note node holding `pattern` (the user's edited pattern). one undo step. */
 export function convertBakeToNote(instanceId, pattern) {
     const level = findOwnerLevel(instanceId);
-    if (!level || level.instance.nodeId !== 'composite') return { ok: false, reason: 'Not a composite.' };
+    if (!level || level.instance.nodeId !== 'composite') return { ok: false, reason: t('toasts.kinetic.notComposite') };
     const v = validatePattern(pattern);
-    if (!v.pattern) return { ok: false, reason: v.errors[0]?.reason ?? 'invalid pattern' };
+    if (!v.pattern) return { ok: false, reason: v.errors[0]?.reason ?? t('toasts.kinetic.invalidPattern') };
     pushKineticUndo();
     invalidateBakesAlongPath();
     becomeNoteNode(level, v.pattern);
-    return { ok: true };
+    return { ok: true, instanceId: level.instance.instanceId };
 }
 
 /** legacy clipImport node -> Note node. keeps legacy 1:1 tick timing; bakes in Speed/Transpose. */
 export function convertClipToNote(instanceId) {
     const level = findOwnerLevel(instanceId);
     const inst = level?.instance;
-    if (!inst || inst.nodeId !== 'clipImport') return { ok: false, reason: 'Not a Clip Import node.' };
+    if (!inst || inst.nodeId !== 'clipImport') return { ok: false, reason: t('toasts.kinetic.notClipImportNode') };
     const clip = inst.params.clipData;
-    if (!clip?.noteOns?.length) return { ok: false, reason: 'No clip loaded.' };
+    if (!clip?.noteOns?.length) return { ok: false, reason: t('toasts.kinetic.noClipLoaded') };
 
     const { pattern, dropped } = midiToPattern(clip, {
         timeDiv: clip.timeDiv, // ratio 1: identical timing to the old node
@@ -1417,5 +1359,5 @@ export function convertClipToNote(instanceId) {
     pushKineticUndo();
     invalidateBakesAlongPath();
     becomeNoteNode(level, pattern);
-    return { ok: true, dropped, hadAutomation };
+    return { ok: true, dropped, hadAutomation, instanceId: level.instance.instanceId };
 }

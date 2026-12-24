@@ -20,28 +20,17 @@ export const kineticPreview = $state({
 
 const runner = createGraphRunner(); // this loop's own instance: own cache, own sim clock
 
-/**
- * recompiles the graph and resamples every enabled device. call once per
- * animation frame from whichever page owns the tick loop.
- * @param {number} t  current playhead tick
- * @param {number} [dtSeconds]  real elapsed wall-clock seconds since the last call
-*/
 export function tickPreview(t, dtSeconds = 0) {
     const ctx = buildEngineContext(t);
-    // graph navigation (opening/closing a composite) swaps which
-    // instances/wires resolve without bumping graphVersion, so the cache
-    // key needs both.
     const cacheKey = `${ctx.graphVersion}:${ctx.pathKey}`;
 
     const compiled = runner.tick(ctx.instances, ctx.wires, cacheKey, ctx, dtSeconds);
 
-    const grid = getDeviceGrid(); // single canonical grid, shared by every device
+    const grid = getDeviceGrid(); // single grid shared by every device
     const next = new Map();
     for (const device of ctx.devices) {
         if (!device.enabled) continue;
-        // a device samples its own dedicated output if the graph has one
-        // targeting it directly; otherwise it falls back to the shared
-        // canvas-wide output. either, neither, or both can exist per graph.
+        // a device samples its own dedicated output if the graph has one targeting it directly; otherwise it falls back to the shared canvas-wide output
         const field = compiled.outputs[device.id] ?? compiled.outputs.canvas;
         if (!field) continue;
         next.set(device.id, sampleDeviceFrame(device, grid, field, t));
@@ -49,11 +38,10 @@ export function tickPreview(t, dtSeconds = 0) {
     kineticPreview.framesByDevice = next;
 }
 
-/** 
- * forces the next tickPreview() call to recompile from scratch, discarding
- * all current stateful field state, even if graphVersion/graphPath haven't
- * changed
-*/
-export function invalidatePreviewCompile() {
-    runner.invalidate();
+/** restarts the preview's own simulation state at the current playhead without touching live output */
+export function resetPreview() {
+    const tick = kinetic.transport.playheadTick;
+    runner.reset(tick);
+    kineticPreview.framesByDevice = new Map();
+    tickPreview(tick, 0);
 }

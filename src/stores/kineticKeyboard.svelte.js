@@ -36,6 +36,8 @@ function onKeyDown(e) {
     if (activeSurface === 'graph') {
         if (mod && key === 'g') { action('group'); return; }
         if ((e.key === 'Home' || e.key === '.') && !mod && !e.shiftKey) { action('resetView'); return; }
+        if (e.shiftKey && !mod && !e.altKey && e.code === 'Digit1') { action('frameAll'); return; }
+        if (e.shiftKey && !mod && !e.altKey && e.code === 'Digit2') { action('frameSelected'); return; }
         if (e.key === '0' && !mod && !e.shiftKey && !e.altKey) { action('toggleNode'); return; }
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
