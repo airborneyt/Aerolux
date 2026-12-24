@@ -443,7 +443,6 @@ impl SongMood {
     fn paint_bars(&self, look: &Look, out: &mut Frame) {
         let (w, h) = (out.width, out.height);
         let rows = h.max(1) as f32;
-        let tick = (look.t * 6.0).floor() as u32;
         let surge = (look.surge - 0.5) * 0.5;
 
         for y in 0..h {
