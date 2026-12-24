@@ -14,46 +14,80 @@ import { makeMessage, makeErrorMessage, validateMessage, MESSAGE_TYPES } from '.
 let unlistenFns = [];
 let messageHandlers = new Set();
 let statusHandlers = new Set();
+const pendingReplies = new Map();
 
 let connected = false;
+
+function notifyStatus(status) {
+    for (const fn of statusHandlers) {
+        try { fn(status); } catch (error) { console.error(error); }
+    }
+}
 
 // this starts the local bridge listener on the rust-end and wires up
 // any event listeners
 export async function startBridge() {
     if (unlistenFns.length) return;
+    try {
+        unlistenFns.push(await listen('bridge:connected', () => {
+            if (!connected) {
+                connected = true;
+                notifyStatus({ connected: true });
+            }
+        }));
 
-    unlistenFns.push(await listen('bridge:connected', () => {
-        connected = true;
-        for (const fn of statusHandlers) fn({ connected: true });
-    }));
+        unlistenFns.push(await listen('bridge:disconnected', (e) => {
+            connected = false;
+            rejectPendingReplies(new Error(e.payload?.reason ?? 'AeroFlux: bridge disconnected.'));
+            notifyStatus({ connected: false, reason: e.payload?.reason ?? null });
+        }));
 
-    unlistenFns.push(await listen('bridge:disconnected', (e) => {
+        unlistenFns.push(await listen('bridge:message', (e) => {
+            let raw;
+            try { raw = JSON.parse(e.payload.json); } catch { return; }
+            const result = validateMessage(raw);
+            if (!result.ok) {
+                send(makeErrorMessage(raw?.id ?? null, result.reason)).catch(() => {});
+                return;
+            }
+            const replyTo = result.message.payload?.inReplyToId ?? result.message.payload?.requestId;
+            if (replyTo && pendingReplies.has(replyTo)) {
+                const pending = pendingReplies.get(replyTo);
+                const isError = result.message.type === MESSAGE_TYPES.ERROR;
+                if (isError || !pending.expectedTypes || pending.expectedTypes.has(result.message.type)) {
+                    pendingReplies.delete(replyTo);
+                    clearTimeout(pending.timer);
+                    if (isError) pending.reject(new Error(result.message.payload.reason ?? 'Bridge error'));
+                    else pending.resolve(result.message);
+                }
+            }
+            for (const fn of messageHandlers) { try { fn(result.message); } catch (error) { console.error(error); } }
+        }));
+
+        const alreadyConnected = await invoke('bridge_start');
+        if (alreadyConnected && !connected) {
+            // The Rust listener auto-starts with the app, so the device may
+            // already be connected and its initial hello may have been emitted
+            // before these listeners were attached. Re-handshake to sync state.
+            connected = true;
+            notifyStatus({ connected: true });
+            send(makeMessage(MESSAGE_TYPES.CONNECTION_HELLO, {
+                peer: 'aerolux',
+                protocolVersion: 1,
+            })).catch(() => {});
+        }
+    } catch (error) {
+        for (const unlisten of unlistenFns) unlisten();
+        unlistenFns = [];
         connected = false;
-        for (const fn of statusHandlers) fn({ connected: false, reason: e.payload?.reason ?? null });
-    }));
-
-    unlistenFns.push(await listen('bridge:message', (e) => {
-        let raw;
-        try {
-            raw = JSON.parse(e.payload.json);
-        } catch {
-            return; // if there is malfomed json then drop
-        }
-        const result = validateMessage(raw);
-        if (!result.ok) {
-            // tell the m4l end what was wrong with what it sent (debug)
-            send(makeErrorMessage(raw?.id ?? null, result.reason)).catch(() => {});
-            return;
-        }
-        for (const fn of messageHandlers) fn(result.message);
-    }));
-
-    await invoke('bridge_start');
-    console.log('bridge started')
+        rejectPendingReplies(error);
+        throw error;
+    }
 }
 
 export async function stopBridge() {
     await invoke('bridge_stop').catch(() => {});
+    rejectPendingReplies(new Error('AeroFlux: bridge stopped.'));
     for (const fn of unlistenFns) fn();
     unlistenFns = [];
     connected = false;
@@ -66,6 +100,8 @@ export function isConnected() {
 // this sends an already-built message portal
 export async function send(message) {
     if (!unlistenFns.length) throw new Error('AeroFlux: not started.');
+    const result = validateMessage(message);
+    if (!result.ok) throw new Error(`AeroFlux: refusing invalid outbound message: ${result.reason}`);
     await invoke('bridge_send', { json: JSON.stringify(message) });
 }
 
@@ -90,20 +126,30 @@ export function onStatusChange(fn) {
 // m4l end echoing it back like clip.created replying to clip.create)
 // not every message has a reply; callers that dont need one should
 // just use send()/sendType() directly
-export function waitForReply(requestId, { timeoutMs = 5000 } = {}) {
+export function waitForReply(requestId, { timeoutMs = 15000, expectedTypes = null } = {}) {
+    if (pendingReplies.has(requestId)) return Promise.reject(new Error(`AeroFlux: request "${requestId}" is already awaiting a reply.`));
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
-            unsubscribe();
+            pendingReplies.delete(requestId);
             reject(new Error('AeroFlux: reply timed out.'));
         }, timeoutMs);
-
-        const unsubscribe = onMessage((msg) => {
-            if (msg.payload?.inReplyToId === requestId || msg.payload?.requestId === requestId) {
-                clearTimeout(timer);
-                unsubscribe();
-                if (msg.type === MESSAGE_TYPES.ERROR) reject(new Error(msg.payload.reason ?? 'Bridge error'));
-                else resolve(msg);
-            }
-        });
+        pendingReplies.set(requestId, { resolve, reject, timer, expectedTypes: expectedTypes ? new Set(expectedTypes) : null });
     });
+}
+
+export function cancelReply(requestId, error = new Error('AeroFlux: request could not be sent.')) {
+    const pending = pendingReplies.get(requestId);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    pendingReplies.delete(requestId);
+    pending.reject(error);
+    return true;
+}
+
+function rejectPendingReplies(error) {
+    for (const [requestId, pending] of pendingReplies) {
+        clearTimeout(pending.timer);
+        pending.reject(error);
+        pendingReplies.delete(requestId);
+    }
 }

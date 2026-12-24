@@ -1,0 +1,10 @@
+{
+  "name": "aerolux-bridge-net",
+  "version": "1.0.0",
+  "private": true,
+  "description": "node.script half of the AeroFlux M4L device.",
+  "main": "bridge-net.js",
+  "dependencies": {
+    "ws": "^8.21.3"
+  }
+}

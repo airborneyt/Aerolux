@@ -21,8 +21,8 @@ export function beginPreview(effectId, absoluteBeat, effectStartBeat) {
 @param {number} absoluteBeat
 @returns {{effectId:string, localBeat:number}|null}
 */
-export function onPreviewPosition(absoluteBeat) {
-    if (!active) return null;
+export function onPreviewPosition(absoluteBeat, effectId = null) {
+    if (!active || (effectId && effectId !== active.effectId)) return null;
     const localBeat = Math.max(0, absoluteBeat - active.effectStartBeat);
     return { effectId: active.effectId, localBeat };
 }

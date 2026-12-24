@@ -9,6 +9,10 @@ export const MESSAGE_TYPES = Object.freeze({
     CONNECTION_PING:  'connection.ping',
     CONNECTION_PONG:  'connection.pong',
 
+    BRIDGE_CONNECTED:    'bridge.connected',
+    BRIDGE_DISCONNECTED: 'bridge.disconnected',
+    BRIDGE_ERROR:        'bridge.error',
+
     TRANSPORT_STATE:    'transport.state',
     TRANSPORT_POSITION: 'transport.position',
     TRANSPORT_SET:      'transport.set',
@@ -24,6 +28,8 @@ export const MESSAGE_TYPES = Object.freeze({
     CLIP_UNLINK:  'clip.unlink',
     CLIP_UNLINKED:'clip.unlinked',
     CLIP_IMPORT:  'clip.import',
+    CLIP_CHANGED: 'clip.changed',
+    CLIP_MISSING: 'clip.missing',
 
     PREVIEW_BEGIN:    'preview.begin',
     PREVIEW_POSITION: 'preview.position',
@@ -36,6 +42,14 @@ export const MESSAGE_TYPES = Object.freeze({
 });
 
 const VALID_TYPES = new Set(Object.values(MESSAGE_TYPES));
+
+// Local-only types never travel over the WebSocket. They are emitted by the
+// Max/node halves for UI messaging only, matching m4l/bridge-protocol.js.
+const LOCAL_ONLY_TYPES = new Set([
+    MESSAGE_TYPES.BRIDGE_CONNECTED,
+    MESSAGE_TYPES.BRIDGE_DISCONNECTED,
+    MESSAGE_TYPES.BRIDGE_ERROR,
+]);
 
 function makeId() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
@@ -87,10 +101,10 @@ export function validateMessage(raw) {
     if (typeof raw.id !== 'string' || !raw.id) {
         return { ok: false, reason: 'Missing message id.' };
     }
-    if (!VALID_TYPES.has(raw.type)) {
-        return { ok: false, reason: `Unknown message type "${raw.type}".` };
+    if (!VALID_TYPES.has(raw.type) || LOCAL_ONLY_TYPES.has(raw.type)) {
+        return { ok: false, reason: `Unknown or non-wire message type "${raw.type}".` };
     }
-    if (raw.payload !== undefined && typeof raw.payload !== 'object') {
+    if (raw.payload !== undefined && (!raw.payload || typeof raw.payload !== 'object' || Array.isArray(raw.payload))) {
         return { ok: false, reason: 'payload must be an object.' };
     }
     return { ok: true, message: raw };
