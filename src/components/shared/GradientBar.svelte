@@ -1,21 +1,50 @@
 <script>
-import { toHex } from '../../lib/aerolux/velocity/palette.js';
-let { gradResult, palette, height = '28px' } = $props();
+  let { segments = [], stops = [], barHeight = 46 } = $props();
 </script>
 
-<div class="grad-bar" style="height:{height}">
-    {#each gradResult as { velocity }}
-        {@const c = palette[velocity] ?? palette[0]}
-        <div style="background:{toHex(c.r, c.g, c.b)}"></div>
+<div class="gb-wrap">
+  <div class="gb-bar" style="height:{barHeight}px">
+    {#each segments as col}
+      <div style="background:{col}"></div>
     {/each}
+  </div>
+  <div class="gb-stops">
+    {#each stops as stop}
+      <div class="gb-stop" style="left:{stop.pos * 100}%; --sc:{stop.hex}"></div>
+    {/each}
+  </div>
 </div>
 
 <style>
-.grad-bar {
-    display: flex;
+  .gb-wrap {
+    position: relative;
     width: 100%;
-    border-radius: 4px;
+  }
+  .gb-bar {
+    width: 100%;
+    display: flex;
+    border-radius: var(--radius-sm);
     overflow: hidden;
-}
-.grad-bar > div { flex: 1; }
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), var(--shadow-card);
+  }
+  .gb-bar > div { flex: 1; }
+  .gb-stops {
+    position: absolute;
+    top: -5px;
+    left: 0;
+    right: 0;
+    height: 10px;
+    pointer-events: none;
+  }
+  .gb-stop {
+    position: absolute;
+    top: 0;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--sc);
+    border: 1.5px solid rgba(255, 255, 255, 0.55);
+    transform: translateX(-50%) rotate(45deg);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  }
 </style>
