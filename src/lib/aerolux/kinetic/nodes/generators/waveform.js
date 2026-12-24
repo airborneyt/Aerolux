@@ -1,6 +1,4 @@
 // src/lib/aerolux/kinetic/nodes/generators/waveform.js
-// a sine/triangle/square wave sweeps across the canvas as a brightness modulation.
-
 // differs from sweep but might be reworked to actually display a waveform rather than sending it as a brightness modulatior.
 
 import { resolveColourOrGradient, resolveCycleMode, resolveCycleOpts } from "../../sharedHelpers";
@@ -29,9 +27,12 @@ export function createWaveformField(params, context, inputField, inputFieldB, re
         kind: 'stateless',
         sample(x, y, t) {
             const pos = x * dirX + y * dirY;
-            const offset = integrateParam
+            let offset = integrateParam
                 ? integrateParam('speed', t)
                 : (params.speed ?? 0.05) * t;
+            if (params.infinite === false && Math.abs(offset * frequency) >= Math.max(1, Math.round(params.repetitions ?? 3))) {
+                return null;
+            }
             let phase = ((pos - offset) * frequency) % 1;
             if (phase < 0) phase += 1;
             const wave = waveShape(waveType, phase);

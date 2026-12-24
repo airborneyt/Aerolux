@@ -25,9 +25,12 @@ export function createSpiralField(params, context, inputField, inputFieldB, reso
             const r = Math.hypot(dx, dy);
             const theta = Math.atan2(dy, dx);
 
-            const cumulativeDegrees = integrateParam
+            let cumulativeDegrees = integrateParam
                 ? integrateParam('angularSpeed', t)
                 : (params.angularSpeed ?? 30) * t;
+            if (params.infinite === false && Math.abs(cumulativeDegrees) >= 360 * Math.max(1, Math.round(params.repetitions ?? 3))) {
+                return null;
+            }
             const armAngle = dir * (cumulativeDegrees * Math.PI / 180) - r * tightness;
 
             // angular distance between theta and armAngle, wrapped to [-pi, pi].

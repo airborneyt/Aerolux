@@ -40,9 +40,20 @@ export function createRainfallField(params, context) {
             const cycleLength = Math.max(dropLength / clampedDensity, dropLength);
             const tSec = t / kinetic.transport.timeDiv;
             const along = x * dirX + y * dirY;
-
-            const position = along - fallSpeed * tSec + phase * baseLoop;
-            const wrapped = ((position % cycleLength) + cycleLength) % cycleLength;
+            const travel = fallSpeed * tSec;
+            let wrapped;
+            if (params.infinite === false) {
+                const count = Math.max(1, Math.round(params.repetitions ?? 3));
+                const initial = (((along + phase * baseLoop) % cycleLength) + cycleLength) % cycleLength;
+                const drainStart = (count - 1) * cycleLength;
+                wrapped = travel < drainStart
+                    ? (((initial - travel) % cycleLength) + cycleLength) % cycleLength
+                    : initial - (travel - drainStart);
+                if (wrapped < 0 || wrapped > dropLength) return null;
+            } else {
+                const position = along - travel + phase * baseLoop;
+                wrapped = ((position % cycleLength) + cycleLength) % cycleLength;
+            }
             return wrapped <= dropLength ? 1 : null;
         },
     };

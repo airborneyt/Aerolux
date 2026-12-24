@@ -39,8 +39,7 @@ export function createLogicField(params, context, inputField, inputFieldB, resol
             break;
 
           case 'not':
-            // apply NOT to the primary input field (a). if b is present, ignore it for 'not' logic unless specified otherwise.
-            // standard boolean NOT: true -> false, false -> true.
+            // apply NOT to the primary input field (a). if b is present, ignore it for 'not' logic unless specified otherwise. standard boolean NOT: true -> false, false -> true
             rRes = toBoolean(r1) ? 0 : 63;
             gRes = toBoolean(g1) ? 0 : 63;
             bRes = toBoolean(b1) ? 0 : 63;

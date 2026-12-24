@@ -13,15 +13,15 @@ export function createSweepField(params, context, inputField, inputFieldB, resol
     const rad  = angleDegrees * Math.PI / 180;
     const dirX = Math.cos(rad), dirY = Math.sin(rad);
 
-    // Hard on/off shape -- brightness is always 1 while inside the band,
-    // null outside it. See ripple.js for the continuous-brightness case
-    // this same contract also covers with zero extra code here.
     const shapeField = {
         kind: 'stateless',
         sample(x, y, t) {
             const bandWidth = resolveParam ? resolveParam('bandWidth', t) : (params.bandWidth ?? 1);
             const pos    = x * dirX + y * dirY;
-            const offset = integrateParam ? integrateParam('speed', t) : (params.speed ?? 0.05) * t;
+            let offset = integrateParam ? integrateParam('speed', t) : (params.speed ?? 0.05) * t;
+            if (params.infinite === false && Math.abs(offset) >= per * Math.max(1, Math.round(params.repetitions ?? 3))) {
+                return null;
+            }
             let local = (pos - offset) % per;
             if (local < 0) local += per;
             return local < bandWidth ? 1 : null;

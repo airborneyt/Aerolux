@@ -1,7 +1,5 @@
 // src/lib/aerolux/kinetic/nodes/generators/splinePattern.js
-// spline pattern validator + defaults, same posture as notePattern.js:
-// fatal shape problems reject the whole thing; per-point problems drop
-// just that point rather than the whole curve.
+// spline pattern validator
 
 export const SPLINE_PATTERN_VERSION = 1;
 
@@ -37,7 +35,6 @@ const isNum = v => typeof v === 'number' && Number.isFinite(v);
 const CURVE_TYPES = ['linear', 'catmullRom', 'cardinal', 'bezier', 'bspline'];
 const HANDLE_MODES = ['mirrored', 'broken'];
 
-/** @returns {string|null} reason, or null when valid */
 function validatePoint(p) {
     if (!p || typeof p !== 'object') return 'point is not an object';
     if (typeof p.id !== 'string' || !p.id) return 'missing point id';
@@ -54,8 +51,6 @@ function validatePoint(p) {
 }
 
 /**
-    validates a whole spline. never throws.
-
 @param {*} s
 @returns {{ok:boolean, errors:Array<{pointId?:string,reason:string}>, spline:object|null}}
 */
@@ -78,7 +73,7 @@ export function validateSpline(s) {
     }
 
     if (accepted.length < 2) {
-        // fatal: a spline with fewer than 2 usable points can't be curved at all.
+        // fatal: a spline with fewer than 2 usable points can't be curved at all
         return { ok: false, errors: [...errors, { reason: 'fewer than 2 valid points' }], spline: null };
     }
 

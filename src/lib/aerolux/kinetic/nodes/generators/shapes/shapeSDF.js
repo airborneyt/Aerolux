@@ -67,12 +67,6 @@ export function insideTriangle(lx, ly, size, variant, apexWidthRatio = 1) {
     return insidePolygon(lx, ly - size * 0.11, size * 0.577, 3);
 }
 
-/**
-    stars alternate between outer radius (points) and inner radius (valleys)
-    every half-segment
-
-@param {number} innerRadiusRatio  0-1, how deep the valleys cut in (lower = pointier)
-*/
 export function insideStar(lx, ly, outerRadius, points, innerRadiusRatio = 0.5) {
     const dist = Math.hypot(lx, ly);
     if (dist > outerRadius) return false;
@@ -99,28 +93,19 @@ export function insideXShape(lx, ly, armLength, armWidth) {
     return insidePlus(rx, ry, armLength, armWidth);
 }
 
-/**
-    allows the user to control the thickness of the line and give
-    the space a 'donut' effect
-
-@param {boolean} insideOuter
-@param {boolean} insideInner
-@param {boolean} filled
-@param {boolean} donut
-*/
 export function applyFillMode(insideOuter, insideInner, filled, donut) {
     if (donut) return insideOuter && !insideInner;
     return filled ? insideOuter : (insideOuter && !insideInner);
 }
 
 export const shapeSharedParams = {
-    originX: { type: 'float', label: 'Origin X', default: 4.5, min: -20, max: 20, decimals: 2 },
-    originY: { type: 'float', label: 'Origin Y', default: 4.5, min: -20, max: 20, decimals: 2 },
-    rotation: { type: 'knob', label: 'Rotation', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
-    filled: { type: 'toggle', label: 'Filled', default: true, hint: 'Off = thin outline only. Ignored when Donut is on.' },
-    donut: { type: 'toggle', label: 'Donut', default: false, hint: 'Shows only a ring/border of the shape, at the width set below.' },
-    borderThickness: { type: 'float', label: 'Border thickness', default: 0.6, min: 0.05, max: 10, decimals: 2, hint: 'Only used when Donut is on.' },
-    colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+    originX: { type: 'float', labelKey: 'kinetic.sharedParam.shape.originX.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+    originY: { type: 'float', labelKey: 'kinetic.sharedParam.shape.originY.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+    rotation: { type: 'knob', labelKey: 'kinetic.sharedParam.shape.rotation.label', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
+    filled: { type: 'toggle', labelKey: 'kinetic.sharedParam.shape.filled.label', default: true, hintKey: 'kinetic.sharedParam.shape.filled.hint' },
+    donut: { type: 'toggle', labelKey: 'kinetic.sharedParam.shape.donut.label', default: false, hintKey: 'kinetic.sharedParam.shape.donut.hint' },
+    borderThickness: { type: 'float', labelKey: 'kinetic.sharedParam.shape.borderThickness.label', default: 0.6, min: 0.05, max: 10, decimals: 2, hintKey: 'kinetic.sharedParam.shape.borderThickness.hint' },
+    colour: { type: 'colourOrGradient', labelKey: 'kinetic.sharedParam.shape.colour.label', default: { mode: 'palette', index: 1 } },
 };
 
 export const OUTLINE_STROKE_WIDTH = 0.3; // fixed thin border used for filled:false, donut:false

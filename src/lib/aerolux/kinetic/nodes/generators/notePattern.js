@@ -12,7 +12,6 @@ export function cellKey(x, y) { return `${x},${y}`; }
 const isInt = v => typeof v === 'number' && Number.isInteger(v);
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
 
-/** @returns {string|null} reason, or null when valid */
 export function validateColour(c) {
     if (!c || typeof c !== 'object') return 'colour is not an object';
     if (c.mode === 'palette') {
@@ -50,22 +49,11 @@ export function notesOverlap(a, b) {
     return a.startTick < b.startTick + b.durationTicks && b.startTick < a.startTick + a.durationTicks;
 }
 
-/**
-    editor helper: would `candidate` collide with any other note in its lane?
-    `ignoreId` excludes the note being moved/resized.
-*/
 export function wouldOverlap(notes, candidate, ignoreId = null) {
     return notes.some(n => n.id !== ignoreId && n.x === candidate.x && n.y === candidate.y && notesOverlap(n, candidate));
 }
 
-/**
-    validates a whole pattern. never throws.
-    fatal problems (bad version/length/loop/notes container) => ok:false, pattern:null.
-    per-note problems reject just that note; `pattern` holds only accepted notes
-    (earlier note wins an overlap). ok is true only when nothing was rejected.
-
-@returns {{ok:boolean, errors:Array<{noteId?:string,key?:string,reason:string}>, pattern:object|null}}
-*/
+/* validates a whole pattern. never throws. fatal problems (bad version/length/loop/notes container) => ok:false */
 export function validatePattern(p) {
     const errors = [];
     if (!p || typeof p !== 'object') return { ok: false, errors: [{ reason: 'pattern is not an object' }], pattern: null };

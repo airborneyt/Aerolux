@@ -35,10 +35,7 @@ export function createAttractorField(params, context, inputField) {
             const t = ctx?.currentTick ?? 0;
             for (let s = 0; s < steps; s++) {
                 buffer.decayStep();
-                // Input participates directly: wherever it's lit, respawn
-                // the next particle in the pool there, round-robin, so a
-                // continuously-lit input keeps refeeding the same fixed
-                // pool instead of growing it unboundedly.
+                // lit input respawns next pool particle there (round-robin); pool never grows
                 if (inputField) {
                     for (let gy = 0; gy < size; gy++) {
                         for (let gx = 0; gx < size; gx++) {

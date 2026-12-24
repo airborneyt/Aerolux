@@ -30,10 +30,25 @@ export function createFlowerField(params, context) {
         kind: 'stateless',
         sample(x, y, t) {
             const tSec = t / kinetic.transport.timeDiv;
+            if (params.infinite === false) {
+                const count = Math.max(1, Math.round(params.repetitions ?? 3));
+                const cycles = bloomMode === 'cyclic' ? tSec / period : Math.abs(rotationSpeedDeg * tSec / 360);
+                if (cycles >= count) return null;
+            }
 
-            const currentRadius = bloomMode === 'cyclic'
-                ? growthSpeed * (tSec % period)
-                : Math.min(maxRadius, growthSpeed * tSec);
+            let currentRadius;
+            if (bloomMode === 'cyclic' && params.infinite === false) {
+                const count = Math.max(1, Math.round(params.repetitions ?? 3));
+                const finalBloomStart = (count - 1) * period;
+                currentRadius = tSec >= finalBloomStart
+                    ? Math.min(maxRadius, growthSpeed * (tSec - finalBloomStart))
+                    : growthSpeed * (tSec % period);
+                if (tSec >= finalBloomStart + period) currentRadius = maxRadius;
+            } else {
+                currentRadius = bloomMode === 'cyclic'
+                    ? growthSpeed * (tSec % period)
+                    : Math.min(maxRadius, growthSpeed * tSec);
+            }
             if (currentRadius <= 0) return null;
 
             const dx = x - originX, dy = y - originY;

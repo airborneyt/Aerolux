@@ -1,14 +1,5 @@
-// src/lib/aerolux/kinetic/nodes/temporal/timeRemap.js
-// time remap, otherwise known as "pinch"
-// a speed-curve node that warps time itself before it reaches the upstream field.
-// motion speeds up and slows down within each repeating window instead of moving at a constant rate.
-
-// operates over a repeating window of `period` ticks: 
-// within each window, normalised progress p in [0,1) is warped through a curve, then mapped back into absolute ticks.
-
-// "Pinch" specifically: a smooth, symmetric, monotonic warp `p' = p + amount * sin(2*pi*p) * 0.15`. 
-// positive amount bunches time up at the start and end of each window and rushes through the middle.
-// negative amount lingers in the middle and rushes the edges.
+//// src/lib/aerolux/kinetic/nodes/temporal/timeRemap.js
+// "pinch": speed-curve warping time before upstream field; speed varies per repeating window
 
 import { timeMapField, nullField } from "../../field";
 

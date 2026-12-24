@@ -23,9 +23,12 @@ export function createNoiseField(params, context, inputField, inputFieldB, resol
         kind: 'stateless',
         sample(x, y, t) {
             const cellPhase = hashToUnit(Math.round(x), Math.round(y), seed) * phaseRange;
-            const cyclesElapsed = integrateParam
+            let cyclesElapsed = integrateParam
                 ? integrateParam('speed', t)
                 : (params.speed ?? 0.01) * t;
+            if (params.infinite === false && Math.abs(cyclesElapsed) >= Math.max(1, Math.round(params.repetitions ?? 3))) {
+                return null;
+            }
             const wave = (Math.sin(2 * Math.PI * (cyclesElapsed + cellPhase)) + 1) / 2; // 0..1
             const brightness = minBrightness + (1 - minBrightness) * wave;
             return brightness > 0 ? brightness : null;

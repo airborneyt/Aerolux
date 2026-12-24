@@ -21,7 +21,11 @@ export function createRippleField(params, context, inputField, inputFieldB, reso
         kind: 'stateless',
         sample(x, y, t) {
             const dist = Math.hypot(x - originX, y - originY);
-            const kMax = Math.floor(t / interval);
+            const requestedLaunch = Math.floor(t / interval);
+            const lastLaunch = params.infinite === false
+                ? Math.min(requestedLaunch, Math.max(0, Math.round(params.repetitions ?? 3) - 1))
+                : requestedLaunch;
+            const kMax = lastLaunch;
 
             let bestBrightness = 0;
             for (let i = 0; i < rippleCount; i++) {

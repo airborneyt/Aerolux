@@ -1,11 +1,5 @@
-// src/lib/aerolux/kinetic/nodes/simulation/gameOfLife.js
+// src/lib/aerolux/kinetic/nodes/simulations/gameOfLife.js
 // Conway's Game of Life
-//
-// optional input; if wired, any currently-lit pixel on the upstream field
-// is force-spawned alive at the start of each generation step, before the
-// standard rules run. this lets an upstream generator (e.g. an imported
-// clip) "paint" new life into the board over time.  when it is unwired it 
-// creates a fully self-contained simulation from its own random seed.
 
 import { statefulField, colourCycleField } from '../../field.js';
 import { resolveColourOrGradient, resolveCycleMode, createStepAccumulator } from '../../sharedHelpers.js';

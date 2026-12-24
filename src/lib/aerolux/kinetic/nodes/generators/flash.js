@@ -22,6 +22,14 @@ export function createFlashField(params, context) {
             if (stagger === 'row') localT -= Math.round(y) * staggerAmount;
             else if (stagger === 'column') localT -= Math.round(x) * staggerAmount;
             if (localT < 0) return null;
+            if (params.infinite === false) {
+                const count = Math.max(1, Math.round(params.repetitions ?? 3));
+                const finalPulse = (count - 1) * interval;
+                if (localT >= finalPulse) {
+                    const lastDecay = Math.max(0, 1 - (localT - finalPulse) / decaySpan);
+                    return lastDecay > 0 ? lastDecay : null;
+                }
+            }
 
             const phase = ((localT % interval) + interval) % interval;
             const decay = Math.max(0, 1 - phase / decaySpan);

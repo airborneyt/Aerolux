@@ -1,31 +1,14 @@
 // src/lib/aerolux/kinetic/nodes/generators/spline.js
-// ============================================================================
-// KINETIC ENGINE: SPLINE GENERATOR
-//
-// authored purely in canvas space (§2.1 of the node-authoring guide) --
-// devices are never involved in this file. multi-device correctness comes
-// entirely for free from sampleDevice.js's existing localToCanvas placement,
-// the same way every other generator (Sweep, Circle, Ripple...) gets it.
-//
-// perf: the resampled polyline is built once per "geometry epoch" (control
-// points/handles/curveType/resolution/closed unchanged), over ONLY the
-// spline's own bounding box expanded by half its max width + feather --
-// never the whole canvas, and with zero coupling to context.devices or
-// Stage layout (device position/rotation only change what canvas
-// coordinates get queried later, never what this file computes). if a
-// geometry-affecting param (currently just `tension`) is animated, sample()
-// cheaply detects the value changed since the last build and rebuilds --
-// still bbox-bounded, so this stays cheap regardless of animation.
-// ============================================================================
+// canvas-space spline field generator
 
 import { nullField } from '../../field.js';
 import { resolvePaletteColour, clamp63, resolveColourOrGradient } from '../../sharedHelpers.js';
 import { validateSpline } from './splinePattern.js';
 
-// ── curve evaluation ────────────────────────────────────────────────
+// curve evaluation
 
 function catmullRomPoint(p0, p1, p2, p3, t, alphaTension = 0) {
-    // cardinal/catmull-rom hybrid: tension 0 == plain Catmull-Rom.
+    // cardinal/catmull-rom hybrid: tension 0 plain Catmull-Rom
     const s = (1 - alphaTension) * 0.5;
     const t2 = t * t, t3 = t2 * t;
     const x = s * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
@@ -53,19 +36,6 @@ function bsplinePoint(p0, p1, p2, p3, t) {
     };
 }
 
-/**
-    builds a dense polyline (with per-vertex arc-length, width, colourIndex)
-    from the spline's control points, sampled according to `curveType`.
-    boundless in principle but always called against a bbox-scoped
-    `resolution`, see buildGeometry below for how segment counts are chosen.
-
-@param {Array} points  validated SplinePoint[]
-@param {string} curveType
-@param {boolean} closed
-@param {number} tension  cardinal-mode only
-@param {number} samplesPerSegment
-@returns {Array<{x:number,y:number,dist:number,width:number,colourIndex:number|null}>}
-*/
 function resamplePolyline(points, curveType, closed, tension, samplesPerSegment) {
     const n = points.length;
     const segCount = closed ? n : n - 1;
@@ -112,21 +82,11 @@ function resamplePolyline(points, curveType, closed, tension, samplesPerSegment)
     return verts;
 }
 
-// the inline comment above flags a genuine bug risk in hand-derived curve
-// code (transposed args), so the real catmullRomPoint call is corrected here:
 function catmullSegment(pm1, p0, p1, p2, t, tension) {
     return catmullRomPoint(pm1, p0, p1, p2, t, tension);
 }
 
-/**
-    computes the spline's own canvas-space bounding box, expanded by half
-    the widest point's width plus feather -- NEVER the whole canvas, and
-    with zero dependency on devices/Stage layout (see module header).
-
-@param {Array} points
-@param {number} feather
-@returns {{minX:number,minY:number,maxX:number,maxY:number}}
-*/
+/* spline's own bbox expanded by half widest width + feather */
 function computeBBox(points, feather) {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     let maxWidth = 0;
@@ -148,16 +108,6 @@ function pointInBBox(x, y, bbox) {
     return x >= bbox.minX && x <= bbox.maxX && y >= bbox.minY && y <= bbox.maxY;
 }
 
-/**
-    builds (or rebuilds) the resampled geometry: polyline + bbox + arc-length
-    total. segment sample count derives from `resolution` (samples PER UNIT
-    of the bbox's own diagonal length), so a small tight curve stays cheap
-    regardless of where it sits or how far apart devices are on the Stage.
-
-@param {object} spline  validated
-@param {number} tension  current resolved tension value
-@returns {{bbox:object, polyline:Array, totalLength:number}}
-*/
 function buildGeometry(spline, tension) {
     const bbox = computeBBox(spline.points, spline.feather);
     const diag = Math.hypot(bbox.maxX - bbox.minX, bbox.maxY - bbox.minY) || 1;
@@ -169,8 +119,6 @@ function buildGeometry(spline, tension) {
     return { bbox, polyline, totalLength };
 }
 
-// distance from (x,y) to a polyline, plus the arc-length-interpolated width
-// and colourIndex at the closest point. returns null if no polyline.
 function nearestOnPolyline(polyline, x, y) {
     if (polyline.length < 2) return null;
     let bestDist = Infinity, bestWidth = 1, bestColourIndex = null, bestPointIndex = null, bestArc = 0;
@@ -198,7 +146,7 @@ function applyBrightness(rgb, v) {
     return [clamp63(rgb[0] * v), clamp63(rgb[1] * v), clamp63(rgb[2] * v)];
 }
 
-// ── the field ────────────────────────────────────────────────────────
+// the field
 
 export function createSplineField(params, context, inputField, inputFieldB, resolveParam, integrateParam) {
     const { spline: rawSpline } = params;
@@ -217,8 +165,7 @@ export function createSplineField(params, context, inputField, inputFieldB, reso
         tension: staticTension = 0,
     } = params;
 
-    // geometry cache: rebuilt only when a geometry-affecting resolved value
-    // actually changes (currently just tension), never unconditionally.
+    // geometry cache: rebuilt only when a geometry-affecting resolved value actually changes (currently just tension)
     let cache = null;
     let cachedTension = null;
 
