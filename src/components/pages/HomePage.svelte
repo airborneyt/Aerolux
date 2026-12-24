@@ -1,3 +1,4 @@
+<!-- src/components/pages/HomePage.svelte -->
 <script>
   import { onMount } from 'svelte';
   import { setDiscordContext } from '../../lib/aerolux/discord';
