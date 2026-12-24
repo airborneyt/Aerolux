@@ -1,7 +1,7 @@
 // src/lib/aerolux/sound.js
 // sound module for aerolux
 // manages ui interaction-based sound effects
-// todo: major overhaul, migrate to rust?
+// currently defunct (superseded by {audio})
 
 const SOUND_FILES = {
   startup:            '/sounds/aerolux.wav',
@@ -52,7 +52,6 @@ export function playSound(name) {
   } catch (e) { console.warn('SoundSystem play error:', e); }
 }
 
-// call once at app startup. preloads all sounds on the user's first click
 export async function initSound() {
     await preload();
 }

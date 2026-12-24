@@ -27,22 +27,16 @@ import { undoKinetic, redoKinetic } from '../../stores/kinetic.svelte';
 import { undo, redo } from '../../stores/velocityActions.svelte';
 import { updater, checkForUpdate, installUpdate, newUpdate, askToUpdate, resolveNewUpdate } from '../../stores/updater.svelte.js';
 import { showToast } from './toast';
+import { t, onLocaleChange } from '../../stores/locale.svelte.js';
 
-// unsaved changes modal state ––––––––––––––––––––––––––––––––––––––
-// this is a single shared piece of state that any component can read
-// to render the confimation model.
 
 export const unsavedPrompt = $state({
     open: false,
-    pending: null, // 'new' | 'open' | 'exit' | null
+    pending: null,
 });
 
 let resolvePrompt = null;
 
-/**  
-    this shows the unsaved changes modal and resolves once the user
-    picks one of the functions available
-*/
 function askToSave(trigger) {
     return new Promise(resolve => {
         unsavedPrompt.pending = trigger;
@@ -51,9 +45,6 @@ function askToSave(trigger) {
     });
 }
 
-/**
-    this is called by the modal's three buttons
-*/
 export function resolveUnsavedPrompt(choice) {
     unsavedPrompt.open    = false;
     unsavedPrompt.pending = null;
@@ -61,11 +52,6 @@ export function resolveUnsavedPrompt(choice) {
     resolvePrompt = null;
 }
 
-/**
-    this checks whether a project is dirty or not before any action that 
-    would discard the current project (new project, opening another, 
-    quitting).
-*/
 async function guardUnsavedChanges(trigger) {
     if (!projects.isDirty) return 'discard';
 
@@ -96,7 +82,6 @@ export async function openNewProjectPicker() {
     return true;
 }
 
-// global undo/redo –––––––––––––––––––––––––––––––––––––––––––––––––
 
 function chooseUndo() {
     if (router.page === 'velocity') {
@@ -114,7 +99,6 @@ function chooseRedo() {
     }
 }
 
-// sidebar toggle –––––––––––––––––––––––––––––––––––––––––––––––––––
 
 export const sidebar = $state({
     sidebarVisible: true
@@ -132,9 +116,9 @@ export function hideSidebar() {
     sidebar.sidebarVisible = false;
 }
 
-// menu handler –––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 let appMenu = null;
+let menuLocaleHooked = false;
 
 let menuItems = {
     save: saveProject,
@@ -144,10 +128,8 @@ let menuItems = {
     export: null,
 };
 
-// This is the editor that currently owns keyboard/menu operations.
 let activeEditor = null;
 
-// These should be replaced with your real editor operations.
 let commands = {
     newProject,
     openProject,
@@ -164,6 +146,8 @@ let commands = {
     openHome: () => navigate('home'),
     openVelocity: () => navigate('velocity'),
     openKinetic: () => navigate('kinetic'),
+    openAmbience: () => navigate('ambience'),
+    openDocs: () => navigate('docs'),
     openSettings: () => navigate('settings'),
 };
 
@@ -176,25 +160,37 @@ async function createAeroluxMenu() {
             }),
             { item: 'Separator' },
             await MenuItem.new({
-                id: 'home', text: 'Home', accelerator: 'CmdOrCtrl+1',
+                id: 'home', text: t('nav.home'), accelerator: 'CmdOrCtrl+1',
                 action: () => {
                     commands.openHome?.();
                 },
             }),
             await MenuItem.new({
-                id: 'velocity', text: 'Velocity', accelerator: 'CmdOrCtrl+2',
+                id: 'velocity', text: t('nav.velocity'), accelerator: 'CmdOrCtrl+2',
                 action: () => {
                     commands.openVelocity?.();
                 },
             }),
             await MenuItem.new({
-                id: 'kinetic', text: 'Kinetic', accelerator: 'CmdOrCtrl+3',
+                id: 'kinetic', text: t('nav.kinetic'), accelerator: 'CmdOrCtrl+3',
                 action: () => {
                     commands.openKinetic?.();
                 },
             }),
             await MenuItem.new({
-                id: 'preferences', text: 'Settings…', accelerator: 'CmdOrCtrl+,',
+                id: 'ambience', text: t('nav.ambience'), accelerator: 'CmdOrCtrl+4',
+                action: () => {
+                    commands.openAmbience?.();
+                },
+            }),
+            await MenuItem.new({
+                id: 'docs', text: t('nav.docs'), accelerator: 'CmdOrCtrl+5',
+                action: () => {
+                    commands.openDocs?.();
+                },
+            }),
+            await MenuItem.new({
+                id: 'preferences', text: t('menus.settings'), accelerator: 'CmdOrCtrl+,',
                 action: () => {
                     commands.openSettings?.();
                 },
@@ -215,7 +211,7 @@ async function createAeroluxMenu() {
             }),
             { item: 'Separator' },
             await MenuItem.new({
-                id: 'quit', text: 'Quit Aerolux', accelerator: 'CmdOrCtrl+Q',
+                id: 'quit', text: t('menus.quit'), accelerator: 'CmdOrCtrl+Q',
                 action: async () => {
                     const result = await guardUnsavedChanges('exit');
                     if (result === 'cancel') return;
@@ -230,29 +226,29 @@ async function createAeroluxMenu() {
 
 async function createFileMenu() {
     return await Submenu.new({
-        text: 'File',
+        text: t('menus.file'),
         items: [
             await MenuItem.new({
-                id: 'new-project', text: 'New Project', accelerator: 'CmdOrCtrl+N',
+                id: 'new-project', text: t('menus.newProject'), accelerator: 'CmdOrCtrl+N',
                 action: async () => {
                     await openNewProjectPicker();
                 }
             }),
             await MenuItem.new({
-                id: 'open-project', text: 'Open Project...', accelerator: 'CmdOrCtrl+O',
+                id: 'open-project', text: t('menus.openProject'), accelerator: 'CmdOrCtrl+O',
                 action: () => {
                     commands.openProject?.();
                 }
             }),
             { item: 'Separator' },
             await MenuItem.new({
-                id: 'save', text: 'Save Project...', accelerator: 'CmdOrCtrl+S',
+                id: 'save', text: t('menus.saveProject'), accelerator: 'CmdOrCtrl+S',
                 action: () => {
                     commands.save?.();
                 }
             }),
             await MenuItem.new({
-                id: 'save-as', text: 'Save Project As...', accelerator: 'CmdOrCtrl+Shift+S',
+                id: 'save-as', text: t('menus.saveProjectAs'), accelerator: 'CmdOrCtrl+Shift+S',
                 action: () => {
                     commands.saveAs?.();
                 }
@@ -261,7 +257,7 @@ async function createFileMenu() {
 
             await PredefinedMenuItem.new({
                 item: 'CloseWindow',
-                text: 'Close Window',
+                text: t('menus.closeWindow'),
             }),
         ],
     });
@@ -269,30 +265,11 @@ async function createFileMenu() {
 
 async function createEditMenu() {
     return await Submenu.new({
-        text: 'Edit',
+        text: t('menus.edit'),
 
         items: [
-            // await MenuItem.new({
-            //     id: 'undo',
-            //     text: 'Undo',
-            //     accelerator: 'CmdOrCtrl+Z',
-            //     enabled: false,
-            //     action: () => {
-            //         chooseUndo()
-            //     }
-            // }),
-            // await MenuItem.new({
-            //     id: 'redo',
-            //     text: 'Redo',
-            //     accelerator: 'CmdOrCtrl+Shift+Z',
-            //     enabled: false,
-            //     action: () =>
-            //         chooseRedo()
-            // }),
 
-            // { item: 'Separator' },
 
-            // ADD FUNCTIONALITY ^^
 
             await PredefinedMenuItem.new({ item: 'Cut' }),
             await PredefinedMenuItem.new({ item: 'Copy' }),
@@ -307,7 +284,7 @@ async function handleManualCheck() {
     checkingManually = true;
     const found = await checkForUpdate({ promptIfNew: false });
     checkingManually = false;
-    showToast(found ? `Update ${updater.version} available` : "You're up to date", found ? 'info' : 'success', 3000);
+    showToast(found ? t('menus.updateAvailable', { version: updater.version }) : t('menus.upToDate'), found ? 'info' : 'success', 3000);
 }
 
 export async function createAppMenu() {
@@ -319,11 +296,11 @@ export async function createAppMenu() {
     const fileMenu = await createFileMenu();
     const editMenu = await createEditMenu();
     const viewMenu = await Submenu.new({
-        text: 'View',
+        text: t('menus.view'),
         items: [
             await MenuItem.new({
                 id: 'toggle-sidebar',
-                text: 'Toggle Sidebar',
+                text: t('menus.toggleSidebar'),
                 accelerator: 'Alt+S',
                 action: () => {
                     toggleSidebar();
@@ -335,7 +312,7 @@ export async function createAppMenu() {
         ],
     });
     const windowMenu = await Submenu.new({
-        text: 'Window',
+        text: t('menus.window'),
         items: [
             await PredefinedMenuItem.new({
                 item: 'Minimize',
@@ -350,11 +327,11 @@ export async function createAppMenu() {
         ],
     });
     const helpMenu = await Submenu.new({
-        text: 'Help',
+        text: t('menus.help'),
         items: [
             await MenuItem.new({
                 id: 'documentation',
-                text: 'Aerolux Website',
+                text: t('menus.website'),
 
                 action: async () => {
                     await openUrl(
@@ -364,7 +341,7 @@ export async function createAppMenu() {
             }),
             await MenuItem.new({
                 id: 'discord',
-                text: 'Airborne\'s Discord',
+                text: t('menus.discord'),
 
                 action: async () => {
                     await openUrl(
@@ -374,7 +351,7 @@ export async function createAppMenu() {
             }),
             await MenuItem.new({
                 id: 'feedback',
-                text: 'secret menu (super top secret)',
+                text: t('menus.feedback'),
 
                 action: async () => {
                     showToast('🫪', 'info', 6000);
@@ -386,7 +363,7 @@ export async function createAppMenu() {
             { item: 'Separator' },
             await MenuItem.new({
                 id: 'check-updates',
-                text: 'Check for Updates…',
+                text: t('menus.checkUpdates'),
                 action: async () => {
                     handleManualCheck();
                 },
@@ -409,6 +386,18 @@ export async function createAppMenu() {
 
     await windowMenu.setAsWindowsMenuForNSApp();
     await helpMenu.setAsHelpMenuForNSApp();
+
+    if (!menuLocaleHooked) {
+        menuLocaleHooked = true;
+        onLocaleChange(async () => {
+            try {
+                appMenu = null;
+                await createAppMenu();
+            } catch (err) {
+                console.warn('Menu rebuild failed:', err);
+            }
+        });
+    }
 
     return appMenu;
 }

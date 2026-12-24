@@ -1,15 +1,4 @@
 // src/lib/aerolux/discord.js
-// centralised discord rich presence server
-//
-// this file:
-// - starts and stops the drpc connection
-// - follows settings.activity
-// - publishes and updates the current activity
-// - manages aerolux activity contexts
-// - cleans up aerolux
-// 
-// this is the only place in aerolux that imports
-// tauri-plugin-drpc directly
 
 import {
   start,
@@ -17,28 +6,19 @@ import {
   clearActivity,
   setActivity
 } from 'tauri-plugin-drpc';
-import { Activity, Assets, Timestamps } from 'tauri-plugin-drpc/activity.ts';
+import { Activity, Assets, Timestamps } from 'tauri-plugin-drpc/activity';
 
 import { settings, saveSetting } from '../../stores/settings.svelte.js';
 
-//config
 const CLIENT_ID = '1509091230972121098';
 
-// internal state
 
 let running = false;
 let currentContext = 'home';
 let currentActivity = null;
 const sessionStartedAt = Math.floor(Date.now() / 1000);
 
-// activity context & builder –––––––––––––––––––––––––––––––––––––––
 
-// these are the default activities for different pages in aerolux
-// individual contexts can be overriden with additional data using
-// setDiscordContext()
-// e.g. setDiscordContext('velocity', {
-//        details: 'Editing 16-step gradient'
-//      });
 
 export const DISCORD_CONTEXTS = {
   home: {
@@ -60,6 +40,16 @@ export const DISCORD_CONTEXTS = {
     details: 'Configuring Aerolux',
     state: 'Settings'
   },
+
+  ambience: {
+    details: 'Lost in the atmosphere',
+    state: 'Ambience'
+  },
+
+  docs: {
+    details: 'Reading the documentation',
+    state: 'Library'
+  }
 };
 
 function buildActivity(overrides = {}) {
@@ -78,7 +68,6 @@ function buildActivity(overrides = {}) {
   return activity;
 }
 
-// internal publish function
 async function publishActivity() {
   if (!running) {
     return;
@@ -95,7 +84,6 @@ async function publishActivity() {
   }
 }
 
-// init –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 export async function initialiseDiscordActivity(enabled) {
   if (!enabled) {
@@ -105,7 +93,6 @@ export async function initialiseDiscordActivity(enabled) {
   await enableDiscordActivity();
 }
 
-// enable
 export async function enableDiscordActivity() {
   if (running) {
     await publishActivity();
@@ -125,7 +112,6 @@ export async function enableDiscordActivity() {
   }
 }
 
-// disable
 export async function disableDiscordActivity() {
   if (!running) {
     return;
@@ -150,10 +136,6 @@ export async function disableDiscordActivity() {
   currentActivity = null;
 }
 
-// settings toggle ––––––––––––––––––––––––––––––––––––––––––––––––––
-// 1. update the reactive settings object
-// 2. persist the setting
-// 3. start/stop drpc accordingly
 
 export async function setDiscordActivityEnabled(enabled) {
   settings.activity.enabled = enabled;
@@ -175,17 +157,6 @@ export async function setDiscordActivityEnabled(enabled) {
   }
 }
 
-// context management –––––––––––––––––––––––––––––––––––––––––––––––
-// changes what aerolux is currently doing
-//
-// examples:
-//
-//   setDiscordContext('velocity');
-//
-//   setDiscordContext('kinetic', {
-//     details: 'Editing {$project.name}',
-//     state: '24 nodes'
-//   });
 
 export async function setDiscordContext(
   context,
@@ -204,15 +175,6 @@ export async function setDiscordContext(
   await publishActivity();
 }
 
-// activity update ––––––––––––––––––––––––––––––––––––––––––––––––––
-// use this when the context itself hasn't changed but some
-// activity information has
-//
-// example:
-//   updateDiscordActivity({
-//     details: 'Editing My Gradient',
-//     state: '16 steps'
-//   });
 
 export async function updateDiscordActivity(overrides = {}) {
   currentActivity = {
@@ -223,20 +185,16 @@ export async function updateDiscordActivity(overrides = {}) {
   await publishActivity();
 }
 
-// reset activity overrides
 export async function resetDiscordActivity() {
   currentActivity = null;
 
   await publishActivity();
 }
 
-// status (debug function)
-// use if another part in aerolux needs to know if drpc is active
 export function isDiscordActivityRunning() {
   return running;
 }
 
-// shutdown –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 export async function shutdownDiscordActivity() {
   if (!running) {

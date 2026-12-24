@@ -109,7 +109,8 @@ export function createAeroluxAPI(store, gradResult, history, emitter, utils, col
             },
             setSteps(value) {
                 pushUndo();
-                store.steps = value;
+                const n = Math.round(Number(value));
+                store.steps = Number.isFinite(n) ? Math.max(2, Math.min(32, n)) : store.steps;
             },
             setTint(value) {
                 pushUndo();

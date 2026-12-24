@@ -1,38 +1,25 @@
-// ════════════════════════════════════════════════════════════════════
-// compat.js
-// hardware compatibility checker for Aerolux AI features.
-//
-// replaces the old WebGPU adapter-sniffing approach with a single
-// invoke('get_hardware_info') call to the rust backend, which returns
-// real OS-level data: GPU vendor/name/VRAM, system RAM, CPU threads,
-// and whether a llama.cpp acceleration backend (Metal/Vulkan/CUDA) is
-// actually available.
-//
-// two public exports:
-//   runCompatCheck()          — renders the full UI check into the
-//                               #ai-compat-box DOM elements. called
-//                               when the user clicks "Compatibility check".
-//   isAccelerationAvailable() — fast boolean gate, called by AirbotPanel
-//                               before attempting a binary download. returns
-//                               true if hardware.rs says acceleration is
-//                               available. does not render any UI.
-//
-// VRAM override: when rust returns gpu_vram_mb = null (Linux non-NVIDIA,
-// or Apple Silicon where unified memory can't be auto-detected per-GPU),
-// the UI pauses and asks the user to enter their VRAM manually, then
-// saves it to settings under 'vram'. subsequent calls use
-// the saved value without prompting.
-// ════════════════════════════════════════════════════════════════════
+// src/lib/aerolux/compat.js
+// VRAM override: if Rust returns gpu_vram_mb = null (Linux non-NVIDIA,
+// Apple Silicon), prompt once, save to settings 'vram', reuse after.
 
 import { invoke }      from '@tauri-apps/api/core';
 import { showToast }   from './toast.js';
 import { settings, saveSetting } from '../../stores/settings.svelte.js'
+import { t, formatNumber } from '../../stores/locale.svelte.js';
 
-// Gemma 4 E4B Q4_K_M is a ~5 GB model — treat as 'large' for scoring.
+const gb = (v) => formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 const AI_MODEL_LABEL = '4B (E4B Q4_K_M)';
 const MODEL_SIZE_TIER = 'medium';
-// isAccelerationAvailable ───────────────────────────────────────────
-// called by AirbotPanel before any download attempt
+
+function setRows(rowsEl, lines) {
+    rowsEl.textContent = '';
+    for (const line of lines) {
+        const div = document.createElement('div');
+        div.textContent = line;
+        rowsEl.appendChild(div);
+    }
+}
 
 export async function isAccelerationAvailable() {
     try {
@@ -44,7 +31,6 @@ export async function isAccelerationAvailable() {
     }
 }
 
-// runCompatCheck ────────────────────────────────────────────────────
 
 export async function runCompatCheck() {
     const btn       = document.getElementById('ai-compat-btn');
@@ -53,109 +39,139 @@ export async function runCompatCheck() {
     const verdictEl = document.getElementById('ai-compat-verdict');
 
     btn.disabled          = true;
-    btn.textContent       = 'Checking…';
+    btn.textContent       = t('compat.checking');
     box.style.display     = 'block';
-    rowsEl.innerHTML      = '<span style="opacity:0.5">Querying hardware…</span>';
+    rowsEl.textContent = '';
+    const queryingEl = document.createElement('span');
+    queryingEl.style.opacity = '0.5';
+    queryingEl.textContent = t('compat.queryingHardware');
+    rowsEl.appendChild(queryingEl);
     verdictEl.textContent = '';
 
-    // 1. fetch real hardware info from Rust ─────────────────────────
 
     let info;
     try {
         info = await invoke('get_hardware_info');
     } catch (e) {
-        rowsEl.innerHTML      = `✗ Hardware query failed: ${e}`;
-        verdictEl.textContent = '✗ Could not read hardware info';
+        rowsEl.textContent = t('compat.hardwareQueryFailed', { error: e });
+        verdictEl.textContent = t('compat.couldNotReadHardware');
         verdictEl.style.color = 'var(--color-danger)';
-        btn.disabled = false; btn.textContent = 'Run again';
+        btn.disabled = false; btn.textContent = t('compat.runAgain');
         return;
     }
 
-    // 2. hard gate: acceleration backend ────────────────────────────
-    // if llama.cpp has no usable GPU backend on this machine, Airbot
-    // will not work regardless of other specs. surface this immediately
-    // rather than letting the user wait through a download only to fail.
+    // No usable GPU backend: Airbot won't work regardless of other specs, so fail here before any download.
 
     if (!info.acceleration_available) {
-        rowsEl.innerHTML = [
-            `GPU: ${info.gpu_name || 'Not detected'}`,
-            `Vendor: ${info.gpu_vendor}`,
-            `✗ No supported acceleration backend (Metal/Vulkan/CUDA) detected.`,
-            `  Airbot requires GPU acceleration and will not run on CPU only.`,
-            `  On Linux with an NVIDIA card, ensure the driver is installed.`,
-            `  On Linux with AMD/Intel, ensure Vulkan drivers are installed.`,
-        ].map(r => `<div>${r}</div>`).join('');
-        verdictEl.textContent = '✗ Not compatible — no GPU acceleration available';
+        setRows(rowsEl, [
+            `${t('compat.gpu')}: ${info.gpu_name || t('compat.gpuNotDetected')}`,
+            `${t('compat.vendor')}: ${info.gpu_vendor}`,
+            `${t('compat.noBackend')}`,
+            `  ${t('compat.airbotRequires')}`,
+            `  ${t('compat.linuxNvidia')}`,
+            `  ${t('compat.linuxVulkan')}`,
+        ]);
+        verdictEl.textContent = t('compat.notCompatible');
         verdictEl.style.color = 'var(--color-danger)';
-        btn.disabled = false; btn.textContent = 'Run again';
+        btn.disabled = false; btn.textContent = t('compat.runAgain');
         return;
     }
 
-    // 3. build rows and score ───────────────────────────────────────
 
     const rows  = [];
     let   score = 0;
 
-    // GPU identity
-    rows.push(`GPU: ${info.gpu_name || 'Not identified'}`);
-    rows.push(`Vendor: ${_vendorLabel(info.gpu_vendor)}`);
+    rows.push(`${t('compat.gpu')}: ${info.gpu_name || t('compat.gpuNotIdentified')}`);
+    rows.push(`${t('compat.vendor')}: ${_vendorLabel(info.gpu_vendor)}`);
 
     if (info.is_unified_memory) {
-        rows.push('Note: Apple Silicon uses unified memory shared between CPU and GPU.');
-        rows.push('Enter your total system RAM as the practical VRAM ceiling.');
+        rows.push(t('compat.unifiedNote1'));
+        rows.push(t('compat.unifiedNote2'));
     }
 
-    // 4. VRAM ───────────────────────────────────────────────────────
-    // prefer Rust-detected value, fall back to stored override, then prompt.
 
     const storedVram   = settings.vram;
     let   rustVramGb   = info.gpu_vram_mb != null ? info.gpu_vram_mb / 1024 : null;
     let   detectedVram = null;
 
     if (rustVramGb != null) {
-        // rust gives a real value. use it, but allow override to persist
-        // if the user has already set one (they may know better for unified memory).
         if (!isNaN(storedVram)) {
             detectedVram = storedVram;
-            rows.push(`VRAM: ${detectedVram.toFixed(1)} GB (saved override. Detected ${rustVramGb.toFixed(1)} GB)`);
+            rows.push(t('compat.vramSavedOverrideDetected', { saved: gb(detectedVram), detected: gb(rustVramGb) }));
         } else {
             detectedVram = rustVramGb;
-            rows.push(`VRAM: ${detectedVram.toFixed(1)} GB`);
+            rows.push(t('compat.vram', { value: gb(detectedVram) }));
         }
     } else if (!isNaN(storedVram)) {
-        // rust couldn't detect VRAM (Linux non-NVIDIA, Apple unified) but
-        // the user already saved an override: use it without prompting.
         detectedVram = storedVram;
-        rows.push(`VRAM: ${detectedVram.toFixed(1)} GB (saved override)`);
+        rows.push(t('compat.vramSavedOverride', { value: gb(detectedVram) }));
         document.getElementById('ai-vram-reset-btn').style.display = 'inline-flex';
     } else {
-        // need to ask the user. render what we have so far, then pause.
-        rowsEl.innerHTML = rows.map(r => `<div>${r}</div>`).join('') + `
-            <div style="margin-top:10px;padding:10px;border-radius:8px;
-                border:1px solid var(--color-border);background:var(--color-surface-0)">
-                <p class="al-label" style="margin-bottom:6px">
-                    ${info.is_unified_memory ? 'Total system RAM (used as VRAM ceiling)' : 'GPU VRAM'} (GB)
-                </p>
-                <p class="al-hint-text" style="margin-bottom:8px">
-                    ${info.is_unified_memory
-                        ? 'Enter your total system RAM. Apple Silicon allocates GPU memory from the same pool.'
-                        : 'Could not detect VRAM automatically. Enter your GPU\'s VRAM in GB.'
-                    }<br>This is saved locally and used for future checks.
-                </p>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                    <input type="number" id="vram-input" class="al-num-input"
-                        min="1" max="512" step="0.5" placeholder="e.g. 8" style="width:80px" />
-                    <span class="al-dim">GB</span>
-                    <button class="al-btn al-btn-blue" id="vram-confirm-btn">Confirm and continue</button>
-                    <button class="al-btn" id="vram-skip-btn">Skip</button>
-                </div>
-            </div>`;
+        setRows(rowsEl, rows);
+
+        const vramCard = document.createElement('div');
+        vramCard.style.marginTop = '10px';
+        vramCard.style.padding = '10px';
+        vramCard.style.borderRadius = '8px';
+        vramCard.style.border = '1px solid var(--color-border)';
+        vramCard.style.background = 'var(--color-surface-0)';
+
+        const vramTitle = document.createElement('p');
+        vramTitle.className = 'al-label';
+        vramTitle.style.marginBottom = '6px';
+        vramTitle.textContent = `${info.is_unified_memory ? t('compat.totalRamLabel') : t('compat.gpuVramLabel')} (GB)`;
+        vramCard.appendChild(vramTitle);
+
+        const vramHint = document.createElement('p');
+        vramHint.className = 'al-hint-text';
+        vramHint.style.marginBottom = '8px';
+        vramHint.appendChild(document.createTextNode(info.is_unified_memory ? t('compat.ramHintUnified') : t('compat.ramHintGpu')));
+        vramHint.appendChild(document.createElement('br'));
+        vramHint.appendChild(document.createTextNode(t('compat.savedLocallyNote')));
+        vramCard.appendChild(vramHint);
+
+        const vramControls = document.createElement('div');
+        vramControls.style.display = 'flex';
+        vramControls.style.gap = '8px';
+        vramControls.style.alignItems = 'center';
+        vramControls.style.flexWrap = 'wrap';
+
+        const vramInput = document.createElement('input');
+        vramInput.type = 'number';
+        vramInput.id = 'vram-input';
+        vramInput.className = 'al-num-input';
+        vramInput.min = '1';
+        vramInput.max = '512';
+        vramInput.step = '0.5';
+        vramInput.placeholder = t('compat.example');
+        vramInput.style.width = '80px';
+        vramControls.appendChild(vramInput);
+
+        const vramUnit = document.createElement('span');
+        vramUnit.className = 'al-dim';
+        vramUnit.textContent = 'GB';
+        vramControls.appendChild(vramUnit);
+
+        const vramConfirmBtn = document.createElement('button');
+        vramConfirmBtn.className = 'al-btn al-btn-blue';
+        vramConfirmBtn.id = 'vram-confirm-btn';
+        vramConfirmBtn.textContent = t('compat.confirmContinue');
+        vramControls.appendChild(vramConfirmBtn);
+
+        const vramSkipBtn = document.createElement('button');
+        vramSkipBtn.className = 'al-btn';
+        vramSkipBtn.id = 'vram-skip-btn';
+        vramSkipBtn.textContent = t('compat.skip');
+        vramControls.appendChild(vramSkipBtn);
+
+        vramCard.appendChild(vramControls);
+        rowsEl.appendChild(vramCard);
         verdictEl.textContent = '';
 
         detectedVram = await new Promise(resolve => {
             document.getElementById('vram-confirm-btn').addEventListener('click', () => {
                 const val = parseFloat(document.getElementById('vram-input').value);
-                if (isNaN(val) || val <= 0) { showToast('Enter a valid number', 'warning'); return; }
+                if (isNaN(val) || val <= 0) { showToast(t('compat.enterValidNumber'), 'warning'); return; }
                 saveSetting('vram', val);
                 resolve(val);
             });
@@ -163,59 +179,55 @@ export async function runCompatCheck() {
         });
 
         if (detectedVram !== null) {
-            rows.push(`VRAM: ${detectedVram.toFixed(1)} GB (user-declared)`);
-            showToast(`VRAM saved as ${detectedVram.toFixed(1)} GB`, 'info', 2000);
+            rows.push(t('compat.vramUserDeclared', { value: gb(detectedVram) }));
+            showToast(t('compat.vramSavedToast', { value: gb(detectedVram) }), 'info', 2000);
         } else {
-            rows.push('VRAM: Unknown (skipped). Using neutral score');
+            rows.push(t('compat.vramUnknownSkipped'));
         }
     }
 
-    // 5. VRAM score ─────────────────────────────────────────────────
-    // Gemma 4 E4B Q4_K_M is ~5 GB, so it is tiered as a medium model.
 
     if (detectedVram !== null) {
         const tiers = MODEL_SIZE_TIER === 'large'
         ? [
-            [10, 35, '✓ Comfortable'],
-            [7,  24, '✓ Minimum viable. Close other apps'],
-            [4,  10, '⚠ Very likely to fail'],
-            [0,   2, '✗ Will not run'],
+            [10, 35, 'compat.tierComfortable'],
+            [7,  24, 'compat.tierMinimumCloseApps'],
+            [4,  10, 'compat.tierVeryLikelyFail'],
+            [0,   2, 'compat.tierWillNotRun'],
         ]
         : MODEL_SIZE_TIER === 'medium' 
         ? [
-            [8, 35, '✓ Excellent'],
-            [5, 26, '✓ Comfortable'],
-            [3, 12, '⚠ Tight. May run out of memory'],
+            [8, 35, 'compat.tierExcellent'],
+            [5, 26, 'compat.tierComfortable'],
+            [3, 12, 'compat.tierTight'],
             [0,  2, '✗ Very likely to fail'],
         ]
         : [
-            [6, 35, '✓ Excellent'],
-            [3, 26, '✓ Comfortable'],
+            [6, 35, 'compat.tierExcellent'],
+            [3, 26, 'compat.tierComfortable'],
             [2, 14, '⚠ Minimum viable. Close other apps'],
             [0,  3, '✗ Very likely to fail'],
         ];
         for (const [min, pts, label] of tiers) {
-            if (detectedVram >= min) { score += pts; rows.push(`VRAM verdict: ${label}`); break; }
+            if (detectedVram >= min) { score += pts; rows.push(t('compat.vramVerdict', { label: t(label) })); break; }
         }
 
-        // bonus for high-VRAM discrete GPUs
         if (info.gpu_vendor === 'nvidia' || info.gpu_vendor === 'amd') {
-            if      (detectedVram >= 16) { score += 10; rows.push('GPU tier: ✓ High-end discrete'); }
-            else if (detectedVram >= 8)  { score += 6;  rows.push('GPU tier: ✓ Mid-range discrete'); }
-            else                         { score += 3;  rows.push('GPU tier: ⚠ Entry-level discrete'); }
+            if      (detectedVram >= 16) { score += 10; rows.push(t('compat.gpuTierHigh')); }
+            else if (detectedVram >= 8)  { score += 6;  rows.push(t('compat.gpuTierMid')); }
+            else                         { score += 3;  rows.push(t('compat.gpuTierEntry')); }
         }
         if (info.gpu_vendor === 'apple' && detectedVram >= 8) score += 8;
     } else {
-        score += 10; // neutral when unknown
+        score += 10;
     }
 
-    // 6. system RAM ─────────────────────────────────────────────────
 
     const ramGb = info.system_ram_mb / 1024;
-    rows.push(`System RAM: ${ramGb.toFixed(1)} GB`);
+    rows.push(t('compat.systemRam', { value: gb(ramGb) }));
 
     if (info.is_unified_memory || info.gpu_vendor === 'intel') {
-        rows.push(`  Note: ${info.is_unified_memory ? 'Apple Silicon' : 'Intel integrated GPU'} shares system RAM with VRAM`);
+        rows.push(`  ${t('compat.sharedRamNote', { kind: info.is_unified_memory ? t('compat.appleSilicon') : t('compat.intelIntegratedGpu') })}`);
         if      (ramGb >= 24) score += 20;
         else if (ramGb >= 16) score += 16;
         else if (ramGb >= 8)  score += 13;
@@ -226,72 +238,60 @@ export async function runCompatCheck() {
         else if (ramGb >= 4)  score += 6;
     }
 
-    // 7. CPU threads ────────────────────────────────────────────────
 
-    rows.push(`CPU threads: ${info.cpu_threads}`);
+    rows.push(t('compat.cpuThreads', { count: info.cpu_threads }));
     if      (info.cpu_threads >= 8)  score += 10;
     else if (info.cpu_threads >= 4)  score +=  6;
     else                             score +=  2;
 
-    // 8. backend bonus ──────────────────────────────────────────────
-    // Metal and CUDA are the fastest backends. Vulkan is universal but
-    // slightly slower on average.
+    // Metal/CUDA fastest; Vulkan universal but slightly slower.
 
     if (info.acceleration_backend === 'metal') {
         score += 10;
-        rows.push('Backend: ✓ Metal');
+        rows.push(t('compat.backend', { name: 'Metal' }));
     } else if (info.acceleration_backend === 'cuda') {
         score += 8;
-        rows.push('Backend: ✓ CUDA');
+        rows.push(t('compat.backend', { name: 'CUDA' }));
     } else if (info.acceleration_backend === 'vulkan') {
         score += 5;
-        rows.push('Backend: ✓ Vulkan');
+        rows.push(t('compat.backend', { name: 'Vulkan' }));
     }
 
-    // 9. verdict ────────────────────────────────────────────────────
 
     let verdictText, verdictColor, expectedTps;
 
     if (score >= 80) {
-        verdictText  = '✓ Excellent. Expect 15–40 tok/s';
+        verdictText  = t('compat.verdictExcellent');
         verdictColor = 'var(--color-success)';
         expectedTps  = '15–40';
     } else if (score >= 55) {
-        verdictText  = '✓ Good. Expect 6–15 tok/s';
+        verdictText  = t('compat.verdictGood');
         verdictColor = 'var(--color-success)';
         expectedTps  = '6–15';
     } else if (score >= 35) {
-        verdictText  = '⚠ Moderate. Expect 2–6 tok/s';
+        verdictText  = t('compat.verdictModerate');
         verdictColor = 'var(--color-warning)';
         expectedTps  = '2–6';
     } else {
-        verdictText  = '✗ Low-end hardware. Expect <2 tok/s or failure';
+        verdictText  = t('compat.verdictLow');
         verdictColor = 'var(--color-danger)';
         expectedTps  = '<2';
     }
 
-    rowsEl.innerHTML      = rows.map(r => `<div>${r}</div>`).join('');
-    verdictEl.textContent = `${verdictText} (score: ${score})`;
+    setRows(rowsEl, rows);
+    verdictEl.textContent = t('compat.verdictScore', { verdict: verdictText, score });
     verdictEl.style.color = verdictColor;
 
     btn.disabled    = false;
-    btn.textContent = 'Run again';
-    showToast(`Check complete. Expected ${expectedTps} tok/s`, 'info', 4000);
+    btn.textContent = t('compat.runAgain');
+    showToast(t('compat.checkComplete', { tps: expectedTps }), 'info', 4000);
 }
 
-// helpers ───────────────────────────────────────────────────────────
 
 function _vendorLabel(vendor) {
-    return vendor === 'nvidia' ? 'NVIDIA (discrete)'
-         : vendor === 'amd'   ? 'AMD (discrete)'
-         : vendor === 'apple' ? 'Apple Silicon (unified memory)'
-         : vendor === 'intel' ? 'Intel (integrated)'
-         : 'Unknown';
-}
-
-function _backendLabel(backend) {
-    return backend === 'metal'  ? 'Metal ✓'
-         : backend === 'cuda'   ? 'CUDA ✓'
-         : backend === 'vulkan' ? 'Vulkan ✓'
-         : 'None';
+    return vendor === 'nvidia' ? t('compat.vendorNvidia')
+         : vendor === 'amd'   ? t('compat.vendorAmd')
+         : vendor === 'apple' ? t('compat.vendorApple')
+         : vendor === 'intel' ? t('compat.vendorIntel')
+         : t('compat.vendorUnknown');
 }

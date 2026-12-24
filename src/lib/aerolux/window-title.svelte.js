@@ -3,7 +3,6 @@
 //   "Aerolux"                    = no project open
 //   "Aerolux | My Project"       = project open, saved
 //   "Aerolux | My Project •"     = project open, unsaved changes
-//
 // call initWindowTitle() once near app startup, after the window
 // exists (i.e. after mount()), since it needs getCurrentWindow().
 

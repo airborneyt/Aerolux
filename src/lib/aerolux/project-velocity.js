@@ -1,12 +1,9 @@
 // project-velocity.js
-// pure serialisation between editor.svelte.js state and the
-// VelocityState shape stored inside .alx project files.
+// serialisation between editor.svelte.js state and the
+// VelocityState shape stored inside .alx project files
 
-import { DEFAULT_PALETTE } from './palette.js';
+import { DEFAULT_PALETTE } from './velocity/palette.js';
 
-// defaults ──────────────────────────────────────────────────────────
-// mirrors the initial shape of editor.svelte.js so newProject() and
-// missing-field fallbacks stay in one place.
 
 export function defaultVelocityState() {
   return {
@@ -27,11 +24,8 @@ export function defaultVelocityState() {
   };
 }
 
-// serialise: editor store → VelocityState ───────────────────────────
 // excludes transient UI-only fields: pickingTint, paletteLabCache.
-// palette is only embedded if it differs from DEFAULT_PALETTE (by
-// reference shape comparison), keeping saved files small for the
-// common case.
+// palette embedded only if it differs from DEFAULT_PALETTE
 
 function isDefaultPalette(palette) {
   if (!Array.isArray(palette) || palette.length !== palette.length) return false;
@@ -63,12 +57,7 @@ export function serializeVelocityState(editor) {
   };
 }
 
-// deserialise: VelocityState → partial editor patch ─────────────────
-// returns a plain object the caller applies onto the editor $state.
-// does not mutate editor directly (keeps this module side-effect free).
-// missing/malformed fields fall back to defaults rather than throwing,
-// so older or hand-edited .alx files degrade gracefully.
-
+// missing/malformed fields fall back to defaults
 export function deserializeVelocityState(state) {
   const fallback = defaultVelocityState();
   const s = state ?? {};
@@ -92,7 +81,7 @@ export function deserializeVelocityState(state) {
     stops,
     nextId:     s.nextId     ?? (Math.max(...stops.map(st => st.id)) + 1),
     selStop:    stops.some(st => st.id === s.selStop) ? s.selStop : stops[0].id,
-    steps:      clampInt(s.steps, 2, 16, fallback.steps),
+    steps:      clampInt(s.steps, 2, 32, fallback.steps),
     algorithm:  ['rgb','lab','hsl','vivid','stepped'].includes(s.algorithm) ? s.algorithm : fallback.algorithm,
     easing:     typeof s.easing === 'string' ? s.easing : fallback.easing,
     hslDir:     ['shortest','longest'].includes(s.hslDir) ? s.hslDir : fallback.hslDir,
@@ -103,7 +92,7 @@ export function deserializeVelocityState(state) {
     sortMode:   typeof s.sortMode === 'string' ? s.sortMode : fallback.sortMode,
     swatchOrder: Array.isArray(s.swatchOrder) ? s.swatchOrder : fallback.swatchOrder,
     palette,
-    paletteLabCache: null, // rebuild lazily
+    paletteLabCache: null,
   };
 }
 
@@ -113,11 +102,7 @@ function clampInt(v, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
-// validation ────────────────────────────────────────────────────────
-// lightweight shape check before attempting deserialisation, so the
-// caller (projects store) can show a clear error rather than a stack
-// trace if a file is corrupt or not actually a Velocity section.
-
+// caller shows a clear error for corrupt/non-Velocity files
 export function isValidVelocityState(state) {
   return !!state &&
     Array.isArray(state.stops) &&

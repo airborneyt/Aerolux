@@ -1,30 +1,23 @@
 // src/lib/aerolux/project-io.js
-// tauri-backed file I/O for .alx project files.
-// wraps @tauri-apps/plugin-fs and @tauri-apps/plugin-dialog directly
-// no custom rust commands needed. backup-before-overwrite is handled
-// here in js since it's just an extra read/write pair.
+// backup-before-overwrite is handled here
 
 import {
   readTextFile,
   writeTextFile,
   exists,
   remove,
+  rename,
 } from '@tauri-apps/plugin-fs';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { t } from '../../stores/locale.svelte.js';
 
-const FILTERS = [{ name: 'Aerolux Project', extensions: ['alx'] }];
+const FILTERS = () => [{ name: t('dialogs.projectFilter'), extensions: ['alx'] }];
 
-// dialogs ───────────────────────────────────────────────────────────
 
-/**
- * opens a native file picker for an existing .alx file.
- * @param {string|null} defaultDir  directory to start the dialog in
- * @returns {Promise<string|null>} chosen path, or null if cancelled
- */
 export async function pickOpenPath(defaultDir = null) {
   const result = await open({
     multiple: false,
-    filters: FILTERS,
+    filters: FILTERS(),
     ...(defaultDir ? { defaultPath: defaultDir } : {}),
   });
   // plugin-dialog returns string | string[] | null depending on version/config
@@ -32,71 +25,94 @@ export async function pickOpenPath(defaultDir = null) {
   return result;
 }
 
-/**
- * opens a native save picker for a new/relocated .alx file.
- * @param {string} defaultName  suggested filename, without extension
- * @param {string|null} defaultDir  directory to start the dialog in
- * @returns {Promise<string|null>} chosen path, or null if cancelled
- */
-export async function pickSavePath(defaultName = 'My Project', defaultDir = null) {
-  const suggestedPath = defaultDir
-    ? `${defaultDir}/${defaultName}.alx`
-    : `${defaultName}.alx`;
+function joinDirFile(dir, file) {
+  if (!dir) return file;
+  if (!file) return dir;
+  const sep = dir.lastIndexOf('\\') > dir.lastIndexOf('/') ? '\\' : '/';
+  const trimmedDir = dir.replace(/[\\/]+$/, '');
+  if (!trimmedDir) return `${sep}${file}`;
+  return `${trimmedDir}${sep}${file}`;
+}
+
+export async function pickSavePath(defaultName = null, defaultDir = null) {
+  defaultName ??= t('dialogs.defaultProjectName');
+  const suggestedPath = joinDirFile(defaultDir, `${defaultName}.alx`);
   const result = await save({
     defaultPath: suggestedPath,
-    filters: FILTERS,
+    filters: FILTERS(),
   });
   return result ?? null;
 }
 
-// raw read/write ────────────────────────────────────────────────────
 
-/**
- * reads and parses a .alx file from an absolute path.
- * throws if the file is missing, unreadable, or not valid JSON.
- */
+// throws if the file is missing or not valid JSON
 export async function readProjectFile(path) {
   const text = await readTextFile(path);
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error(`"${path}" is not a valid Aerolux project file (malformed JSON).`);
+    throw new Error(t('dialogs.invalidProjectFile', { path }));
   }
   if (!parsed.aerolux) {
-    throw new Error(`"${path}" does not look like an Aerolux project file.`);
+    throw new Error(t('dialogs.notProjectFile', { path }));
   }
   return parsed;
 }
 
-/**
- * writes a project object to an absolute path as formatted JSON.
- * if a file already exists at this path, it is backed up to
- * "<path>.bak" first (best-effort. backup failure does not block save).
- */
+// existing file is backed up to "<path>.bak" first (best-effort)
 export async function writeProjectFile(path, projectData) {
-  await backupIfExists(path);
   const json = JSON.stringify(projectData, null, 2);
-  await writeTextFile(path, json);
-}
+  const tmpPath = `${path}.tmp`;
+  const bakPath = `${path}.bak`;
 
-async function backupIfExists(path) {
   try {
-    const fileExists = await exists(path);
-    if (!fileExists) return;
-    const current = await readTextFile(path);
-    await writeTextFile(`${path}.bak`, current);
+    await writeTextFile(tmpPath, json);
   } catch (err) {
-    // backups are best-effort. never block a save because of one.
-    console.warn('Project backup failed (continuing with save):', err);
+    await removeIfExists(tmpPath);
+    throw err;
+  }
+
+  let hadExisting = false;
+  let backupContents = null;
+  try {
+    hadExisting = await pathExists(path);
+    if (hadExisting) {
+      try {
+        backupContents = await readTextFile(path);
+        await writeTextFile(bakPath, backupContents);
+      } catch (backupErr) {
+        // backups are best-effort. never block a save because of one
+        console.warn('Project backup failed (continuing with save):', backupErr);
+        backupContents = null;
+      }
+    }
+    await rename(tmpPath, path);
+  } catch (err) {
+    await removeIfExists(tmpPath);
+    if (hadExisting && backupContents !== null) {
+      await restoreBackupIfNeeded(path, backupContents);
+    }
+    throw err;
   }
 }
 
-/**
- * checks whether a path still exists on disk. used to detect a
- * recent project entry whose file has been moved/deleted, and for
- * kinetic clip relinking.
- */
+async function removeIfExists(path) {
+  try {
+    if (await exists(path)) await remove(path);
+  } catch { /* best-effort temp cleanup */ }
+}
+
+async function restoreBackupIfNeeded(path, backupContents) {
+  try {
+    const current = await pathExists(path) ? await readTextFile(path) : null;
+    if (current === backupContents) return;
+    await writeTextFile(path, backupContents);
+  } catch (err) {
+    console.warn('Could not restore project backup:', err);
+  }
+}
+
 export async function pathExists(path) {
   try {
     return await exists(path);
@@ -105,10 +121,6 @@ export async function pathExists(path) {
   }
 }
 
-/**
- * deletes the .bak sibling for a path, if present. optional cleanup
- * not called automatically, exposed for a future "clear backups" action.
- */
 export async function removeBackup(path) {
   try {
     if (await exists(`${path}.bak`)) await remove(`${path}.bak`);
@@ -117,7 +129,6 @@ export async function removeBackup(path) {
   }
 }
 
-// filename / dirname helpers ────────────────────────────────────────
 
 export function basenameFromPath(path) {
   const parts = path.split(/[\\/]/);
@@ -125,10 +136,6 @@ export function basenameFromPath(path) {
   return file.replace(/\.alx$/i, '');
 }
 
-/**
- * returns the directory portion of a path, for persisting as
- * settings.paths.lastProjectDir. handles both / and \ separators.
- */
 export function dirnameFromPath(path) {
   const idx = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   if (idx === -1) return null;
