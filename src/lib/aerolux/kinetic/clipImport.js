@@ -1,16 +1,11 @@
 // src/lib/aerolux/kinetic/clipImport.js
-// ============================================================================
-// KINETIC ENGINE: CLIP IMPORT (rebuilt from scratch)
-//
-// two halves:
-// 1. parseMidi/parseClipFile: a raw byte-level standard midi file reader
-// 2. clipToField: the field adapter
-// ============================================================================
 
+import { t } from '../../../stores/locale.svelte.js';
 import { nullField } from './field.js';
 import { resolvePaletteColour } from './sharedHelpers.js';
+import { fadeFinalRepetition } from './nodes/generators/repetitions.js';
 
-// byte-level midi parser –––––––––––––––––––––––––––––––––––––––––––
+// byte-level midi parser
 
 function readVarLen(bytes, pos) {
     let val = 0;
@@ -24,7 +19,7 @@ function readVarLen(bytes, pos) {
 function parseMidi(bytes) {
     if (bytes[0] !== 0x4D || bytes[1] !== 0x54 ||
         bytes[2] !== 0x68 || bytes[3] !== 0x64) {
-        throw new Error('not a valid MIDI file');
+        throw new Error(t('errors.invalidMidiFileShort'));
     }
 
     const hdrLen  = (bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7];
@@ -32,7 +27,7 @@ function parseMidi(bytes) {
     const numTrks = (bytes[10] << 8) | bytes[11];
     const timeDiv = (bytes[12] << 8) | bytes[13];
 
-    if (format > 1) throw new Error(`MIDI format ${format} not supported`);
+    if (format > 1) throw new Error(t('errors.midiFormatUnsupportedShort', { format }));
 
     const noteOns      = [];
     const tempoChanges = []; // { tick, uspb } - microseconds per beat
@@ -80,7 +75,7 @@ function parseMidi(bytes) {
                 if (sb & 0x80) { runStat = sb; pos++; } else { status = runStat; }
                 const cmd = (status & 0xF0) >> 4;
                 if (cmd === 0x9) {
-                    // note on (velocity 0 == note off)
+                    // note on (velocity 0 note off)
                     const note = bytes[pos];
                     const vel  = bytes[pos + 1];
                     pos += 2;
@@ -108,13 +103,6 @@ function effectiveBpm(tempoChanges) {
     return Math.round(60000000 / tempoChanges[0].uspb);
 }
 
-/**
-    parse a raw midi file Uint8Array into a clipData object, ready to store in
-    a clipImport node's params.
-
-@param {Uint8Array} bytes
-@returns {{ noteOns, timeDiv, numTrks, tempoChanges, bpm, durationSec }}
-*/
 export function parseClipFile(bytes) {
     const parsed = parseMidi(bytes);
     const bpm    = effectiveBpm(parsed.tempoChanges);
@@ -133,17 +121,8 @@ export function parseClipFile(bytes) {
     };
 }
 
-// field adapter ––––––––––––––––––––––––––––––––––––––––––––––––––––
+// field adapter
 
-/**
-    binary search for the last event in a sorted-by-absTime lane whose
-    absTime is <= t. returns null if every event is after t (nothing active
-    yet). O(log n) per call.
-
-@param {Array<{absTime:number, velocity:number}>} lane  sorted ascending
-@param {number} t
-@returns {{absTime:number, velocity:number}|null}
-*/
 function findActiveEvent(lane, t) {
     let lo = 0, hi = lane.length - 1, result = -1;
     while (lo <= hi) {
@@ -154,24 +133,17 @@ function findActiveEvent(lane, t) {
     return result === -1 ? null : lane[result];
 }
 
-/**
-    wraps a parsed clip into a Field. sample(x,y,t) looks up whichever note
-    maps to (x,y) on the given local grid and reports its resolved palette
-    colour if it's "on" at tick t, per the clip's own recorded note-on/off
-    events. null (unlit) otherwise.
-
-@param {{noteOns: Array<{absTime,noteNum,velocity}>, timeDiv:number}|null} clipData
-@param {Array<{exportNote:number|null, x:number, y:number}>} localCells  from getDeviceGrid()
-@param {{ palette?: Array }} [context]  resolves velocity -> RGB63
-@param {{ timeStretch?:number, transpose?:number }} [staticParams]  used only when resolveParam isn't supplied (testing purposes)
-@param {(key:string, t:number) => *} [resolveParam]  optional 
-@returns {Field}
-*/
+/* parsed clip -> Field: sample() finds the note on (x,y) at tick t */
 export function clipToField(clipData, localCells, context = {}, staticParams = {}, resolveParam) {
     if (!clipData?.noteOns?.length) return nullField;
 
     const { timeStretch: staticStretch = 1, transpose: staticTranspose = 0 } = staticParams;
     const palette = context?.palette;
+    const noteEndTick = Math.max(0, ...clipData.noteOns.map(e => e.absTime));
+    const declaredEndTick = clipData.durationSec > 0 && clipData.bpm > 0
+        ? clipData.durationSec * (clipData.bpm / 60) * clipData.timeDiv
+        : 0;
+    const clipLength = Math.max(1, noteEndTick, declaredEndTick);
 
     // noteNum -> {x,y} from whatever local grid the caller supplies
     const posByNote = new Map();
@@ -181,8 +153,7 @@ export function clipToField(clipData, localCells, context = {}, staticParams = {
     const noteByPosKey = new Map();
     for (const [note, pos] of posByNote) noteByPosKey.set(`${pos.x},${pos.y}`, note);
 
-    // group raw (untransposed, unstretched) events per note sorted by time
-    // transpose/timeStretch are applied per-sample below (so they can be re-read live via resolveParam) rather than baked in here
+    // transpose/stretch applied per-sample, not baked in (re-read live via resolveParam)
     const eventsByNote = new Map();
     for (const ev of clipData.noteOns) {
         if (!eventsByNote.has(ev.noteNum)) eventsByNote.set(ev.noteNum, []);
@@ -190,28 +161,39 @@ export function clipToField(clipData, localCells, context = {}, staticParams = {
     }
     for (const lane of eventsByNote.values()) lane.sort((a, b) => a.absTime - b.absTime);
 
-    return {
+    const field = {
         kind: 'stateless',
         sample(x, y, t) {
             const transpose   = resolveParam ? resolveParam('transpose', t) : staticTranspose;
             const timeStretch = resolveParam ? resolveParam('timeStretch', t) : staticStretch;
             const stretch     = timeStretch === 0 ? 0.0001 : timeStretch; // guard divide-by-zero
+            const clipTick = t / stretch;
+            const infinite = staticParams.infinite === true;
+            if (!infinite && clipTick >= clipLength * Math.max(1, Math.round(staticParams.repetitions ?? 1))) return null;
+            const playbackTick = infinite ? ((clipTick % clipLength) + clipLength) % clipLength : clipTick % clipLength;
 
             const note = noteByPosKey.get(`${Math.round(x)},${Math.round(y)}`);
             if (note == null) return null;
 
-            // untranspose the lookup: this cell's note, minus however much
-            // it's being transposing by, is the original recorded note
-            // whose lane we need. then unstretch t back into the clip's own
-            // original time to search that lane
-            const lane = eventsByNote.get(note - transpose);
+            let lane = eventsByNote.get(note - transpose);
+            // Merged bottom row: pre-merge Mk3 files carry the mirror row as
+            // notes 12..19 (canonical bottom notes 116..123 minus 104); the
+            // position resolves to the canonical note, so fall back to the
+            // legacy lane when the canonical one is empty.
+            if (!lane?.length && note >= 116 && note <= 123) {
+                lane = eventsByNote.get(note - 104 - transpose);
+            }
             if (!lane?.length) return null;
 
-            const originalT = t / stretch;
+            const originalT = playbackTick;
             const active = findActiveEvent(lane, originalT);
             if (!active || active.velocity === 0) return null;
             
             return resolvePaletteColour(palette, active.velocity);
         },
     };
+    return fadeFinalRepetition(field, staticParams, t => {
+        const stretch = resolveParam ? resolveParam('timeStretch', t) : staticStretch;
+        return (t / (stretch || 0.0001)) / clipLength;
+    });
 }

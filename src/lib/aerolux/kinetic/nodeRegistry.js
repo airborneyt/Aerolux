@@ -1,14 +1,6 @@
 // src/lib/aerolux/kinetic/nodeRegistry.js
-// ============================================================================
-// KINETIC ENGINE: NODE REGISTRY
-// node contract: { id, label, icon, color, category, subcategory,
-//   kind, role, hasInput, isMultiInput, params }
-//   createField(params, context, inputField, inputFieldB, resolveParam) -> Field
-//
-// context: { palette, gradients, devices, canvasBounds, bpm, timeDiv, 
-//   totalDuration } - compiled once per graph, never passed to nodes directly.
-// device resolution occurs at sampling time in sampleDevice.js.
-// ============================================================================
+// MAIN ENGINE FILE
+// node contract: createField(params, context, inputA, inputB, resolveParam) -> Field. context: {palette, gradients, devices, canvasBounds, bpm, timeDiv, totalDuration}, compiled once; device resolution at sample time
 
 import { nullField }                    from './field.js';
 import { createParamResolver, 
@@ -16,13 +8,14 @@ import { createParamResolver,
 import { compileGraph }                 from './compileGraph.js';
 import { bakedFieldFromCache }          from './bake.js';
 
-// shared params ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// shared params
 
 import { modifierSharedParams, 
          edgeParams }                   from './field.js';
 import { shapeSharedParams }            from './nodes/generators/shapes/shapeSDF.js';
+import { repetitionParams }             from './nodes/generators/repetitions.js';
 
-// node imports –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// node imports
 
 // generators
 import { createSweepField }             from './nodes/generators/sweep.js';
@@ -59,6 +52,8 @@ import { defaultSpline }                from './nodes/generators/splinePattern.j
 import { createRotateField }            from './nodes/transforms/rotate.js';
 import { createScaleField }             from './nodes/transforms/scale.js';
 import { createShiftField }             from './nodes/transforms/shift.js';
+import { createMirrorField }            from './nodes/transforms/mirror.js';
+import { createFlipField }              from './nodes/transforms/flip.js';
 
 // colour
 import { createHueShiftField }          from './nodes/colour/hueShift.js';
@@ -100,22 +95,15 @@ import { createShiverField }            from './nodes/modifiers/shiver.js';
 
 // utility
 import { createBlendField }             from './nodes/utility/blend.js';
+import { createMaskField }              from './nodes/utility/mask.js';
 import { createMathOperatorField }      from './nodes/utility/math.js';
 import { createLogicField }             from './nodes/utility/logic.js';
 import { createSelectionField }         from './nodes/utility/selection.js';
 
+// airbot
+import { AIRBOT_NODE_DEF } from '../airbot/airbotNodeDef.js';
+
 // ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-
-// group input / group input B ––––––––––––––––––––––––––––––––––––––––––––––––
-// - utility, internal
-/**
-    boundary nodes from grouping (kinetic.svelte.js's groupSelectionIntoComposite),
-    marked internal: true to prevent manual addition.
-
-    groupInput/groupInputB nodes receive their field from outside the composite
-    (hasInput: false), supplied by resolveCompositeField via context in recursive
-    compilation.
- */
 
 function createGroupInputField(params, context) {
     return context?.groupInputField ?? nullField;
@@ -124,62 +112,18 @@ function createGroupInputBField(params, context) {
     return context?.groupInputFieldB ?? nullField;
 }
 
-// composite ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
-// - utility, internal
-/**
-    a composite instance carries its own embedded
-    `subgraph:{nodeInstances, wires}` instead of relying on this createField
-    at all. compileGraph never calls it directly; resolveField (below)
-    special-cases `nodeId === 'composite'` and routes to resolveCompositeField
-    instead, the same structual special-case already used for `output`.
-    this entry exist for registry/menu/inspector consistency (and for testing)
-*/
+// composite: carries embedded subgraph {nodeInstances, wires}
 
 function createCompositeField(params, context, inputField) {
     return inputField ?? nullField;
 }
 
-/**
-    resolves a composite instance's field by recursively compiling its own
-    embedded subgraph.
-
-    the outer inputField/inputFieldB (whatever's wired into the composite
-    from the OUTSIDE) are threaded into the recursive compile via
-    `context.groupInputField`/`groupInputFieldB`, which groupInput/
-    groupInputB's own createField reads directly. this is what
-    makes the boundary nodes work without any change to the node contract.
-
-    the subgraph's own `target: 'group'` output node (created by grouping)
-    supplies the composite's outward-facing field via
-    `compiled.outputs.group`. compileGraph.js's outputs map was already
-    target-keyed and never hardcoded to know about `'canvas'` specifically,
-    so nothing there needed to change.
-
-    if the recursive compile finds NO stateful fields inside, the group
-    output field is passed straight through.
-    if it DOES find stateful fields, the whole composite must itself report
-    `kind: 'stateful'` so the OUTER graph's tick loop knows to advance it:
-    `advance()` fans out to every inner stateful field; `sample()` supplies
-    the group output with the most recent `context.currentTick` this
-    composite was advanced with, in case the group output itself happens to
-    be internally stateless (and therefore expects a `t` argument its own
-    `sample()` doesn't normally receive as a stateful wrapper).
-
-@param {Object} instance  a `nodeId === 'composite'` NodeInstance
-@param {Field|null} inputField
-@param {Field|null} inputFieldB
-@param {Object} context
-@returns {Field}
-*/
+/* recursive compile; outer inputs thread in via groupInput/groupInputB boundary nodes */
 export function resolveCompositeField(instance, inputField, inputFieldB, context) {
     const subgraph = instance?.subgraph;
     if (!subgraph) return nullField;
 
-    // bake caching: if this composite has a live bake cache, 
-    // read from it instead of recompiling/resampling the subgraph.
-    // kinetic.svelte.js is responsible for clearing `instance.baked` (and
-    // the cache itself) whenever the subgraph is edited while open
-    // (see invalidateBakesAlongPath there).
+    // bake cache read here; kinetic.svelte.js clears it when the subgraph changes
     if (instance.baked && instance.bakedCache) {
         return bakedFieldFromCache(instance.bakedCache);
     }
@@ -191,6 +135,14 @@ export function resolveCompositeField(instance, inputField, inputFieldB, context
     };
     const compiled = compileGraph(subgraph.nodeInstances, subgraph.wires, innerContext, resolveField);
     const groupField = compiled.outputs.group ?? nullField;
+
+    const nestedTargets = context._nestedOutputTargets ?? (context._nestedOutputTargets = new Map());
+    for (const [target, field] of Object.entries(compiled.outputs)) {
+        if (target === 'group') continue;
+        const list = nestedTargets.get(target) ?? [];
+        list.push(field);
+        nestedTargets.set(target, list);
+    }
 
     if (!compiled.statefulFields.length) {
         return groupField; // no stateful nodes inside: pass straight through
@@ -211,17 +163,12 @@ export function resolveCompositeField(instance, inputField, inputFieldB, context
     };
 }
 
-// compileGraph.js recognises nodeId === 'output' structurally and reads
-// params.target / params.timeRange directly. it does not call this
-// createField (see compileGraph.js's OUTPUT_NODE_ID handling). this entry
-// exists so the node still shows up normally in a menu/inspector with real
-// params to edit.
 
 function createOutputField(params, context, inputField) {
     return inputField ?? nullField;
 }
 
-// registry ─────────────────────────────────────────────────────────────––––––
+// registry
 
 const CATEGORY_COLOURS = {
     generator:  'var(--kinetic-node-generator)',
@@ -236,481 +183,534 @@ const CATEGORY_COLOURS = {
 
 export const NODE_DEFS = {
 
-// generators –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// generators
     
     clipImport: {
-        id: 'clipImport', label: 'Clip Import', icon: '▬', color: CATEGORY_COLOURS.generator,
+        id: 'clipImport', labelKey: 'kinetic.node.clipImport.label', icon: 'clipImport', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'Plays a loaded .mid file.',
+        hintKey: 'kinetic.node.clipImport.hint',
         params: {
-            clipData:    { type: 'clipImport', label: 'File', default: null },
+            clipData:    { type: 'clipImport', labelKey: 'kinetic.param.clipImport.clipData.label', default: null },
             timeStretch: {
-                type: 'float', label: 'Speed', default: 1.0, min: 0.1, max: 4.0, decimals: 2, unit: '×',
+                type: 'float', labelKey: 'kinetic.param.clipImport.timeStretch.label', default: 1.0, min: 0.1, max: 4.0, decimals: 2, unit: '×',
                 animatable: true,
             },
             transpose: {
-                type: 'int', label: 'Transpose', default: 0, min: -64, max: 64,
+                type: 'int', labelKey: 'kinetic.param.clipImport.transpose.label', default: 0, min: -64, max: 64,
                 animatable: true,
             },
+            ...repetitionParams,
+            infinite: { ...repetitionParams.infinite, default: false },
+            repetitions: { ...repetitionParams.repetitions, default: 1 },
         },
         createField: createClipImportField,
     },
 
     text: {
-        id: 'text', label: 'Text', icon: 'T', color: CATEGORY_COLOURS.generator,
+        id: 'text', labelKey: 'kinetic.node.text.label', icon: 'text', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'Render text as a portable pixel font. Italics, size, width, height and spacing can be adjusted independently.',
+        hintKey: 'kinetic.node.text.hint',
         params: {
-            text: { type: 'text', label: 'Text', default: 'AEROLUX', maxLength: 64 },
-            font: { type: 'select', label: 'Font', default: 'sans', options: [
-                { value: 'sans', label: 'Sans serif' }, { value: 'serif', label: 'Serif' },
-                { value: 'mono', label: 'Monospace' }, { value: 'bold', label: 'Bold' },
+            text: { type: 'text', labelKey: 'kinetic.param.text.text.label', default: 'AEROLUX', maxLength: 128, hintKey: 'kinetic.param.text.text.hint' },
+            font: { type: 'select', labelKey: 'kinetic.param.text.font.label', default: 'sans', options: [
+                { value: 'sans', labelKey: 'kinetic.param.text.font.option.sans' }, { value: 'serif', labelKey: 'kinetic.param.text.font.option.serif' },
+                { value: 'mono', labelKey: 'kinetic.param.text.font.option.mono' }, { value: 'bold', labelKey: 'kinetic.param.text.font.option.bold' },
             ] },
-            behaviour: { type: 'select', label: 'Behaviour', default: 'static', options: [
-                { value: 'static', label: 'Static' }, { value: 'scroll', label: 'Scroll' },
-                { value: 'bounce', label: 'Bounce' }, { value: 'flashLetters', label: 'Flash letters' },
-                { value: 'flashWords', label: 'Flash words' }, { value: 'rows', label: 'Multiple rows' },
+            layout: { type: 'select', labelKey: 'kinetic.param.text.layout.label', default: 'single', options: [
+                { value: 'single', labelKey: 'kinetic.param.text.layout.option.single' },
+                { value: 'wrap', labelKey: 'kinetic.param.text.layout.option.wrap' },
+                { value: 'manual', labelKey: 'kinetic.param.text.layout.option.manual' },
             ] },
-            size: { type: 'float', label: 'Size', default: 0.22, min: 0.05, max: 2.5, decimals: 2 },
-            width: { type: 'float', label: 'Width', default: 1, min: 0.2, max: 4, decimals: 2 },
-            height: { type: 'float', label: 'Height', default: 1, min: 0.2, max: 4, decimals: 2 },
-            letterSpacing: { type: 'float', label: 'Letter spacing', default: 1, min: -0.5, max: 3, decimals: 2 },
-            italic: { type: 'toggle', label: 'Italic', default: false },
-            rows: { type: 'int', label: 'Rows', default: 2, min: 1, max: 7, showWhen: { key: 'behaviour', equals: 'rows' } },
-            speed: { type: 'float', label: 'Motion speed', default: 2, min: 0.1, max: 12, decimals: 1, showWhen: { key: 'behaviour', includes: ['scroll', 'bounce'] } },
-            flashRate: { type: 'float', label: 'Flash rate', default: 2, min: 0.1, max: 12, decimals: 1, unit: 'Hz', showWhen: { key: 'behaviour', includes: ['flashLetters', 'flashWords'] } },
-            originX: { type: 'float', label: 'Origin X', default: 4.5, min: -40, max: 40, decimals: 2 },
-            originY: { type: 'float', label: 'Origin Y', default: 4.5, min: -40, max: 40, decimals: 2 },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            behaviour: { type: 'select', labelKey: 'kinetic.param.text.behaviour.label', default: 'static', options: [
+                { value: 'static', labelKey: 'kinetic.param.text.behaviour.option.static' },
+                { value: 'scroll', labelKey: 'kinetic.param.text.behaviour.option.scroll' },
+                { value: 'bounce', labelKey: 'kinetic.param.text.behaviour.option.bounce' },
+                { value: 'flashLetters', labelKey: 'kinetic.param.text.behaviour.option.flashLetters' },
+                { value: 'flashWords', labelKey: 'kinetic.param.text.behaviour.option.flashWords' },
+                { value: 'typewriter', labelKey: 'kinetic.param.text.behaviour.option.typewriter' },
+                { value: 'reveal', labelKey: 'kinetic.param.text.behaviour.option.reveal' },
+                { value: 'pulse', labelKey: 'kinetic.param.text.behaviour.option.pulse' },
+                { value: 'wave', labelKey: 'kinetic.param.text.behaviour.option.wave' },
+            ] },
+            direction: {
+                type: 'segmented', labelKey: 'kinetic.param.text.direction.label', default: 'left',
+                showWhen: { key: 'behaviour', includes: ['scroll', 'bounce', 'reveal', 'wave'] },
+                options: [
+                    { value: 'left', labelKey: 'kinetic.param.text.direction.option.left', icon: '←' },
+                    { value: 'right', labelKey: 'kinetic.param.text.direction.option.right', icon: '→' },
+                    { value: 'up', labelKey: 'kinetic.param.text.direction.option.up', icon: '↑' },
+                    { value: 'down', labelKey: 'kinetic.param.text.direction.option.down', icon: '↓' },
+                ],
+            },
+            size: { type: 'float', labelKey: 'kinetic.param.text.size.label', default: 0.22, min: 0.05, max: 2.5, decimals: 2 },
+            width: { type: 'float', labelKey: 'kinetic.param.text.width.label', default: 1, min: 0.2, max: 4, decimals: 2 },
+            height: { type: 'float', labelKey: 'kinetic.param.text.height.label', default: 1, min: 0.2, max: 4, decimals: 2 },
+            letterSpacing: { type: 'float', labelKey: 'kinetic.param.text.letterSpacing.label', default: 1, min: -0.5, max: 3, decimals: 2 },
+            italic: { type: 'toggle', labelKey: 'kinetic.param.text.italic.label', default: false },
+            rows: { type: 'int', labelKey: 'kinetic.param.text.rows.label', default: 2, min: 1, max: 7, showWhen: { key: 'layout', equals: 'wrap' } },
+            speed: { type: 'float', labelKey: 'kinetic.param.text.speed.label', default: 2, min: 0.05, max: 12, decimals: 2, unit: 'u/s', showWhen: { key: 'behaviour', includes: ['scroll', 'bounce'] } },
+            flashRate: { type: 'float', labelKey: 'kinetic.param.text.flashRate.label', default: 2, min: 0.1, max: 12, decimals: 1, unit: 'Hz', showWhen: { key: 'behaviour', includes: ['flashLetters', 'flashWords', 'pulse', 'wave'] } },
+            revealRate: { type: 'float', labelKey: 'kinetic.param.text.revealRate.label', default: 12, min: 0.5, max: 60, decimals: 0, unit: 'chars/s', showWhen: { key: 'behaviour', includes: ['typewriter', 'reveal'] } },
+            linePause: {
+                type: 'float', labelKey: 'kinetic.param.text.linePause.label', default: 0.35, min: 0, max: 5, decimals: 2, unit: 's',
+                showWhen: { key: 'behaviour', includes: ['typewriter', 'reveal'] },
+                hintKey: 'kinetic.param.text.linePause.hint',
+            },
+            loopPause: {
+                type: 'float', labelKey: 'kinetic.param.text.loopPause.label', default: 0.35, min: 0, max: 5, decimals: 2, unit: 's',
+                showWhen: { key: 'behaviour', includes: ['scroll', 'bounce'] },
+                hintKey: 'kinetic.param.text.loopPause.hint',
+            },
+            originX: { type: 'float', labelKey: 'kinetic.param.text.originX.label', default: 4.5, min: -40, max: 40, decimals: 2 },
+            originY: { type: 'float', labelKey: 'kinetic.param.text.originY.label', default: 4.5, min: -40, max: 40, decimals: 2 },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.text.colour.label', default: { mode: 'palette', index: 1 } },
+            ...repetitionParams,
         },
         createField: createTextField,
     },
 
     sweep: {
-        id: 'sweep', label: 'Sweep', icon: '➡', color: CATEGORY_COLOURS.generator,
+        id: 'sweep', labelKey: 'kinetic.node.sweep.label', icon: 'sweep', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A repeating band travelling across the canvas.',
+        hintKey: 'kinetic.node.sweep.hint',
         params: {
             angleDegrees: {
-                type: 'knob', label: 'Direction', default: 0, min: -180, max: 180,
+                type: 'knob', labelKey: 'kinetic.param.sweep.angleDegrees.label', default: 0, min: -180, max: 180,
                 unit: '°', wrap: true, decimals: 0,
-                hint: '0° sweeps along +x, 90° along +y.',
+                hintKey: 'kinetic.param.sweep.angleDegrees.hint',
             },
             speed: {
-                type: 'float', label: 'Speed', default: 0.05, min: -1, max: 1, decimals: 3,
+                type: 'float', labelKey: 'kinetic.param.sweep.speed.label', default: 0.05, min: -1, max: 1, decimals: 3,
                 animatable: true,
-                hint: 'Canvas units travelled per tick. Negative reverses direction.',
+                hintKey: 'kinetic.param.sweep.speed.hint',
             },
             bandWidth: {
-                type: 'float', label: 'Band width', default: 1, min: 0.1, max: 20, decimals: 2,
-                hint: 'Thickness of the band.',
+                type: 'float', labelKey: 'kinetic.param.sweep.bandWidth.label', default: 1, min: 0.1, max: 20, decimals: 2,
+                hintKey: 'kinetic.param.sweep.bandWidth.hint',
                 animatable: true,
             },
             period: {
-                type: 'float', label: 'Repeat period', default: 4, min: 0.1, max: 40, decimals: 2,
-                hint: 'Distance between repeats.',
+                type: 'float', labelKey: 'kinetic.param.sweep.period.label', default: 4, min: 0.1, max: 40, decimals: 2,
+                hintKey: 'kinetic.param.sweep.period.hint',
             },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.sweep.colour.label', default: { mode: 'palette', index: 1 } },
+            ...repetitionParams,
         },
         createField: createSweepField,
     },
 
     ripple: {
-        id: 'ripple', label: 'Ripple', icon: '◉', color: CATEGORY_COLOURS.generator,
+        id: 'ripple', labelKey: 'kinetic.node.ripple.label', icon: 'ripple', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'Multiple overlapping rings launched at a steady interval.',
+        hintKey: 'kinetic.node.ripple.hint',
         params: {
-            originX:        { type: 'float', label: 'Origin X', default: 4.5, min: -50, max: 50, decimals: 2 },
-            originY:        { type: 'float', label: 'Origin Y', default: 4.5, min: -50, max: 50, decimals: 2 },
+            originX:        { type: 'float', labelKey: 'kinetic.param.ripple.originX.label', default: 4.5, min: -50, max: 50, decimals: 2 },
+            originY:        { type: 'float', labelKey: 'kinetic.param.ripple.originY.label', default: 4.5, min: -50, max: 50, decimals: 2 },
             speed:          {
-                type: 'float', label: 'Speed', default: 0.08, min: 0.005, max: 1, decimals: 3,
+                type: 'float', labelKey: 'kinetic.param.ripple.speed.label', default: 0.08, min: 0.005, max: 1, decimals: 3,
                 animatable: true,
-                hint: 'Canvas units per tick each ring expands.',
+                hintKey: 'kinetic.param.ripple.speed.hint',
             },
-            ringWidth:      { type: 'float', label: 'Ring width', default: 1.2, min: 0.1, max: 10, decimals: 2, hint: 'Thickness of the ring.' },
-            rippleInterval: { type: 'int', label: 'Launch every', default: 96, min: 4, max: 768, unit: 'ticks', hint: 'Ticks between successive ripple launches.' },
-            rippleCount:    { type: 'int', label: 'Max overlapping', default: 4, min: 1, max: 10, hint: 'How many recent ripples to consider at once.' },
-            decay:          { type: 'float', label: 'Decay per ripple', default: 0.7, min: 0.1, max: 0.99, decimals: 2, hint: 'Brightness fall-off per ring.' },
-            colour:         { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            ringWidth:      { type: 'float', labelKey: 'kinetic.param.ripple.ringWidth.label', default: 1.2, min: 0.1, max: 10, decimals: 2, hintKey: 'kinetic.param.ripple.ringWidth.hint' },
+            rippleInterval: { type: 'int', labelKey: 'kinetic.param.ripple.rippleInterval.label', default: 96, min: 4, max: 768, unit: 'ticks', hintKey: 'kinetic.param.ripple.rippleInterval.hint' },
+            rippleCount:    { type: 'int', labelKey: 'kinetic.param.ripple.rippleCount.label', default: 4, min: 1, max: 10, hintKey: 'kinetic.param.ripple.rippleCount.hint' },
+            decay:          { type: 'float', labelKey: 'kinetic.param.ripple.decay.label', default: 0.7, min: 0.1, max: 0.99, decimals: 2, hintKey: 'kinetic.param.ripple.decay.hint' },
+            colour:         { type: 'colourOrGradient', labelKey: 'kinetic.param.ripple.colour.label', default: { mode: 'palette', index: 1 } },
+            ...repetitionParams,
         },
         createField: createRippleField,
     },
 
     spiral: {
-        id: 'spiral', label: 'Spiral', icon: '﹫', color: CATEGORY_COLOURS.generator,
+        id: 'spiral', labelKey: 'kinetic.node.spiral.label', icon: 'spiral', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A rotating arm winds outward from a centre point.',
+        hintKey: 'kinetic.node.spiral.hint',
         params: {
-            centerX:      { type: 'float', label: 'Center X', default: 4.5, min: -50, max: 50, decimals: 2 },
-            centerY:      { type: 'float', label: 'Center Y', default: 4.5, min: -50, max: 50, decimals: 2 },
+            centerX:      { type: 'float', labelKey: 'kinetic.param.spiral.centerX.label', default: 4.5, min: -50, max: 50, decimals: 2, sectionKey: 'kinetic.param.spiral.centerX.section' },
+            centerY:      { type: 'float', labelKey: 'kinetic.param.spiral.centerY.label', default: 4.5, min: -50, max: 50, decimals: 2, sectionKey: 'kinetic.param.spiral.centerY.section' },
             angularSpeed: {
-                type: 'float', label: 'Angular speed', default: 1, min: -360, max: 360, decimals: 1, unit: '°/tick',
+                type: 'float', labelKey: 'kinetic.param.spiral.angularSpeed.label', default: 1, min: -360, max: 360, decimals: 1, unit: '°/tick',
                 animatable: true,
-                hint: 'Degrees of rotation per tick.',
+                hintKey: 'kinetic.param.spiral.angularSpeed.hint', sectionKey: 'kinetic.param.spiral.angularSpeed.section',
             },
-            tightness:    { type: 'float', label: 'Tightness', default: 1.2, min: 0.1, max: 5, decimals: 2, hint: 'Radians of winding per canvas unit of radius. Lower = looser spiral.' },
-            armWidth:     { type: 'float', label: 'Arm width', default: 0.6, min: 0.05, max: 3.14, decimals: 2, unit: 'rad', hint: 'Thickness of the arm.' },
-            clockwise:    { type: 'toggle', label: 'Clockwise', default: true },
-            colour:       { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            tightness:    { type: 'float', labelKey: 'kinetic.param.spiral.tightness.label', default: 1.2, min: 0.1, max: 5, decimals: 2, hintKey: 'kinetic.param.spiral.tightness.hint', sectionKey: 'kinetic.param.spiral.tightness.section' },
+            armWidth:     { type: 'float', labelKey: 'kinetic.param.spiral.armWidth.label', default: 0.6, min: 0.05, max: 3.14, decimals: 2, unit: 'rad', hintKey: 'kinetic.param.spiral.armWidth.hint', sectionKey: 'kinetic.param.spiral.armWidth.section' },
+            clockwise:    { type: 'toggle', labelKey: 'kinetic.param.spiral.clockwise.label', default: true },
+            ...repetitionParams,
+            colour:       { type: 'colourOrGradient', labelKey: 'kinetic.param.spiral.colour.label', default: { mode: 'palette', index: 1 } },
         },
         createField: createSpiralField,
     },
 
     noise: {
-        id: 'noise', label: 'Noise', icon: '▦', color: CATEGORY_COLOURS.generator,
+        id: 'noise', labelKey: 'kinetic.node.noise.label', icon: 'noise', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'Each pad shimmers with a randomly offset phase of the same wave.',
+        hintKey: 'kinetic.node.noise.hint',
         params: {
             speed:         {
-                type: 'float', label: 'Speed', default: 0.01, min: -0.2, max: 0.2, decimals: 4, unit: 'cycles/tick',
+                type: 'float', labelKey: 'kinetic.param.noise.speed.label', default: 0.01, min: -0.2, max: 0.2, decimals: 4, unit: 'cycles/tick',
                 animatable: true,
-                hint: 'Cycles per tick.',
+                hintKey: 'kinetic.param.noise.speed.hint',
             },
-            phaseRange:    { type: 'float', label: 'Phase spread', default: 1, min: 0, max: 1, decimals: 2, hint: '0 = every pad in sync, 1 = fully scattered phases.' },
-            seed:          { type: 'int', label: 'Seed', default: 0, min: 0, max: 999999, hint: 'Change for a different (but repeatable) shimmer pattern.' },
-            minBrightness: { type: 'float', label: 'Min brightness', default: 0.15, min: 0, max: 1, decimals: 2 },
-            colour:        { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            phaseRange:    { type: 'float', labelKey: 'kinetic.param.noise.phaseRange.label', default: 1, min: 0, max: 1, decimals: 2, hintKey: 'kinetic.param.noise.phaseRange.hint' },
+            seed:          { type: 'int', labelKey: 'kinetic.param.noise.seed.label', default: 0, min: 0, max: 999999, hintKey: 'kinetic.param.noise.seed.hint' },
+            minBrightness: { type: 'float', labelKey: 'kinetic.param.noise.minBrightness.label', default: 0.15, min: 0, max: 1, decimals: 2 },
+            colour:        { type: 'colourOrGradient', labelKey: 'kinetic.param.noise.colour.label', default: { mode: 'palette', index: 1 } },
+            ...repetitionParams,
         },
         createField: createNoiseField,
     },
 
     waveform: {
-        id: 'waveform', label: 'Waveform', icon: '∿', color: CATEGORY_COLOURS.generator,
+        id: 'waveform', labelKey: 'kinetic.node.waveform.label', icon: 'waveform', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A wave sweeps across the canvas as a brightness modulation.',
+        hintKey: 'kinetic.node.waveform.hint',
         params: {
-            angleDegrees: { type: 'knob', label: 'Direction', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
+            angleDegrees: { type: 'knob', labelKey: 'kinetic.param.waveform.angleDegrees.label', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
             speed:        {
-                type: 'float', label: 'Speed', default: 0.05, min: -1, max: 1, decimals: 3,
+                type: 'float', labelKey: 'kinetic.param.waveform.speed.label', default: 0.05, min: -1, max: 1, decimals: 3,
                 animatable: true,
-                hint: 'Canvas units travelled per tick.',
+                hintKey: 'kinetic.param.waveform.speed.hint',
             },
-            frequency:    { type: 'float', label: 'Frequency', default: 0.3, min: 0.01, max: 5, decimals: 2, unit: 'cycles/unit' },
+            frequency:    { type: 'float', labelKey: 'kinetic.param.waveform.frequency.label', default: 0.3, min: 0.01, max: 5, decimals: 2, unit: 'cycles/unit' },
             waveType:     {
-                type: 'select', label: 'Wave shape', default: 'sine',
+                type: 'select', labelKey: 'kinetic.param.waveform.waveType.label', default: 'sine',
                 options: [
-                    { value: 'sine', label: 'Sine' },
-                    { value: 'triangle', label: 'Triangle' },
-                    { value: 'square', label: 'Square' },
+                    { value: 'sine', labelKey: 'kinetic.param.waveform.waveType.option.sine' },
+                    { value: 'triangle', labelKey: 'kinetic.param.waveform.waveType.option.triangle' },
+                    { value: 'square', labelKey: 'kinetic.param.waveform.waveType.option.square' },
                 ],
             },
-            amplitude:    { type: 'float', label: 'Amplitude', default: 1, min: 0, max: 1, decimals: 2, hint: 'Modulation depth, 0 = no effect, 1 = full brightness swing.' },
-            colour:       { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            amplitude:    { type: 'float', labelKey: 'kinetic.param.waveform.amplitude.label', default: 1, min: 0, max: 1, decimals: 2, hintKey: 'kinetic.param.waveform.amplitude.hint' },
+            colour:       { type: 'colourOrGradient', labelKey: 'kinetic.param.waveform.colour.label', default: { mode: 'palette', index: 1 } },
+            ...repetitionParams,
         },
         createField: createWaveformField,
     },
 
     flash: {
-        id: 'flash', label: 'Flash', icon: '✺', color: CATEGORY_COLOURS.generator,
+        id: 'flash', labelKey: 'kinetic.node.flash.label', icon: 'flash', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'All pads flash in sync (or staggered by row/column) and decay.',
+        hintKey: 'kinetic.node.flash.hint',
         params: {
-            interval:      { type: 'int', label: 'Flash every', default: 96, min: 4, max: 768, unit: 'ticks', hint: 'Ticks between successive flashes.' },
-            decayTicks:    { type: 'int', label: 'Decay over', default: 30, min: 1, max: 480, unit: 'ticks', hint: 'Brightness fall-off speed.' },
+            interval:      { type: 'int', labelKey: 'kinetic.param.flash.interval.label', default: 96, min: 4, max: 768, unit: 'ticks', hintKey: 'kinetic.param.flash.interval.hint' },
+            decayTicks:    { type: 'int', labelKey: 'kinetic.param.flash.decayTicks.label', default: 30, min: 1, max: 480, unit: 'ticks', hintKey: 'kinetic.param.flash.decayTicks.hint' },
             stagger:       {
-                type: 'select', label: 'Stagger', default: 'none',
+                type: 'select', labelKey: 'kinetic.param.flash.stagger.label', default: 'none',
                 options: [
-                    { value: 'none', label: 'None (all at once)' },
-                    { value: 'row', label: 'By row' },
-                    { value: 'column', label: 'By column' },
+                    { value: 'none', labelKey: 'kinetic.param.flash.stagger.option.none' },
+                    { value: 'row', labelKey: 'kinetic.param.flash.stagger.option.row' },
+                    { value: 'column', labelKey: 'kinetic.param.flash.stagger.option.column' },
                 ],
             },
-            staggerAmount: { type: 'int', label: 'Stagger amount', default: 4, min: 0, max: 96, unit: 'ticks/index', hint: 'How many rows/column to stagger each flash by.' },
-            colour:        { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            staggerAmount: { type: 'int', labelKey: 'kinetic.param.flash.staggerAmount.label', default: 4, min: 0, max: 96, unit: 'ticks/index', hintKey: 'kinetic.param.flash.staggerAmount.hint' },
+            colour:        { type: 'colourOrGradient', labelKey: 'kinetic.param.flash.colour.label', default: { mode: 'palette', index: 1 } },
+            ...repetitionParams,
         },
         createField: createFlashField,
     },
 
     flower: {
-        id: 'flower', label: 'Flower', icon: '❁', color: CATEGORY_COLOURS.generator,
+        id: 'flower', labelKey: 'kinetic.node.flower.label', icon: 'flower', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A rotationally-symmetric rose-curve bloom spiralling out from an origin.',
+        hintKey: 'kinetic.node.flower.hint',
         params: {
-            originX: { type: 'float', label: 'Origin X', default: 4.5, min: -20, max: 20, decimals: 2 },
-            originY: { type: 'float', label: 'Origin Y', default: 4.5, min: -20, max: 20, decimals: 2 },
-            petals: { type: 'int', label: 'Petals', default: 6, min: 2, max: 16 },
-            filled: { type: 'toggle', label: 'Filled', default: true, hint: 'Off = thin petal outline only.' },
-            petalWidth: { type: 'float', label: 'Outline width', default: 0.35, min: 0.05, max: 3, decimals: 2, hint: 'Only used when Filled is off.' },
-            maxRadius: { type: 'float', label: 'Max radius', default: 4, min: 0.5, max: 30, decimals: 2 },
-            growthSpeed: { type: 'float', label: 'Growth speed', default: 1.2, min: 0.05, max: 20, decimals: 2, unit: 'units/s' },
-            rotationSpeedDeg: { type: 'float', label: 'Rotation speed', default: 6, min: -360, max: 360, decimals: 1, unit: '°/s' },
+            originX: { type: 'float', labelKey: 'kinetic.param.flower.originX.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+            originY: { type: 'float', labelKey: 'kinetic.param.flower.originY.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+            petals: { type: 'int', labelKey: 'kinetic.param.flower.petals.label', default: 6, min: 2, max: 16 },
+            filled: { type: 'toggle', labelKey: 'kinetic.param.flower.filled.label', default: true, hintKey: 'kinetic.param.flower.filled.hint' },
+            petalWidth: { type: 'float', labelKey: 'kinetic.param.flower.petalWidth.label', default: 0.35, min: 0.05, max: 3, decimals: 2, hintKey: 'kinetic.param.flower.petalWidth.hint' },
+            maxRadius: { type: 'float', labelKey: 'kinetic.param.flower.maxRadius.label', default: 4, min: 0.5, max: 30, decimals: 2 },
+            growthSpeed: { type: 'float', labelKey: 'kinetic.param.flower.growthSpeed.label', default: 1.2, min: 0.05, max: 20, decimals: 2, unit: 'units/s' },
+            rotationSpeedDeg: { type: 'float', labelKey: 'kinetic.param.flower.rotationSpeedDeg.label', default: 6, min: -360, max: 360, decimals: 1, unit: '°/s' },
             bloomMode: {
-                type: 'select', label: 'Bloom mode', default: 'continuous',
+                type: 'select', labelKey: 'kinetic.param.flower.bloomMode.label', default: 'continuous',
                 options: [
-                    { value: 'continuous', label: 'Continuous (blooms once, stays open)' },
-                    { value: 'cyclic', label: 'Cyclic (repeats)' },
+                    { value: 'continuous', labelKey: 'kinetic.param.flower.bloomMode.option.continuous' },
+                    { value: 'cyclic', labelKey: 'kinetic.param.flower.bloomMode.option.cyclic' },
                 ],
             },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.flower.colour.label', default: { mode: 'palette', index: 1 } },
+            ...repetitionParams,
         },
         createField: createFlowerField,
     },
 
     rainfall: {
-        id: 'rainfall', label: 'Rainfall', icon: '☔', color: CATEGORY_COLOURS.generator,
+        id: 'rainfall', labelKey: 'kinetic.node.rainfall.label', icon: 'rainfall', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'Falling lines, one per active lane.',
+        hintKey: 'kinetic.node.rainfall.hint',
         params: {
-            fallSpeed: { type: 'float', label: 'Fall speed', default: 6, min: 0.1, max: 40, decimals: 2, unit: 'units/s' },
-            dropLength: { type: 'float', label: 'Drop length', default: 1.5, min: 0.1, max: 15, decimals: 2 },
-            density: { type: 'float', label: 'Density', default: 0.3, min: 0, max: 1, decimals: 2, hint: 'Fraction of lanes with an active drop.' },
-            directionDeg: { type: 'knob', label: 'Direction', default: 90, min: -180, max: 180, unit: '°', wrap: true, decimals: 0, hint: '90° = straight down.' },
-            loopLength: { type: 'float', label: 'Loop distance', default: 20, min: 2, max: 100, decimals: 1, hint: 'How far a drop travels before looping back to its start.' },
-            seed: { type: 'int', label: 'Seed', default: 0, min: 0, max: 9999 },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            fallSpeed: { type: 'float', labelKey: 'kinetic.param.rainfall.fallSpeed.label', default: 6, min: 0.1, max: 40, decimals: 2, unit: 'units/s' },
+            dropLength: { type: 'float', labelKey: 'kinetic.param.rainfall.dropLength.label', default: 1.5, min: 0.1, max: 15, decimals: 2 },
+            density: { type: 'float', labelKey: 'kinetic.param.rainfall.density.label', default: 0.3, min: 0, max: 1, decimals: 2, hintKey: 'kinetic.param.rainfall.density.hint' },
+            directionDeg: { type: 'knob', labelKey: 'kinetic.param.rainfall.directionDeg.label', default: 90, min: -180, max: 180, unit: '°', wrap: true, decimals: 0, hintKey: 'kinetic.param.rainfall.directionDeg.hint' },
+            loopLength: { type: 'float', labelKey: 'kinetic.param.rainfall.loopLength.label', default: 20, min: 2, max: 100, decimals: 1, hintKey: 'kinetic.param.rainfall.loopLength.hint' },
+            seed: { type: 'int', labelKey: 'kinetic.param.rainfall.seed.label', default: 0, min: 0, max: 9999 },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.rainfall.colour.label', default: { mode: 'palette', index: 1 } },
+            ...repetitionParams,
         },
         createField: createRainfallField,
     },
     
     checkerboard: {
-        id: 'checkerboard', label: 'Checkerboard', icon: '▦', color: CATEGORY_COLOURS.generator,
+        id: 'checkerboard', labelKey: 'kinetic.node.checkerboard.label', icon: 'checkerboard', color: CATEGORY_COLOURS.generator,
         category: 'generator', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A checker grid.',
+        hintKey: 'kinetic.node.checkerboard.hint',
         params: {
-            cellSize: { type: 'float', label: 'Cell size', default: 1, min: 0.1, max: 20, decimals: 2 },
-            originX: { type: 'float', label: 'Origin X', default: 0, min: -20, max: 20, decimals: 2 },
-            originY: { type: 'float', label: 'Origin Y', default: 0, min: -20, max: 20, decimals: 2 },
-            rotation: { type: 'knob', label: 'Rotation', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            cellSize: { type: 'float', labelKey: 'kinetic.param.checkerboard.cellSize.label', default: 1, min: 0.1, max: 20, decimals: 2 },
+            originX: { type: 'float', labelKey: 'kinetic.param.checkerboard.originX.label', default: 0, min: -20, max: 20, decimals: 2 },
+            originY: { type: 'float', labelKey: 'kinetic.param.checkerboard.originY.label', default: 0, min: -20, max: 20, decimals: 2 },
+            rotation: { type: 'knob', labelKey: 'kinetic.param.checkerboard.rotation.label', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.checkerboard.colour.label', default: { mode: 'palette', index: 1 } },
         },
         createField: createCheckerboardField,
     },
 
     noteNode: {
-        id: 'noteNode', label: 'Note', icon: '♪', color: CATEGORY_COLOURS.generator,
+        id: 'noteNode', labelKey: 'kinetic.node.noteNode.label', icon: 'noteNode', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A note-roll-authored pattern of coloured notes across canvas space.',
+        hintKey: 'kinetic.node.noteNode.hint',
         params: {
-            pattern: { type: 'notePattern', label: 'Pattern', default: defaultNotePattern() },
-            defaultColour: { type: 'colourOrGradient', label: 'Default colour', default: { mode: 'palette', index: 8 } },
+            pattern: { type: 'notePattern', labelKey: 'kinetic.param.noteNode.pattern.label', default: defaultNotePattern() },
+            defaultColour: { type: 'colourOrGradient', labelKey: 'kinetic.param.noteNode.defaultColour.label', default: { mode: 'palette', index: 8 } },
         },
         createField: createNoteField,
     },
 
     spline: {
-        id: 'spline', label: 'Spline', icon: '⟿', color: CATEGORY_COLOURS.generator,
+        id: 'spline', labelKey: 'kinetic.node.spline.label', icon: 'spline', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: null, kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A curved line through authored control points.',
+        hintKey: 'kinetic.node.spline.hint',
         params: {
-            spline: { type: 'splinePoints', label: 'Curve', default: defaultSpline() },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            spline: { type: 'splinePoints', labelKey: 'kinetic.param.spline.spline.label', default: defaultSpline() },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.spline.colour.label', default: { mode: 'palette', index: 1 } },
             colourMode: {
-                type: 'select', label: 'Colour mode', default: 'flat',
-                options: [{ value: 'flat', label: 'Flat / per-point' }, { value: 'alongPath', label: 'Gradient along path' }],
+                type: 'select', labelKey: 'kinetic.param.spline.colourMode.label', default: 'flat',
+                options: [{ value: 'flat', labelKey: 'kinetic.param.spline.colourMode.option.flat' }, { value: 'alongPath', labelKey: 'kinetic.param.spline.colourMode.option.alongPath' }],
             },
             widthMultiplier: {
-                type: 'float', label: 'Width ×', default: 1, min: 0.05, max: 8, decimals: 2, animatable: true,
+                type: 'float', labelKey: 'kinetic.param.spline.widthMultiplier.label', default: 1, min: 0.05, max: 8, decimals: 2, animatable: true,
             },
-            dashLength: { type: 'float', label: 'Dash length', default: 0, min: 0, max: 20, decimals: 2, hint: '0 = solid line.' },
-            gapLength:  { type: 'float', label: 'Gap length', default: 0, min: 0, max: 20, decimals: 2 },
-            dashPhase:  { type: 'float', label: 'Dash phase', default: 0, min: -100, max: 100, decimals: 2, animatable: true },
+            dashLength: { type: 'float', labelKey: 'kinetic.param.spline.dashLength.label', default: 0, min: 0, max: 20, decimals: 2, hintKey: 'kinetic.param.spline.dashLength.hint' },
+            gapLength:  { type: 'float', labelKey: 'kinetic.param.spline.gapLength.label', default: 0, min: 0, max: 20, decimals: 2 },
+            dashPhase:  { type: 'float', labelKey: 'kinetic.param.spline.dashPhase.label', default: 0, min: -100, max: 100, decimals: 2, animatable: true },
             direction: {
-                type: 'select', label: 'Direction', default: 'forward',
-                options: [{ value: 'forward', label: 'Start → End' }, { value: 'reverse', label: 'End → Start' }],
+                type: 'select', labelKey: 'kinetic.param.spline.direction.label', default: 'forward',
+                options: [{ value: 'forward', labelKey: 'kinetic.param.spline.direction.option.forward' }, { value: 'reverse', labelKey: 'kinetic.param.spline.direction.option.reverse' }],
             },
             progressMode: {
-                type: 'select', label: 'Reveal mode', default: 'manual',
+                type: 'select', labelKey: 'kinetic.param.spline.progressMode.label', default: 'manual',
                 options: [
-                    { value: 'manual', label: 'Manual progress' },
-                    { value: 'autoReveal', label: 'Auto-reveal at speed' },
-                    { value: 'sequential', label: 'Sequential (points spawn, gradient plays per-point)' },
+                    { value: 'manual', labelKey: 'kinetic.param.spline.progressMode.option.manual' },
+                    { value: 'autoReveal', labelKey: 'kinetic.param.spline.progressMode.option.autoReveal' },
+                    { value: 'sequential', labelKey: 'kinetic.param.spline.progressMode.option.sequential' },
                 ],
             },
             spawnInterval: {
-                type: 'float', label: 'Spawn interval', default: 24, min: 1, max: 480, decimals: 0, unit: 'ticks',
-                hint: 'Ticks between one point spawning and the next.', showWhen: { key: 'progressMode', equals: 'sequential' },
+                type: 'float', labelKey: 'kinetic.param.spline.spawnInterval.label', default: 24, min: 1, max: 480, decimals: 0, unit: 'ticks',
+                hintKey: 'kinetic.param.spline.spawnInterval.hint', showWhen: { key: 'progressMode', equals: 'sequential' },
             },
-            progress: { type: 'float', label: 'Progress', default: 1, min: 0, max: 1, decimals: 2, animatable: true, hint: 'Only used in Manual mode.' },
+            turnOffMode: {
+                type: 'select', labelKey: 'kinetic.param.spline.turnOffMode.label', default: 'gradient',
+                options: [
+                    { value: 'interval', labelKey: 'kinetic.param.spline.turnOffMode.option.interval' },
+                    { value: 'gradient', labelKey: 'kinetic.param.spline.turnOffMode.option.gradient' },
+                    { value: 'never', labelKey: 'kinetic.param.spline.turnOffMode.option.never' },
+                ], showWhen: { key: 'progressMode', equals: 'sequential' },
+            },
+            turnOffTicks: { type: 'float', labelKey: 'kinetic.param.spline.turnOffTicks.label', default: 24, min: 1, max: 480, decimals: 0, unit: 'ticks', showWhen: [{ key: 'progressMode', equals: 'sequential' }, { key: 'turnOffMode', equals: 'interval' }] },
+            progress: { type: 'float', labelKey: 'kinetic.param.spline.progress.label', default: 1, min: 0, max: 1, decimals: 2, animatable: true, hintKey: 'kinetic.param.spline.progress.hint' },
             revealSpeed: {
-                type: 'float', label: 'Reveal speed', default: 1, min: 0.01, max: 20, decimals: 2,
-                animatable: true, hint: 'Canvas units of arc length per tick.', showWhen: { key: 'progressMode', equals: 'autoReveal' },
+                type: 'float', labelKey: 'kinetic.param.spline.revealSpeed.label', default: 1, min: 0.01, max: 20, decimals: 2,
+                animatable: true, hintKey: 'kinetic.param.spline.revealSpeed.hint', showWhen: { key: 'progressMode', equals: 'autoReveal' },
             },
             clumpSize: {
-                type: 'int', label: 'Clumping', default: 1, min: 1, max: 32, showWhen: { key: 'progressMode', equals: 'sequential' },
-                hint: 'Points revealed together per spawn step. 1 = least clumped (one point at a time).',
+                type: 'int', labelKey: 'kinetic.param.spline.clumpSize.label', default: 1, min: 1, max: 32, showWhen: { key: 'progressMode', equals: 'sequential' },
+                hintKey: 'kinetic.param.spline.clumpSize.hint',
             },
-            tension: { type: 'float', label: 'Tension', default: 0, min: -1, max: 1, decimals: 2, animatable: true, hint: 'Cardinal curve type only.' },
+            tension: { type: 'float', labelKey: 'kinetic.param.spline.tension.label', default: 0, min: -1, max: 1, decimals: 2, animatable: true, hintKey: 'kinetic.param.spline.tension.hint' },
         },
         createField: createSplineField,
     },
 
-    // shapes –––––––––––––––––––––––––––––––––––
+    // shapes
 
     circle: {
-        id: 'circle', label: 'Circle', icon: '●', color: CATEGORY_COLOURS.shape,
+        id: 'circle', labelKey: 'kinetic.node.circle.label', icon: 'circle', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static circle.',
-        params: { size: { type: 'float', label: 'Size', default: 4, min: 0.2, max: 30, decimals: 2 }, ...shapeSharedParams },
+        hintKey: 'kinetic.node.circle.hint',
+        params: { size: { type: 'float', labelKey: 'kinetic.param.circle.size.label', default: 4, min: 0.2, max: 30, decimals: 2 }, ...shapeSharedParams },
         createField: createCircleField,
     },
 
     ellipse: {
-        id: 'ellipse', label: 'Ellipse', icon: '⬭', color: CATEGORY_COLOURS.shape,
+        id: 'ellipse', labelKey: 'kinetic.node.ellipse.label', icon: 'ellipse', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static ellipse with independently controllable width and height.',
+        hintKey: 'kinetic.node.ellipse.hint',
         params: {
-            width: { type: 'float', label: 'Width', default: 5, min: 0.2, max: 40, decimals: 2 },
-            height: { type: 'float', label: 'Height', default: 3, min: 0.2, max: 40, decimals: 2 },
+            width: { type: 'float', labelKey: 'kinetic.param.ellipse.width.label', default: 5, min: 0.2, max: 40, decimals: 2 },
+            height: { type: 'float', labelKey: 'kinetic.param.ellipse.height.label', default: 3, min: 0.2, max: 40, decimals: 2 },
             ...shapeSharedParams,
         },
         createField: createEllipseField,
     },
 
     square: {
-        id: 'square', label: 'Square', icon: '■', color: CATEGORY_COLOURS.shape,
+        id: 'square', labelKey: 'kinetic.node.square.label', icon: 'square', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static square.',
-        params: { size: { type: 'float', label: 'Size', default: 4, min: 0.2, max: 30, decimals: 2 }, ...shapeSharedParams },
+        hintKey: 'kinetic.node.square.hint',
+        params: { size: { type: 'float', labelKey: 'kinetic.param.square.size.label', default: 4, min: 0.2, max: 30, decimals: 2 }, ...shapeSharedParams },
         createField: createSquareField,
     },
 
     rectangle: {
-        id: 'rectangle', label: 'Rectangle', icon: '▬', color: CATEGORY_COLOURS.shape,
+        id: 'rectangle', labelKey: 'kinetic.node.rectangle.label', icon: 'rectangle', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static rectangle with independently controllable width and height.',
+        hintKey: 'kinetic.node.rectangle.hint',
         params: {
-            width: { type: 'float', label: 'Width', default: 5, min: 0.2, max: 40, decimals: 2 },
-            height: { type: 'float', label: 'Height', default: 3, min: 0.2, max: 40, decimals: 2 },
+            width: { type: 'float', labelKey: 'kinetic.param.rectangle.width.label', default: 5, min: 0.2, max: 40, decimals: 2 },
+            height: { type: 'float', labelKey: 'kinetic.param.rectangle.height.label', default: 3, min: 0.2, max: 40, decimals: 2 },
             ...shapeSharedParams,
         },
         createField: createRectangleField,
     },
 
     triangle: {
-        id: 'triangle', label: 'Triangle', icon: '▲', color: CATEGORY_COLOURS.shape,
+        id: 'triangle', labelKey: 'kinetic.node.triangle.label', icon: 'triangle', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static triangle (equilateral, iscosceles, or right-angled).',
+        hintKey: 'kinetic.node.triangle.hint',
         params: {
-            size: { type: 'float', label: 'Size', default: 4, min: 0.2, max: 30, decimals: 2 },
+            size: { type: 'float', labelKey: 'kinetic.param.triangle.size.label', default: 4, min: 0.2, max: 30, decimals: 2 },
             triangleType: {
-                type: 'select', label: 'Type', default: 'equilateral',
+                type: 'select', labelKey: 'kinetic.param.triangle.triangleType.label', default: 'equilateral',
                 options: [
-                    { value: 'equilateral', label: 'Equilateral' },
-                    { value: 'isosceles', label: 'Isosceles' },
-                    { value: 'right', label: 'Right-angle' },
+                    { value: 'equilateral', labelKey: 'kinetic.param.triangle.triangleType.option.equilateral' },
+                    { value: 'isosceles', labelKey: 'kinetic.param.triangle.triangleType.option.isosceles' },
+                    { value: 'right', labelKey: 'kinetic.param.triangle.triangleType.option.right' },
                 ],
             },
-            apexWidthRatio: { type: 'float', label: 'Base width', default: 1, min: 0.05, max: 2, decimals: 2, hint: 'Only used when Type is Isosceles.' },
+            apexWidthRatio: { type: 'float', labelKey: 'kinetic.param.triangle.apexWidthRatio.label', default: 1, min: 0.05, max: 2, decimals: 2, hintKey: 'kinetic.param.triangle.apexWidthRatio.hint' },
             ...shapeSharedParams,
         },
         createField: createTriangleField,
     },
 
     star: {
-        id: 'star', label: 'Star', icon: '★', color: CATEGORY_COLOURS.shape,
+        id: 'star', labelKey: 'kinetic.node.star.label', icon: 'star', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static star with controllable point count and sharpness.',
+        hintKey: 'kinetic.node.star.hint',
         params: {
-            size: { type: 'float', label: 'Size', default: 4, min: 0.2, max: 30, decimals: 2 },
-            points: { type: 'int', label: 'Points', default: 5, min: 3, max: 12 },
-            innerRadiusRatio: { type: 'float', label: 'Point sharpness', default: 0.5, min: 0.1, max: 0.95, decimals: 2, hint: 'Lower = sharper, more pointed.' },
+            size: { type: 'float', labelKey: 'kinetic.param.star.size.label', default: 4, min: 0.2, max: 30, decimals: 2 },
+            points: { type: 'int', labelKey: 'kinetic.param.star.points.label', default: 5, min: 3, max: 12 },
+            innerRadiusRatio: { type: 'float', labelKey: 'kinetic.param.star.innerRadiusRatio.label', default: 0.5, min: 0.1, max: 0.95, decimals: 2, hintKey: 'kinetic.param.star.innerRadiusRatio.hint' },
             ...shapeSharedParams,
         },
         createField: createStarField,
     },
 
     polygon: {
-        id: 'polygon', label: 'Polygon', icon: '⬡', color: CATEGORY_COLOURS.shape,
+        id: 'polygon', labelKey: 'kinetic.node.polygon.label', icon: 'polygon', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static regular polygon with controllable side count.',
+        hintKey: 'kinetic.node.polygon.hint',
         params: {
-            size: { type: 'float', label: 'Size', default: 4, min: 0.2, max: 30, decimals: 2 },
-            sides: { type: 'int', label: 'Sides', default: 6, min: 3, max: 16 },
+            size: { type: 'float', labelKey: 'kinetic.param.polygon.size.label', default: 4, min: 0.2, max: 30, decimals: 2 },
+            sides: { type: 'int', labelKey: 'kinetic.param.polygon.sides.label', default: 6, min: 3, max: 16 },
             ...shapeSharedParams,
         },
         createField: createPolygonField,
     },
 
     x: {
-        id: 'x', label: 'X', icon: '✕', color: CATEGORY_COLOURS.shape,
+        id: 'x', labelKey: 'kinetic.node.x.label', icon: 'x', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static X shape.',
+        hintKey: 'kinetic.node.x.hint',
         params: {
-            armLength: { type: 'float', label: 'Arm length', default: 3, min: 0.2, max: 30, decimals: 2 },
-            armWidth: { type: 'float', label: 'Arm width', default: 1, min: 0.05, max: 10, decimals: 2 },
+            armLength: { type: 'float', labelKey: 'kinetic.param.x.armLength.label', default: 3, min: 0.2, max: 30, decimals: 2 },
+            armWidth: { type: 'float', labelKey: 'kinetic.param.x.armWidth.label', default: 1, min: 0.05, max: 10, decimals: 2 },
             ...shapeSharedParams,
         },
         createField: createXField,
     },
 
     plus: {
-        id: 'plus', label: 'Plus', icon: '✚', color: CATEGORY_COLOURS.shape,
+        id: 'plus', labelKey: 'kinetic.node.plus.label', icon: 'plus', color: CATEGORY_COLOURS.shape,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A static plus/cross shape.',
+        hintKey: 'kinetic.node.plus.hint',
         params: {
-            armLength: { type: 'float', label: 'Arm length', default: 3, min: 0.2, max: 30, decimals: 2 },
-            armWidth: { type: 'float', label: 'Arm width', default: 1, min: 0.05, max: 10, decimals: 2 },
+            armLength: { type: 'float', labelKey: 'kinetic.param.plus.armLength.label', default: 3, min: 0.2, max: 30, decimals: 2 },
+            armWidth: { type: 'float', labelKey: 'kinetic.param.plus.armWidth.label', default: 1, min: 0.05, max: 10, decimals: 2 },
             ...shapeSharedParams,
         },
         createField: createPlusField,
     },
 
     heart: {
-        id: 'heart', label: 'Heart', icon: '♥', color: CATEGORY_COLOURS.generator,
+        id: 'heart', labelKey: 'kinetic.node.heart.label', icon: 'heart', color: CATEGORY_COLOURS.generator,
         category: 'generator', subcategory: 'shape', kind: 'stateless', role: 'generator',
         hasInput: false, isMultiInput: false,
-        hint: 'A scalable heart shape with the shared shape controls.',
+        hintKey: 'kinetic.node.heart.hint',
         params: {
-            size: { type: 'float', label: 'Size', default: 9, min: 0.2, max: 30, decimals: 2 },
+            size: { type: 'float', labelKey: 'kinetic.param.heart.size.label', default: 9, min: 0.2, max: 30, decimals: 2 },
             ...shapeSharedParams,
         },
         createField: createHeartField,
     },
 
-// transforms –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// transforms
 
     rotate: {
-        id: 'rotate', label: 'Rotate', icon: '↻', color: CATEGORY_COLOURS.transform,
+        id: 'rotate', labelKey: 'kinetic.node.rotate.label', icon: 'rotate', color: CATEGORY_COLOURS.transform,
         category: 'transform', subcategory: null, kind: 'stateless', role: 'transform',
         hasInput: true, isMultiInput: false,
-        hint: 'Rotates the input around a pivot point.',
+        hintKey: 'kinetic.node.rotate.hint',
         params: {
             degrees: {
-                type: 'knob', label: 'Rotation', default: 0, min: -180, max: 180,
+                type: 'knob', labelKey: 'kinetic.param.rotate.degrees.label', default: 0, min: -180, max: 180,
                 unit: '°', wrap: true, decimals: 1,
                 animatable: true,
             },
-            pivotX: { type: 'float', label: 'Pivot X', default: 0, min: -50, max: 50, decimals: 2, },
-            pivotY: { type: 'float', label: 'Pivot Y', default: 0, min: -50, max: 50, decimals: 2, },
+            pivotX: { type: 'float', labelKey: 'kinetic.param.rotate.pivotX.label', default: 0, min: -50, max: 50, decimals: 2, },
+            pivotY: { type: 'float', labelKey: 'kinetic.param.rotate.pivotY.label', default: 0, min: -50, max: 50, decimals: 2, },
         },
         createField: createRotateField,
     },
 
     shift: {
-        id: 'shift', label: 'Shift', icon: '↔', color: CATEGORY_COLOURS.transform,
+        id: 'shift', labelKey: 'kinetic.node.shift.label', icon: 'shift', color: CATEGORY_COLOURS.transform,
         category: 'transform', subcategory: null, kind: 'stateless', role: 'transform',
         hasInput: true, isMultiInput: false,
-        hint: 'Shifts the input field horizontally and/or vertically by the given amounts.',
+        hintKey: 'kinetic.node.shift.hint',
         params: {
             shiftX: {
-                type: 'float', label: 'X Shift', default: 0, min: -100, max: 100,
+                type: 'float', labelKey: 'kinetic.param.shift.shiftX.label', default: 0, min: -100, max: 100,
                 unit: 'pad units', decimals: 1,
                 animatable: true,
             },
             shiftY: {
-                type: 'float', label: 'Y Shift', default: 0, min: -100, max: 100,
+                type: 'float', labelKey: 'kinetic.param.shift.shiftY.label', default: 0, min: -100, max: 100,
                 unit: 'pad units', decimals: 1,
                 animatable: true,
             }
@@ -719,28 +719,99 @@ export const NODE_DEFS = {
     },    
 
     scale: {
-        id: 'scale', label: 'Scale', icon: '⇪', color: CATEGORY_COLOURS.transform,
+        id: 'scale', labelKey: 'kinetic.node.scale.label', icon: 'scale', color: CATEGORY_COLOURS.transform,
         category: 'transform', subcategory: null, kind: 'stateless', role: 'transform',
         hasInput: true, isMultiInput: false,
-        hint: 'Scales the input toward/away from a pivot point.',
+        hintKey: 'kinetic.node.scale.hint',
         params: {
-            scale:  { type: 'float', label: 'Scale', default: 1, min: 0.05, max: 8, decimals: 2, animatable: true },
-            pivotX: { type: 'float', label: 'Pivot X', default: 0, min: -50, max: 50, decimals: 2 },
-            pivotY: { type: 'float', label: 'Pivot Y', default: 0, min: -50, max: 50, decimals: 2 },
+            scale:  { type: 'float', labelKey: 'kinetic.param.scale.scale.label', default: 1, min: 0.05, max: 8, decimals: 2, animatable: true },
+            pivotX: { type: 'float', labelKey: 'kinetic.param.scale.pivotX.label', default: 0, min: -50, max: 50, decimals: 2 },
+            pivotY: { type: 'float', labelKey: 'kinetic.param.scale.pivotY.label', default: 0, min: -50, max: 50, decimals: 2 },
         },
         createField: createScaleField,
     },
 
-// colour –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+    mirror: {
+        id: 'mirror', labelKey: 'kinetic.node.mirror.label', icon: 'mirror', color: CATEGORY_COLOURS.transform,
+        category: 'transform', subcategory: null, kind: 'stateless', role: 'transform',
+        hasInput: true, isMultiInput: false,
+        hintKey: 'kinetic.node.mirror.hint',
+        inspectorPreview: 'mirror',
+        params: {
+            mode: {
+                type: 'segmented', labelKey: 'kinetic.param.mirror.mode.label', default: 'horizontal',
+                options: [
+                    { value: 'horizontal', labelKey: 'kinetic.param.mirror.mode.option.horizontal', icon: '⇆' },
+                    { value: 'vertical',   labelKey: 'kinetic.param.mirror.mode.option.vertical',   icon: '⇅' },
+                    { value: 'radial',     labelKey: 'kinetic.param.mirror.mode.option.radial',     icon: '✳' },
+                ],
+            },
+            keep: {
+                type: 'segmented', labelKey: 'kinetic.param.mirror.keep.label', default: 'low',
+                showWhen: { key: 'mode', equals: 'radial' },
+                options: [
+                    { value: 'low',  labelKey: 'kinetic.param.mirror.keep.option.low' },
+                    { value: 'high', labelKey: 'kinetic.param.mirror.keep.option.high' },
+                ],
+                hintKey: 'kinetic.param.mirror.keep.hint',
+            },
+            divisions: {
+                type: 'int', labelKey: 'kinetic.param.mirror.divisions.label', default: 6, min: 2, max: 24, step: 2,
+                showWhen: { key: 'mode', equals: 'radial' },
+                hintKey: 'kinetic.param.mirror.divisions.hint',
+            },
+            axisAngle: {
+                type: 'knob', labelKey: 'kinetic.param.mirror.axisAngle.label', default: 0, min: -180, max: 180,
+                unit: '°', wrap: true, decimals: 0,
+                showWhen: { key: 'mode', equals: 'radial' },
+                animatable: true,
+                hintKey: 'kinetic.param.mirror.axisAngle.hint',
+            },
+            pivotX: { type: 'float', labelKey: 'kinetic.param.mirror.pivotX.label', default: 4.5, min: -20, max: 20, decimals: 2, animatable: true },
+            pivotY: { type: 'float', labelKey: 'kinetic.param.mirror.pivotY.label', default: 4.5, min: -20, max: 20, decimals: 2, animatable: true },
+        },
+        createField: createMirrorField,
+    },
+
+    flip: {
+        id: 'flip', labelKey: 'kinetic.node.flip.label', icon: 'flip', color: CATEGORY_COLOURS.transform,
+        category: 'transform', subcategory: null, kind: 'stateless', role: 'transform',
+        hasInput: true, isMultiInput: false,
+        hintKey: 'kinetic.node.flip.hint',
+        params: {
+            flipX: {
+                type: 'toggle', labelKey: 'kinetic.param.flip.flipX.label', default: true,
+                hintKey: 'kinetic.param.flip.flipX.hint',
+            },
+            flipY: {
+                type: 'toggle', labelKey: 'kinetic.param.flip.flipY.label', default: false,
+                hintKey: 'kinetic.param.flip.flipY.hint',
+            },
+            diagonal: {
+                type: 'select', labelKey: 'kinetic.param.flip.diagonal.label', default: 'none',
+                hintKey: 'kinetic.param.flip.diagonal.hint',
+                options: [
+                    { value: 'none', labelKey: 'kinetic.param.flip.diagonal.option.none' },
+                    { value: 'main', labelKey: 'kinetic.param.flip.diagonal.option.main' },
+                    { value: 'anti', labelKey: 'kinetic.param.flip.diagonal.option.anti' },
+                ],
+            },
+            pivotX: { type: 'float', labelKey: 'kinetic.param.flip.pivotX.label', default: 4.5, min: -50, max: 50, decimals: 2, animatable: true },
+            pivotY: { type: 'float', labelKey: 'kinetic.param.flip.pivotY.label', default: 4.5, min: -50, max: 50, decimals: 2, animatable: true },
+        },
+        createField: createFlipField,
+    },
+
+// colour
 
     hueShift: {
-        id: 'hueShift', label: 'Hue Shift', icon: '◐', color: CATEGORY_COLOURS.colour,
+        id: 'hueShift', labelKey: 'kinetic.node.hueShift.label', icon: 'hueShift', color: CATEGORY_COLOURS.colour,
         category: 'colour', subcategory: null, kind: 'stateless', role: 'colour',
         hasInput: true, isMultiInput: false,
-        hint: 'Rotates the hue of the input colour.',
+        hintKey: 'kinetic.node.hueShift.hint',
         params: {
             degrees: {
-                type: 'knob', label: 'Hue', default: 0, min: -180, max: 180,
+                type: 'knob', labelKey: 'kinetic.param.hueShift.degrees.label', default: 0, min: -180, max: 180,
                 unit: '°', wrap: true, decimals: 0,
                 animatable: true,
             },
@@ -749,13 +820,13 @@ export const NODE_DEFS = {
     },
 
     brightness: {
-        id: 'brightness', label: 'Brightness', icon: '⊛', color: CATEGORY_COLOURS.colour,
+        id: 'brightness', labelKey: 'kinetic.node.brightness.label', icon: 'brightness', color: CATEGORY_COLOURS.colour,
         category: 'colour', subcategory: null, kind: 'stateless', role: 'colour',
         hasInput: true, isMultiInput: false,
-        hint: 'Scales the luminance of the input colour.',
+        hintKey: 'kinetic.node.brightness.hint',
         params: {
             brightness: {
-                type: 'knob', label: 'Brightness', default: 1.0, min: 0, max: 1,
+                type: 'knob', labelKey: 'kinetic.param.brightness.brightness.label', default: 1.0, min: 0, max: 1,
                 unit: 'x', decimals: 2, wrap: false,
                 animatable: true,
             },
@@ -764,15 +835,15 @@ export const NODE_DEFS = {
     },   
 
     satMult: {
-        id: 'satMult', label: 'Sat Multiplier', icon: '✨', color: CATEGORY_COLOURS.colour,
+        id: 'satMult', labelKey: 'kinetic.node.satMult.label', icon: 'satMult', color: CATEGORY_COLOURS.colour,
         category: 'colour', subcategory: null, kind: 'stateless', role: 'colour',
         hasInput: true, isMultiInput: false,
-        hint: 'Multiplies the saturation of the input colour by the specified percentage.',
+        hintKey: 'kinetic.node.satMult.hint',
         params: {
             multiplier: {
-                type: 'knob', label: 'Saturation Multiplier', default: 100, min: 0, max: 200,
+                type: 'knob', labelKey: 'kinetic.param.satMult.multiplier.label', default: 100, min: 0, max: 200,
                 unit: '%', wrap: false, decimals: 1,
-                hint: '0% = Grayscale, 100% = Original, >100% = Over-saturated.',
+                hintKey: 'kinetic.param.satMult.multiplier.hint',
                 animatable: true,
             },
         },
@@ -780,15 +851,15 @@ export const NODE_DEFS = {
     },
 
     contrast: {
-        id: 'contrast', label: 'Contrast', icon: '✨', color: CATEGORY_COLOURS.colour,
+        id: 'contrast', labelKey: 'kinetic.node.contrast.label', icon: 'contrast', color: CATEGORY_COLOURS.colour,
         category: 'colour', subcategory: null, kind: 'stateless', role: 'colour',
         hasInput: true, isMultiInput: false,
-        hint: 'Multiplies the contrast of the input colour by the specified percentage.',
+        hintKey: 'kinetic.node.contrast.hint',
         params: {
             multiplier: {
-                type: 'knob', label: 'Contrast Multiplier', default: 100, min: 0, max: 200,
+                type: 'knob', labelKey: 'kinetic.param.contrast.multiplier.label', default: 100, min: 0, max: 200,
                 unit: '%', wrap: false, decimals: 1,
-                hint: 'Higher values increase contrast.',
+                hintKey: 'kinetic.param.contrast.multiplier.hint',
                 animatable: true,
             },
         },
@@ -796,15 +867,15 @@ export const NODE_DEFS = {
     },
 
     invert: {
-        id: 'invert', label: 'Invert', icon: '🔀', color: CATEGORY_COLOURS.colour,
+        id: 'invert', labelKey: 'kinetic.node.invert.label', icon: 'invert', color: CATEGORY_COLOURS.colour,
         category: 'colour', subcategory: null, kind: 'stateless', role: 'colour',
         hasInput: true, isMultiInput: false,
-        hint: 'Inverts the input colour based on an intensity percentage.',
+        hintKey: 'kinetic.node.invert.hint',
         params: {
             intensity: {
-                type: 'knob', label: 'Invert Intensity', default: 0, min: 0, max: 100,
+                type: 'knob', labelKey: 'kinetic.param.invert.intensity.label', default: 0, min: 0, max: 100,
                 unit: '%', wrap: false, decimals: 1,
-                hint: '0% = No change. 100% = Full colour inversion.',
+                hintKey: 'kinetic.param.invert.intensity.hint',
                 animatable: true,
             },
         },
@@ -812,17 +883,17 @@ export const NODE_DEFS = {
     },
 
     gamma: {
-        id: 'gamma', label: 'Gamma Corrector',  icon: '⟐',  color: CATEGORY_COLOURS.colour,
+        id: 'gamma', labelKey: 'kinetic.node.gamma.label',  icon: 'gamma',  color: CATEGORY_COLOURS.colour,
         category: 'colour', subcategory: null, kind: 'stateless',  role: 'colour', 
         hasInput: true,  isMultiInput: false,
-        hint: 'Adjusts the perceived brightness curve via power-law gamma correction.',
+        hintKey: 'kinetic.node.gamma.hint',
         params: {
             gamma: {
-                type: 'knob', label: 'Gamma', default: 1.0, min: 0.1, max: 3.0,
+                type: 'knob', labelKey: 'kinetic.param.gamma.gamma.label', default: 1.0, min: 0.1, max: 3.0,
                 unit: '',
                 wrap: false,
                 decimals: 2,
-                hint: '1.0 is linear. >1 brightens shadows; <1 darkens highlights.',
+                hintKey: 'kinetic.param.gamma.gamma.hint',
                 animatable: true,
             }
         },
@@ -830,15 +901,15 @@ export const NODE_DEFS = {
     },
 
     posterise: {
-        id: 'posterise', label: 'Posterise', icon: '🔳', color: CATEGORY_COLOURS.colour,
+        id: 'posterise', labelKey: 'kinetic.node.posterise.label', icon: 'posterise', color: CATEGORY_COLOURS.colour,
         category: 'colour', subcategory: null, kind: 'stateless', role: 'colour',
         hasInput: true, isMultiInput: false,
-        hint: 'Reduces the number of distinct colour tones in the input.',
+        hintKey: 'kinetic.node.posterise.hint',
         params: {
             level: {
-                type: 'knob', label: 'Level (%)', default: 100, min: 1, max: 100,
+                type: 'knob', labelKey: 'kinetic.param.posterise.level.label', default: 100, min: 1, max: 100,
                 unit: '%', wrap: false, decimals: 1,
-                hint: 'The percentage of steps retained. 100% means no change.',
+                hintKey: 'kinetic.param.posterise.level.hint',
                 animatable: true,
             },
         },
@@ -846,81 +917,81 @@ export const NODE_DEFS = {
     },
 
     quantise: {
-        id: 'quantise', label: 'Quantise', icon: '⌖', color: CATEGORY_COLOURS.colour,
+        id: 'quantise', labelKey: 'kinetic.node.quantise.label', icon: 'quantise', color: CATEGORY_COLOURS.colour,
         category: 'colour', subcategory: null, kind: 'stateless', role: 'colour',
         hasInput: true, isMultiInput: false,
-        hint: 'Snaps the color to a discrete grid based on strength.',
+        hintKey: 'kinetic.node.quantise.hint',
         params: {
             quantiseStrength: {
-                type: 'knob', label: 'Quantisation Strength', default: 0.5, min: 0.0, max: 1.0,
+                type: 'knob', labelKey: 'kinetic.param.quantise.quantiseStrength.label', default: 0.5, min: 0.0, max: 1.0,
                 unit: '', wrap: false, decimals: 2,
-                hint: '0.0 = No change. 1.0 = Snaps to the finest grid available.',
+                hintKey: 'kinetic.param.quantise.quantiseStrength.hint',
                 animatable: true,
             }
         },
         createField: createQuantiseField,
     },
 
-// temporal –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// temporal
 
     timeRemap: {
-        id: 'timeRemap', label: 'Time Remap', icon: '⧖', color: CATEGORY_COLOURS.temporal,
+        id: 'timeRemap', labelKey: 'kinetic.node.timeRemap.label', icon: 'timeRemap', color: CATEGORY_COLOURS.temporal,
         category: 'temporal', subcategory: null, kind: 'stateless', role: 'temporal',
         hasInput: true, isMultiInput: false,
-        hint: 'A speed curve ("pinch").',
+        hintKey: 'kinetic.node.timeRemap.hint',
         params: {
-            period:      { type: 'int', label: 'Window length', default: 192, min: 4, max: 1920, unit: 'ticks' },
+            period:      { type: 'int', labelKey: 'kinetic.param.timeRemap.period.label', default: 192, min: 4, max: 1920, unit: 'ticks' },
             curveType:   {
-                type: 'select', label: 'Curve', default: 'pinch',
+                type: 'select', labelKey: 'kinetic.param.timeRemap.curveType.label', default: 'pinch',
                 options: [
-                    { value: 'linear', label: 'Linear (no effect)' },
-                    { value: 'easeIn', label: 'Ease in' },
-                    { value: 'easeOut', label: 'Ease out' },
-                    { value: 'easeInOut', label: 'Ease in/out' },
-                    { value: 'pinch', label: 'Pinch (symmetric)' },
+                    { value: 'linear', labelKey: 'kinetic.param.timeRemap.curveType.option.linear' },
+                    { value: 'easeIn', labelKey: 'kinetic.param.timeRemap.curveType.option.easeIn' },
+                    { value: 'easeOut', labelKey: 'kinetic.param.timeRemap.curveType.option.easeOut' },
+                    { value: 'easeInOut', labelKey: 'kinetic.param.timeRemap.curveType.option.easeInOut' },
+                    { value: 'pinch', labelKey: 'kinetic.param.timeRemap.curveType.option.pinch' },
                 ],
             },
             pinchAmount: {
-                type: 'float', label: 'Pinch amount', default: 0.5, min: -10, max: 10, decimals: 2,
+                type: 'float', labelKey: 'kinetic.param.timeRemap.pinchAmount.label', default: 0.5, min: -10, max: 10, decimals: 2,
                 animatable: true,
                 showWhen: { key: 'curveType', equals: 'pinch' },
-                hint: 'Only used when curve is "Pinch". Positive = slow-fast-slow, negative = fast-slow-fast.',
+                hintKey: 'kinetic.param.timeRemap.pinchAmount.hint',
             },
         },
         createField: createTimeRemapField,
     },
 
     pingPong: {
-        id: 'pingPong', label: 'Ping Pong', icon: '⇄', color: CATEGORY_COLOURS.temporal,
+        id: 'pingPong', labelKey: 'kinetic.node.pingPong.label', icon: 'pingPong', color: CATEGORY_COLOURS.temporal,
         category: 'temporal', subcategory: null, kind: 'stateless', role: 'temporal',
         hasInput: true, isMultiInput: false,
-        hint: 'Plays the input forward, then backward, then forward again, indefinitely.',
+        hintKey: 'kinetic.node.pingPong.hint',
         params: {
-            period: { type: 'int', label: 'Half-cycle length', default: 192, min: 4, max: 1920, unit: 'ticks', hint: 'Ticks for one forward pass, before it reverses.' },
+            period: { type: 'int', labelKey: 'kinetic.param.pingPong.period.label', default: 192, min: 4, max: 1920, unit: 'ticks', hintKey: 'kinetic.param.pingPong.period.hint' },
         },
         createField: createPingPongField,
     },
 
     loop: {
-        id: 'loop', label: 'Loop', icon: '↺', color: CATEGORY_COLOURS.temporal,
+        id: 'loop', labelKey: 'kinetic.node.loop.label', icon: 'loop', color: CATEGORY_COLOURS.temporal,
         category: 'temporal', subcategory: null, kind: 'stateless', role: 'temporal',
         hasInput: true, isMultiInput: false,
-        hint: 'Repeats a finite-duration input indefinitely.',
+        hintKey: 'kinetic.node.loop.hint',
         params: {
-            loopLength: { type: 'int', label: 'Loop length', default: 192, min: 4, max: 1920, unit: 'ticks' },
-            startTick:  { type: 'int', label: 'Start tick', default: 0, min: 0, max: 1920 },
+            loopLength: { type: 'int', labelKey: 'kinetic.param.loop.loopLength.label', default: 192, min: 4, max: 1920, unit: 'ticks' },
+            startTick:  { type: 'int', labelKey: 'kinetic.param.loop.startTick.label', default: 0, min: 0, max: 1920 },
         },
         createField: createLoopField,
     },
 
     delay: {
-        id: 'delay', label: 'Delay', icon: '⏱', color: CATEGORY_COLOURS.temporal,
+        id: 'delay', labelKey: 'kinetic.node.delay.label', icon: 'delay', color: CATEGORY_COLOURS.temporal,
         category: 'temporal', subcategory: null, kind: 'stateless', role: 'temporal',
         hasInput: true, isMultiInput: false,
-        hint: 'Offsets the input so its effect starts later.',
+        hintKey: 'kinetic.node.delay.hint',
         params: {
             delayTicks: {
-                type: 'int', label: 'Delay', default: 48, min: 0, max: 1920, unit: 'ticks',
+                type: 'int', labelKey: 'kinetic.param.delay.delayTicks.label', default: 48, min: 0, max: 1920, unit: 'ticks',
                 animatable: true,
             },
         },
@@ -928,78 +999,87 @@ export const NODE_DEFS = {
     },
 
     clockScale: {
-        id: 'clockScale', label: 'Clock Scale', icon: '⏲', color: CATEGORY_COLOURS.temporal,
+        id: 'clockScale', labelKey: 'kinetic.node.clockScale.label', icon: 'clockScale', color: CATEGORY_COLOURS.temporal,
         category: 'temporal', subcategory: null, kind: 'stateless', role: 'temporal',
         hasInput: true, isMultiInput: false,
-        hint: 'Speeds up, slows down, or reverses time reaching the input.',
+        hintKey: 'kinetic.node.clockScale.hint',
         params: {
             factor: {
-                type: 'float', label: 'Factor', default: 1, min: -4, max: 4, decimals: 2,
+                type: 'float', labelKey: 'kinetic.param.clockScale.factor.label', default: 1, min: -4, max: 4, decimals: 2,
                 animatable: true,
-                hint: '>1 = faster, <1 = slower, negative = reversed, 1 = no effect.',
+                hintKey: 'kinetic.param.clockScale.factor.hint',
             },
         },
         createField: createClockScaleField,
     },
 
-// utility ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// utility
 
     blend: {
-        id: 'blend', label: 'Blend', icon: '⧉', color: CATEGORY_COLOURS.utility,
+        id: 'blend', labelKey: 'kinetic.node.blend.label', icon: 'blend', color: CATEGORY_COLOURS.utility,
         category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
         hasInput: true, isMultiInput: true,
-        hint: 'Combines two inputs. Connect a second node to the B input port.',
+        hintKey: 'kinetic.node.blend.hint',
         params: {
             mode: {
-                type: 'select', label: 'Blend mode', default: 'normal',
+                type: 'select', labelKey: 'kinetic.param.blend.mode.label', default: 'normal',
                 options: [
-                    { value: 'normal', label: 'Normal' },
-                    { value: 'add', label: 'Add' },
-                    { value: 'subtract', label: 'Subtract' },
-                    { value: 'multiply', label: 'Multiply' },
-                    { value: 'divide', label: 'Divide' },
-                    { value: 'max', label: 'Max (brightest)' },
+                    { value: 'normal', labelKey: 'kinetic.param.blend.mode.option.normal' },
+                    { value: 'add', labelKey: 'kinetic.param.blend.mode.option.add' },
+                    { value: 'subtract', labelKey: 'kinetic.param.blend.mode.option.subtract' },
+                    { value: 'multiply', labelKey: 'kinetic.param.blend.mode.option.multiply' },
+                    { value: 'divide', labelKey: 'kinetic.param.blend.mode.option.divide' },
+                    { value: 'max', labelKey: 'kinetic.param.blend.mode.option.max' },
                 ],
             },
-            opacity: { type: 'float', label: 'Opacity', default: 1, min: 0, max: 1, decimals: 2 },
+            opacity: { type: 'float', labelKey: 'kinetic.param.blend.opacity.label', default: 1, min: 0, max: 1, decimals: 2 },
         },
         createField: createBlendField,
     },
 
-    math: {
-        id: 'math', label: 'Math', icon: '⊕', color: CATEGORY_COLOURS.utility,
+    mask: {
+        id: 'mask', labelKey: 'kinetic.node.mask.label', icon: 'mask', color: CATEGORY_COLOURS.utility,
         category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
         hasInput: true, isMultiInput: true,
-        hint: 'Perform arithmetic operations on two fields.',
+        hintKey: 'kinetic.node.mask.hint',
+        params: {},
+        createField: createMaskField,
+    },
+
+    math: {
+        id: 'math', labelKey: 'kinetic.node.math.label', icon: 'math', color: CATEGORY_COLOURS.utility,
+        category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
+        hasInput: true, isMultiInput: true,
+        hintKey: 'kinetic.node.math.hint',
         params: {
             operation: {
-                type: 'select', label: 'Operation', default: 'add', min: -180, max: 180,
+                type: 'select', labelKey: 'kinetic.param.math.operation.label', default: 'add', min: -180, max: 180,
                 unit: '°', wrap: true,
                 options: [
-                    { value: 'add', label: 'Add' },
-                    { value: 'sub', label: 'Subtract' },
-                    { value: 'mul', label: 'Multiply' },
-                    { value: 'div', label: 'Divide' },
-                    { value: 'mod', label: 'Modulo' },
-                    { value: 'clamp', label: 'Clamp' },
-                    { value: 'remap', label: 'Remap' },
-                    { value: 'lerp', label: 'Lerp' },
+                    { value: 'add', labelKey: 'kinetic.param.math.operation.option.add' },
+                    { value: 'sub', labelKey: 'kinetic.param.math.operation.option.sub' },
+                    { value: 'mul', labelKey: 'kinetic.param.math.operation.option.mul' },
+                    { value: 'div', labelKey: 'kinetic.param.math.operation.option.div' },
+                    { value: 'mod', labelKey: 'kinetic.param.math.operation.option.mod' },
+                    { value: 'clamp', labelKey: 'kinetic.param.math.operation.option.clamp' },
+                    { value: 'remap', labelKey: 'kinetic.param.math.operation.option.remap' },
+                    { value: 'lerp', labelKey: 'kinetic.param.math.operation.option.lerp' },
                 ],
             },
             minVal: {
-                type: 'knob', label: 'Min', default: 0, min: 0, max: 63, unit: 'RGB',
+                type: 'knob', labelKey: 'kinetic.param.math.minVal.label', default: 0, min: 0, max: 63, unit: 'RGB',
                 showWhen: { key: 'operation', equals: 'clamp' },
             },
             maxVal: {
-                type: 'knob', label: 'Max', default: 63, min: 0, max: 63, unit: 'RGB',
+                type: 'knob', labelKey: 'kinetic.param.math.maxVal.label', default: 63, min: 0, max: 63, unit: 'RGB',
                 showWhen: { key: 'operation', equals: 'clamp' },
             },
             lowVal: {
-                type: 'knob', label: 'Low', default: 0, min: 0, max: 63, unit: 'RGB',
+                type: 'knob', labelKey: 'kinetic.param.math.lowVal.label', default: 0, min: 0, max: 63, unit: 'RGB',
                 showWhen: { key: 'operation', equals: 'remap' },
             },
             highVal: {
-                type: 'knob', label: 'High', default: 63, min: 0, max: 63, unit: 'RGB',
+                type: 'knob', labelKey: 'kinetic.param.math.highVal.label', default: 63, min: 0, max: 63, unit: 'RGB',
                 showWhen: { key: 'operation', equals: 'remap' },
             },
         },
@@ -1007,34 +1087,34 @@ export const NODE_DEFS = {
     },
 
     logic: {
-        id: 'logic', label: 'Logic', icon: '⚡', color: CATEGORY_COLOURS.utility,
+        id: 'logic', labelKey: 'kinetic.node.logic.label', icon: 'logic', color: CATEGORY_COLOURS.utility,
         category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
         hasInput: true, isMultiInput: true,
-        hint: 'Perform boolean logic operations on two fields.',
+        hintKey: 'kinetic.node.logic.hint',
         params: {
             operation: {
                 type: 'select',
-                label: 'Operation',
+                labelKey: 'kinetic.param.logic.operation.label',
                 default: 'and',
                 options: [
-                    { value: 'and', label: 'AND' },
-                    { value: 'or', label: 'OR' },
-                    { value: 'not', label: 'NOT' },
-                    { value: 'xor', label: 'XOR' },
-                    { value: 'compare', label: 'Compare' },
+                    { value: 'and', labelKey: 'kinetic.param.logic.operation.option.and' },
+                    { value: 'or', labelKey: 'kinetic.param.logic.operation.option.or' },
+                    { value: 'not', labelKey: 'kinetic.param.logic.operation.option.not' },
+                    { value: 'xor', labelKey: 'kinetic.param.logic.operation.option.xor' },
+                    { value: 'compare', labelKey: 'kinetic.param.logic.operation.option.compare' },
                 ],
             },
             compareMode: {
                 type: 'select',
-                label: 'Compare Mode',
+                labelKey: 'kinetic.param.logic.compareMode.label',
                 showWhen: { key: 'operation', equals: 'compare' },
                 default: 'eq',
                 options: [
-                    { value: 'eq', label: 'Equal' },
-                    { value: 'gt', label: 'Greater' },
-                    { value: 'lt', label: 'Less' },
-                    { value: 'gte', label: 'Greater or Equal' },
-                    { value: 'lte', label: 'Less or Equal' },
+                    { value: 'eq', labelKey: 'kinetic.param.logic.compareMode.option.eq' },
+                    { value: 'gt', labelKey: 'kinetic.param.logic.compareMode.option.gt' },
+                    { value: 'lt', labelKey: 'kinetic.param.logic.compareMode.option.lt' },
+                    { value: 'gte', labelKey: 'kinetic.param.logic.compareMode.option.gte' },
+                    { value: 'lte', labelKey: 'kinetic.param.logic.compareMode.option.lte' },
                 ],
             },
         },
@@ -1042,25 +1122,25 @@ export const NODE_DEFS = {
     },    
 
     selection: {
-        id: 'selection', label: 'Selection', icon: '◉', color: CATEGORY_COLOURS.utility,
+        id: 'selection', labelKey: 'kinetic.node.selection.label', icon: 'selection', color: CATEGORY_COLOURS.utility,
         category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
         hasInput: true, isMultiInput: true,
-        hint: 'Select between two fields based on a condition or blend them.',
+        hintKey: 'kinetic.node.selection.hint',
         params: {
             mode: {
-                type: 'select', label: 'Mode', default: 'switch',
+                type: 'select', labelKey: 'kinetic.param.selection.mode.label', default: 'switch',
                 options: [
-                    { value: 'switch', label: 'Switch' },
-                    { value: 'blend', label: 'Blend' },
+                    { value: 'switch', labelKey: 'kinetic.param.selection.mode.option.switch' },
+                    { value: 'blend', labelKey: 'kinetic.param.selection.mode.option.blend' },
                 ],
             },
             threshold: {
-                type: 'knob', label: 'Threshold', default: 0, min: 0, max: 63,
+                type: 'knob', labelKey: 'kinetic.param.selection.threshold.label', default: 0, min: 0, max: 63,
                 unit: 'RGB',
                 animatable: true,
             },
             opacity: {
-                type: 'knob', label: 'Opacity', default: 0.5, min: 0, max: 1,
+                type: 'knob', labelKey: 'kinetic.param.selection.opacity.label', default: 0.5, min: 0, max: 1,
                 unit: '1.0',
                 animatable: true,
             },
@@ -1068,53 +1148,53 @@ export const NODE_DEFS = {
         createField: createSelectionField,
     },    
 
-// simulation –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// simulation
 
     trail: {
-        id: 'trail', label: 'Trail', icon: '☄', color: CATEGORY_COLOURS.simulation,
+        id: 'trail', labelKey: 'kinetic.node.trail.label', icon: 'trail', color: CATEGORY_COLOURS.simulation,
         category: 'simulation', subcategory: null, kind: 'stateful', role: 'simulation',
         hasInput: true, isMultiInput: false,
-        hint: 'Remembers recently-lit pixels and fades them out over time.',
+        hintKey: 'kinetic.node.trail.hint',
         params: {
-            decay:      { type: 'float', label: 'Decay per step', default: 0.85, min: 0.5, max: 0.99, decimals: 2 },
-            resolution: { type: 'int',   label: 'Grid resolution', default: 9, min: 4, max: 20 },
+            decay:      { type: 'float', labelKey: 'kinetic.param.trail.decay.label', default: 0.85, min: 0.5, max: 0.99, decimals: 2 },
+            resolution: { type: 'int',   labelKey: 'kinetic.param.trail.resolution.label', default: 9, min: 4, max: 20 },
         },
         createField: createTrailField,
     },
 
     gameOfLife: {
-        id: 'gameOfLife', label: 'Game of Life', icon: '⧈', color: CATEGORY_COLOURS.simulation,
+        id: 'gameOfLife', labelKey: 'kinetic.node.gameOfLife.label', icon: 'gameOfLife', color: CATEGORY_COLOURS.simulation,
         category: 'simulation', subcategory: null, kind: 'stateful', role: 'simulation',
         hasInput: true, isMultiInput: false,
-        hint: 'Conway\'s Game of Life.',
+        hintKey: 'kinetic.node.gameOfLife.hint',
         params: {
-            resolution:     { type: 'int',   label: 'Grid resolution', default: 9,    min: 4, max: 20 },
-            density:        { type: 'float', label: 'Seed density',    default: 0.35, min: 0, max: 1, decimals: 2, hint: 'Initial probability a cell starts alive.' },
-            seed:           { type: 'int',   label: 'Seed',            default: 0,    min: 0, max: 9999, hint: 'Change for a different (but repeatable) starting board.' },
-            stepsPerSecond: { type: 'float', label: 'Generations/sec', default: 6,    min: 0.5, max: 30, decimals: 1 },
-            wrapEdges:      { type: 'toggle', label: 'Wrap edges', default: true, hint: 'Toroidal board — off the right edge reappears on the left, etc.' },
+            resolution:     { type: 'int',   labelKey: 'kinetic.param.gameOfLife.resolution.label', default: 9,    min: 4, max: 20 },
+            density:        { type: 'float', labelKey: 'kinetic.param.gameOfLife.density.label',    default: 0.35, min: 0, max: 1, decimals: 2, hintKey: 'kinetic.param.gameOfLife.density.hint' },
+            seed:           { type: 'int',   labelKey: 'kinetic.param.gameOfLife.seed.label',            default: 0,    min: 0, max: 9999, hintKey: 'kinetic.param.gameOfLife.seed.hint' },
+            stepsPerSecond: { type: 'float', labelKey: 'kinetic.param.gameOfLife.stepsPerSecond.label', default: 6,    min: 0.5, max: 30, decimals: 1 },
+            wrapEdges:      { type: 'toggle', labelKey: 'kinetic.param.gameOfLife.wrapEdges.label', default: true, hintKey: 'kinetic.param.gameOfLife.wrapEdges.hint' },
             colour: {
-                type: 'colourOrGradient', label: 'Colour',
+                type: 'colourOrGradient', labelKey: 'kinetic.param.gameOfLife.colour.label',
                 default: { mode: 'palette', index: 1 },
-                hint: 'Per-pad gradient mode replays the gradient once from the exact tick each cell was born.',
+                hintKey: 'kinetic.param.gameOfLife.colour.hint',
             },
         },
         createField: createGameOfLifeField,
     },
 
     diffusion: {
-        id: 'diffusion', label: 'Diffusion', icon: '◈', color: CATEGORY_COLOURS.simulation,
+        id: 'diffusion', labelKey: 'kinetic.node.diffusion.label', icon: 'diffusion', color: CATEGORY_COLOURS.simulation,
         category: 'simulation', subcategory: null, kind: 'stateful', role: 'simulation',
         hasInput: true, isMultiInput: false,
-        hint: 'Energy spreads to neighbouring cells and fades over time.',
+        hintKey: 'kinetic.node.diffusion.hint',
         params: {
-            resolution:     { type: 'int',   label: 'Grid resolution',  default: 9,    min: 4, max: 20 },
-            diffusionRate:  { type: 'float', label: 'Spread rate',      default: 0.15, min: 0, max: 0.24, decimals: 2, hint: 'Fraction of a cell\'s energy spread to each neighbour per step. Keep below 0.25 or the simulation can overshoot.' },
-            decay:          { type: 'float', label: 'Decay per step',   default: 0.92, min: 0.5, max: 0.999, decimals: 3 },
-            injectAmount:   { type: 'float', label: 'Inject amount',    default: 1.0,  min: 0, max: 2, decimals: 2 },
-            stepsPerSecond: { type: 'float', label: 'Steps/sec',        default: 20,   min: 1, max: 60, decimals: 0 },
+            resolution:     { type: 'int',   labelKey: 'kinetic.param.diffusion.resolution.label',  default: 9,    min: 4, max: 20 },
+            diffusionRate:  { type: 'float', labelKey: 'kinetic.param.diffusion.diffusionRate.label',      default: 0.15, min: 0, max: 0.24, decimals: 2, hintKey: 'kinetic.param.diffusion.diffusionRate.hint' },
+            decay:          { type: 'float', labelKey: 'kinetic.param.diffusion.decay.label',   default: 0.92, min: 0.5, max: 0.999, decimals: 3 },
+            injectAmount:   { type: 'float', labelKey: 'kinetic.param.diffusion.injectAmount.label',    default: 1.0,  min: 0, max: 2, decimals: 2 },
+            stepsPerSecond: { type: 'float', labelKey: 'kinetic.param.diffusion.stepsPerSecond.label',        default: 20,   min: 1, max: 60, decimals: 0 },
             colour: {
-                type: 'colourOrGradient', label: 'Colour',
+                type: 'colourOrGradient', labelKey: 'kinetic.param.diffusion.colour.label',
                 default: { mode: 'palette', index: 1 },
             },
         },
@@ -1122,292 +1202,290 @@ export const NODE_DEFS = {
     },
     
     attractor: {
-        id: 'attractor', label: 'Attractor', icon: '◎', color: CATEGORY_COLOURS.simulation,
+        id: 'attractor', labelKey: 'kinetic.node.attractor.label', icon: 'attractor', color: CATEGORY_COLOURS.simulation,
         category: 'simulation', subcategory: null, kind: 'stateful', role: 'simulation',
         hasInput: true, isMultiInput: false,
-        hint: 'Particles pulled toward a point.',
+        hintKey: 'kinetic.node.attractor.hint',
         params: {
-            originX:        { type: 'float', label: 'Origin X', default: 4.5, min: -50, max: 50, decimals: 2 },
-            originY:        { type: 'float', label: 'Origin Y', default: 4.5, min: -50, max: 50, decimals: 2 },
-            resolution:     { type: 'int',   label: 'Grid resolution', default: 9, min: 4, max: 20 },
-            count:          { type: 'int',   label: 'Particle count',  default: 16, min: 1, max: 60 },
-            strength:       { type: 'float', label: 'Pull strength', default: 8, min: 0, max: 50, decimals: 1 },
-            damping:        { type: 'float', label: 'Damping', default: 0.9, min: 0.5, max: 0.999, decimals: 3, hint: 'Lower = more orbit/overshoot before settling.' },
-            decay:          { type: 'float', label: 'Trail decay', default: 0.92, min: 0.5, max: 0.99, decimals: 2 },
-            seed:           { type: 'int',   label: 'Seed', default: 0, min: 0, max: 9999 },
-            stepsPerSecond: { type: 'float', label: 'Steps/sec', default: 30, min: 1, max: 60, decimals: 0 },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            originX:        { type: 'float', labelKey: 'kinetic.param.attractor.originX.label', default: 4.5, min: -50, max: 50, decimals: 2 },
+            originY:        { type: 'float', labelKey: 'kinetic.param.attractor.originY.label', default: 4.5, min: -50, max: 50, decimals: 2 },
+            resolution:     { type: 'int',   labelKey: 'kinetic.param.attractor.resolution.label', default: 9, min: 4, max: 20 },
+            count:          { type: 'int',   labelKey: 'kinetic.param.attractor.count.label',  default: 16, min: 1, max: 60 },
+            strength:       { type: 'float', labelKey: 'kinetic.param.attractor.strength.label', default: 8, min: 0, max: 50, decimals: 1 },
+            damping:        { type: 'float', labelKey: 'kinetic.param.attractor.damping.label', default: 0.9, min: 0.5, max: 0.999, decimals: 3, hintKey: 'kinetic.param.attractor.damping.hint' },
+            decay:          { type: 'float', labelKey: 'kinetic.param.attractor.decay.label', default: 0.92, min: 0.5, max: 0.99, decimals: 2 },
+            seed:           { type: 'int',   labelKey: 'kinetic.param.attractor.seed.label', default: 0, min: 0, max: 9999 },
+            stepsPerSecond: { type: 'float', labelKey: 'kinetic.param.attractor.stepsPerSecond.label', default: 30, min: 1, max: 60, decimals: 0 },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.attractor.colour.label', default: { mode: 'palette', index: 1 } },
         },
         createField: createAttractorField,
     },
 
     flowField: {
-        id: 'flowField', label: 'Flow Field', icon: '≋', color: CATEGORY_COLOURS.simulation,
+        id: 'flowField', labelKey: 'kinetic.node.flowField.label', icon: 'flowField', color: CATEGORY_COLOURS.simulation,
         category: 'simulation', subcategory: null, kind: 'stateful', role: 'simulation',
         hasInput: true, isMultiInput: false,
-        hint: 'Advects whatever colour is wired into it along a noise-derived flow, like dye carried by wind. Requires an input.',
+        hintKey: 'kinetic.node.flowField.hint',
         params: {
-            resolution:     { type: 'int',   label: 'Grid resolution', default: 9, min: 4, max: 20 },
-            noiseScale:     { type: 'float', label: 'Flow cell size', default: 3, min: 0.5, max: 10, decimals: 1, hint: 'Larger = broader, smoother flow patterns.' },
-            swirlSpeed:     { type: 'float', label: 'Swirl speed', default: 0.002, min: 0, max: 0.05, decimals: 4, hint: 'Slowly rotates the whole flow field over time.' },
-            pushFraction:   { type: 'float', label: 'Push amount', default: 0.6, min: 0.1, max: 1, decimals: 2, hint: 'Fraction of a cell\'s dye pushed to the next cell each step.' },
-            decay:          { type: 'float', label: 'Decay per step', default: 0.92, min: 0.5, max: 0.99, decimals: 2 },
-            seed:           { type: 'int',   label: 'Seed', default: 0, min: 0, max: 9999 },
-            stepsPerSecond: { type: 'float', label: 'Steps/sec', default: 20, min: 1, max: 60, decimals: 0 },
+            resolution:     { type: 'int',   labelKey: 'kinetic.param.flowField.resolution.label', default: 9, min: 4, max: 20 },
+            noiseScale:     { type: 'float', labelKey: 'kinetic.param.flowField.noiseScale.label', default: 3, min: 0.5, max: 10, decimals: 1, hintKey: 'kinetic.param.flowField.noiseScale.hint' },
+            swirlSpeed:     { type: 'float', labelKey: 'kinetic.param.flowField.swirlSpeed.label', default: 0.002, min: 0, max: 0.05, decimals: 4, hintKey: 'kinetic.param.flowField.swirlSpeed.hint' },
+            pushFraction:   { type: 'float', labelKey: 'kinetic.param.flowField.pushFraction.label', default: 0.6, min: 0.1, max: 1, decimals: 2, hintKey: 'kinetic.param.flowField.pushFraction.hint' },
+            decay:          { type: 'float', labelKey: 'kinetic.param.flowField.decay.label', default: 0.92, min: 0.5, max: 0.99, decimals: 2 },
+            seed:           { type: 'int',   labelKey: 'kinetic.param.flowField.seed.label', default: 0, min: 0, max: 9999 },
+            stepsPerSecond: { type: 'float', labelKey: 'kinetic.param.flowField.stepsPerSecond.label', default: 20, min: 1, max: 60, decimals: 0 },
         },
         createField: createFlowFieldField,
     },
 
     flocking: {
-        id: 'flocking', label: 'Flocking', icon: '⌇', color: CATEGORY_COLOURS.simulation,
+        id: 'flocking', labelKey: 'kinetic.node.flocking.label', icon: 'flocking', color: CATEGORY_COLOURS.simulation,
         category: 'simulation', subcategory: null, kind: 'stateful', role: 'simulation',
         hasInput: true, isMultiInput: false,
-        hint: 'Boids: separation, alignment, cohesion.',
+        hintKey: 'kinetic.node.flocking.hint',
         params: {
-            resolution:         { type: 'int',   label: 'Grid resolution', default: 9, min: 4, max: 20 },
-            count:              { type: 'int',   label: 'Boid count', default: 12, min: 2, max: 60 },
-            maxSpeed:           { type: 'float', label: 'Max speed', default: 3, min: 0.5, max: 10, decimals: 2 },
-            separationRadius:   { type: 'float', label: 'Separation radius', default: 1.5, min: 0.2, max: 6, decimals: 2 },
-            separationStrength: { type: 'float', label: 'Separation', default: 1.2, min: 0, max: 5, decimals: 2 },
-            alignmentStrength:  { type: 'float', label: 'Alignment', default: 0.6, min: 0, max: 5, decimals: 2 },
-            cohesionStrength:   { type: 'float', label: 'Cohesion', default: 0.4, min: 0, max: 5, decimals: 2 },
-            decay:              { type: 'float', label: 'Trail decay', default: 0.9, min: 0.5, max: 0.99, decimals: 2 },
-            wrapEdges:          { type: 'toggle', label: 'Wrap edges', default: true },
-            seed:               { type: 'int',   label: 'Seed', default: 0, min: 0, max: 9999 },
-            stepsPerSecond:     { type: 'float', label: 'Steps/sec', default: 20, min: 1, max: 60, decimals: 0 },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            resolution:         { type: 'int',   labelKey: 'kinetic.param.flocking.resolution.label', default: 9, min: 4, max: 20 },
+            count:              { type: 'int',   labelKey: 'kinetic.param.flocking.count.label', default: 12, min: 2, max: 60 },
+            maxSpeed:           { type: 'float', labelKey: 'kinetic.param.flocking.maxSpeed.label', default: 3, min: 0.5, max: 10, decimals: 2 },
+            separationRadius:   { type: 'float', labelKey: 'kinetic.param.flocking.separationRadius.label', default: 1.5, min: 0.2, max: 6, decimals: 2 },
+            separationStrength: { type: 'float', labelKey: 'kinetic.param.flocking.separationStrength.label', default: 1.2, min: 0, max: 5, decimals: 2 },
+            alignmentStrength:  { type: 'float', labelKey: 'kinetic.param.flocking.alignmentStrength.label', default: 0.6, min: 0, max: 5, decimals: 2 },
+            cohesionStrength:   { type: 'float', labelKey: 'kinetic.param.flocking.cohesionStrength.label', default: 0.4, min: 0, max: 5, decimals: 2 },
+            decay:              { type: 'float', labelKey: 'kinetic.param.flocking.decay.label', default: 0.9, min: 0.5, max: 0.99, decimals: 2 },
+            wrapEdges:          { type: 'toggle', labelKey: 'kinetic.param.flocking.wrapEdges.label', default: true },
+            seed:               { type: 'int',   labelKey: 'kinetic.param.flocking.seed.label', default: 0, min: 0, max: 9999 },
+            stepsPerSecond:     { type: 'float', labelKey: 'kinetic.param.flocking.stepsPerSecond.label', default: 20, min: 1, max: 60, decimals: 0 },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.flocking.colour.label', default: { mode: 'palette', index: 1 } },
         },
         createField: createFlockingField,
     },
 
     reactionDiffusion: {
-        id: 'reactionDiffusion', label: 'Reaction-Diffusion', icon: '⁂', color: CATEGORY_COLOURS.simulation,
+        id: 'reactionDiffusion', labelKey: 'kinetic.node.reactionDiffusion.label', icon: 'reactionDiffusion', color: CATEGORY_COLOURS.simulation,
         category: 'simulation', subcategory: null, kind: 'stateful', role: 'simulation',
         hasInput: true, isMultiInput: false,
-        hint: 'Gray-Scott two-chemical simulation. Produces organic Turing-pattern structures.',
+        hintKey: 'kinetic.node.reactionDiffusion.hint',
         params: {
-            resolution:        { type: 'int',   label: 'Grid resolution', default: 12, min: 4, max: 20 },
-            feedRate:          { type: 'float', label: 'Feed rate',  default: 0.037, min: 0.01, max: 0.09, decimals: 4 },
-            killRate:          { type: 'float', label: 'Kill rate',  default: 0.06,  min: 0.03, max: 0.08, decimals: 4 },
-            diffusionA:        { type: 'float', label: 'Diffusion A', default: 1.0, min: 0.1, max: 2, decimals: 2 },
-            diffusionB:        { type: 'float', label: 'Diffusion B', default: 0.5, min: 0.1, max: 2, decimals: 2 },
-            seedDensity:       { type: 'float', label: 'Seed density', default: 0.02, min: 0, max: 0.3, decimals: 3, hint: 'Set to 0 to rely entirely on input injection instead of self-seeding.' },
-            injectAmount:      { type: 'float', label: 'Inject amount', default: 1.0, min: 0, max: 2, decimals: 2 },
-            wrapEdges:         { type: 'toggle', label: 'Wrap edges', default: true },
-            seed:              { type: 'int',   label: 'Seed', default: 0, min: 0, max: 9999 },
-            stepsPerSecond:    { type: 'float', label: 'Steps/sec', default: 30, min: 1, max: 60, decimals: 0 },
-            iterationsPerStep: { type: 'int',   label: 'Iterations/step', default: 4, min: 1, max: 12 },
-            colour: { type: 'colourOrGradient', label: 'Colour', default: { mode: 'palette', index: 1 } },
+            resolution:        { type: 'int',   labelKey: 'kinetic.param.reactionDiffusion.resolution.label', default: 12, min: 4, max: 20 },
+            feedRate:          { type: 'float', labelKey: 'kinetic.param.reactionDiffusion.feedRate.label',  default: 0.037, min: 0.01, max: 0.09, decimals: 4 },
+            killRate:          { type: 'float', labelKey: 'kinetic.param.reactionDiffusion.killRate.label',  default: 0.06,  min: 0.03, max: 0.08, decimals: 4 },
+            diffusionA:        { type: 'float', labelKey: 'kinetic.param.reactionDiffusion.diffusionA.label', default: 1.0, min: 0.1, max: 2, decimals: 2 },
+            diffusionB:        { type: 'float', labelKey: 'kinetic.param.reactionDiffusion.diffusionB.label', default: 0.5, min: 0.1, max: 2, decimals: 2 },
+            seedDensity:       { type: 'float', labelKey: 'kinetic.param.reactionDiffusion.seedDensity.label', default: 0.02, min: 0, max: 0.3, decimals: 3, hintKey: 'kinetic.param.reactionDiffusion.seedDensity.hint' },
+            injectAmount:      { type: 'float', labelKey: 'kinetic.param.reactionDiffusion.injectAmount.label', default: 1.0, min: 0, max: 2, decimals: 2 },
+            wrapEdges:         { type: 'toggle', labelKey: 'kinetic.param.reactionDiffusion.wrapEdges.label', default: true },
+            seed:              { type: 'int',   labelKey: 'kinetic.param.reactionDiffusion.seed.label', default: 0, min: 0, max: 9999 },
+            stepsPerSecond:    { type: 'float', labelKey: 'kinetic.param.reactionDiffusion.stepsPerSecond.label', default: 30, min: 1, max: 60, decimals: 0 },
+            iterationsPerStep: { type: 'int',   labelKey: 'kinetic.param.reactionDiffusion.iterationsPerStep.label', default: 4, min: 1, max: 12 },
+            colour: { type: 'colourOrGradient', labelKey: 'kinetic.param.reactionDiffusion.colour.label', default: { mode: 'palette', index: 1 } },
         },
         createField: createReactionDiffusionField,
     },
 
-// modifiers ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// modifiers
 
     gravity: {
-        id: 'gravity', label: 'Gravity', icon: '⇩', color: CATEGORY_COLOURS.modifier,
+        id: 'gravity', labelKey: 'kinetic.node.gravity.label', icon: 'gravity', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateful', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'Gravity is the force that attracts a body towards the centre of the earth, or towards any other physical body having mass.',
+        hintKey: 'kinetic.node.gravity.hint',
         params: {
-            accel: { type: 'float', label: 'Strength', default: 20, min: 0, max: 100, decimals: 1 },
-            directionDeg: { type: 'knob', label: 'Direction', default: 90, min: -180, max: 180, unit: '°', wrap: true, decimals: 0, hint: '90° = straight down.' },
+            accel: { type: 'float', labelKey: 'kinetic.param.gravity.accel.label', default: 20, min: 0, max: 100, decimals: 1 },
+            directionDeg: { type: 'knob', labelKey: 'kinetic.param.gravity.directionDeg.label', default: 90, min: -180, max: 180, unit: '°', wrap: true, decimals: 0, hintKey: 'kinetic.param.gravity.directionDeg.hint' },
             ...modifierSharedParams, ...edgeParams('none'),
         },
         createField: createGravityField,
     },
 
     wind: {
-        id: 'wind', label: 'Wind', icon: '≋', color: CATEGORY_COLOURS.modifier,
+        id: 'wind', labelKey: 'kinetic.node.wind.label', icon: 'wind', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateful', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'A constant directional force with gust parameters.',
+        hintKey: 'kinetic.node.wind.hint',
         params: {
-            strength: { type: 'float', label: 'Strength', default: 15, min: 0, max: 100, decimals: 1 },
-            directionDeg: { type: 'knob', label: 'Direction', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
-            gust: { type: 'float', label: 'Gustiness', default: 0.3, min: 0, max: 1, decimals: 2, hint: '0 = perfectly steady wind.' },
+            strength: { type: 'float', labelKey: 'kinetic.param.wind.strength.label', default: 15, min: 0, max: 100, decimals: 1 },
+            directionDeg: { type: 'knob', labelKey: 'kinetic.param.wind.directionDeg.label', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
+            gust: { type: 'float', labelKey: 'kinetic.param.wind.gust.label', default: 0.3, min: 0, max: 1, decimals: 2, hintKey: 'kinetic.param.wind.gust.hint' },
             ...modifierSharedParams, ...edgeParams('none'),
         },
         createField: createWindField,
     },
 
     drag: {
-        id: 'drag', label: 'Drag', icon: '◗', color: CATEGORY_COLOURS.modifier,
+        id: 'drag', labelKey: 'kinetic.node.drag.label', icon: 'drag', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateful', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'Damps velocity over time (air resistance).',
+        hintKey: 'kinetic.node.drag.hint',
         params: {
-            coefficient: { type: 'float', label: 'Coefficient', default: 0.8, min: 0, max: 5, decimals: 2 },
+            coefficient: { type: 'float', labelKey: 'kinetic.param.drag.coefficient.label', default: 0.8, min: 0, max: 5, decimals: 2 },
             ...modifierSharedParams, ...edgeParams('none'),
         },
         createField: createDragField,
     },
 
     vortex: {
-        id: 'vortex', label: 'Vortex', icon: '❃', color: CATEGORY_COLOURS.modifier,
+        id: 'vortex', labelKey: 'kinetic.node.vortex.label', icon: 'vortex', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateful', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'A rotational (tangential) force around a point.',
+        hintKey: 'kinetic.node.vortex.hint',
         params: {
-            centerX: { type: 'float', label: 'Center X', default: 4.5, min: -20, max: 20, decimals: 2 },
-            centerY: { type: 'float', label: 'Center Y', default: 4.5, min: -20, max: 20, decimals: 2 },
-            strength: { type: 'float', label: 'Strength', default: 12, min: -60, max: 60, decimals: 1, hint: 'Negative reverses spin direction.' },
+            centerX: { type: 'float', labelKey: 'kinetic.param.vortex.centerX.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+            centerY: { type: 'float', labelKey: 'kinetic.param.vortex.centerY.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+            strength: { type: 'float', labelKey: 'kinetic.param.vortex.strength.label', default: 12, min: -60, max: 60, decimals: 1, hintKey: 'kinetic.param.vortex.strength.hint' },
             ...modifierSharedParams, ...edgeParams('none'),
         },
         createField: createVortexField,
     },
 
     magnetic: {
-        id: 'magnetic', label: 'Magnetic', icon: '⌬', color: CATEGORY_COLOURS.modifier,
+        id: 'magnetic', labelKey: 'kinetic.node.magnetic.label', icon: 'magnetic', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateful', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'Pulls or pushes particles toward/from a point, or (Poles mode) a rotatable positive/negative dipole.',
+        hintKey: 'kinetic.node.magnetic.hint',
         params: {
-            mode: { type: 'select', label: 'Mode', default: 'point', options: [
-                { value: 'point', label: 'Point' },
-                { value: 'poles', label: 'Poles (dipole)' },
+            mode: { type: 'select', labelKey: 'kinetic.param.magnetic.mode.label', default: 'point', options: [
+                { value: 'point', labelKey: 'kinetic.param.magnetic.mode.option.point' },
+                { value: 'poles', labelKey: 'kinetic.param.magnetic.mode.option.poles' },
             ] },
-            originX: { type: 'float', label: 'Origin X', default: 4.5, min: -20, max: 20, decimals: 2 },
-            originY: { type: 'float', label: 'Origin Y', default: 4.5, min: -20, max: 20, decimals: 2 },
-            strength: { type: 'float', label: 'Strength', default: 25, min: 0, max: 150, decimals: 1 },
-            falloff: { type: 'select', label: 'Falloff', default: 'inverseSquare', options: [
-                { value: 'linear', label: 'Linear' },
-                { value: 'inverseSquare', label: 'Inverse square' },
+            originX: { type: 'float', labelKey: 'kinetic.param.magnetic.originX.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+            originY: { type: 'float', labelKey: 'kinetic.param.magnetic.originY.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+            strength: { type: 'float', labelKey: 'kinetic.param.magnetic.strength.label', default: 25, min: 0, max: 150, decimals: 1 },
+            falloff: { type: 'select', labelKey: 'kinetic.param.magnetic.falloff.label', default: 'inverseSquare', options: [
+                { value: 'linear', labelKey: 'kinetic.param.magnetic.falloff.option.linear' },
+                { value: 'inverseSquare', labelKey: 'kinetic.param.magnetic.falloff.option.inverseSquare' },
             ] },
-            polarity: { type: 'select', label: 'Polarity (Point mode)', default: 'attract', options: [
-                { value: 'attract', label: 'Attract' },
-                { value: 'repel', label: 'Repel' },
+            polarity: { type: 'select', labelKey: 'kinetic.param.magnetic.polarity.label', default: 'attract', options: [
+                { value: 'attract', labelKey: 'kinetic.param.magnetic.polarity.option.attract' },
+                { value: 'repel', labelKey: 'kinetic.param.magnetic.polarity.option.repel' },
             ] },
-            poleAngleDeg: { type: 'knob', label: 'Pole angle (Poles mode)', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
-            poleGap: { type: 'float', label: 'Pole gap (Poles mode)', default: 4, min: 0.5, max: 20, decimals: 2 },
+            poleAngleDeg: { type: 'knob', labelKey: 'kinetic.param.magnetic.poleAngleDeg.label', default: 0, min: -180, max: 180, unit: '°', wrap: true, decimals: 0 },
+            poleGap: { type: 'float', labelKey: 'kinetic.param.magnetic.poleGap.label', default: 4, min: 0.5, max: 20, decimals: 2 },
             ...modifierSharedParams, ...edgeParams('none'),
         },
         createField: createMagneticField,
     },
 
     explode: {
-        id: 'explode', label: 'Explode', icon: '✷', color: CATEGORY_COLOURS.modifier,
+        id: 'explode', labelKey: 'kinetic.node.explode.label', icon: 'explode', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateful', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'Blasts the input\'s particles outward from a point and fades.',
+        hintKey: 'kinetic.node.explode.hint',
         params: {
-            originX: { type: 'float', label: 'Origin X', default: 4.5, min: -20, max: 20, decimals: 2 },
-            originY: { type: 'float', label: 'Origin Y', default: 4.5, min: -20, max: 20, decimals: 2 },
-            impulseStrength: { type: 'float', label: 'Blast strength', default: 30, min: 0, max: 150, decimals: 1 },
-            triggerTick: { type: 'int', label: 'Trigger at tick', default: 0, min: 0, max: 1920 },
-            lifespan: { type: 'float', label: 'Lifespan', default: 2, min: 0.1, max: 20, decimals: 1, unit: 's' },
-            decay: { type: 'float', label: 'Decay', default: 0.9, min: 0, max: 0.999, decimals: 3, hint: 'Higher = particles slow down faster after the blast.' },
+            originX: { type: 'float', labelKey: 'kinetic.param.explode.originX.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+            originY: { type: 'float', labelKey: 'kinetic.param.explode.originY.label', default: 4.5, min: -20, max: 20, decimals: 2 },
+            impulseStrength: { type: 'float', labelKey: 'kinetic.param.explode.impulseStrength.label', default: 30, min: 0, max: 150, decimals: 1 },
+            triggerTick: { type: 'int', labelKey: 'kinetic.param.explode.triggerTick.label', default: 0, min: 0, max: 1920 },
+            lifespan: { type: 'float', labelKey: 'kinetic.param.explode.lifespan.label', default: 2, min: 0.1, max: 20, decimals: 1, unit: 's' },
+            decay: { type: 'float', labelKey: 'kinetic.param.explode.decay.label', default: 0.9, min: 0, max: 0.999, decimals: 3, hintKey: 'kinetic.param.explode.decay.hint' },
             ...modifierSharedParams, ...edgeParams('none'),
         },
         createField: createExplodeField,
     },
 
     collision: {
-        id: 'collision', label: 'Collision', icon: '⊗', color: CATEGORY_COLOURS.modifier,
+        id: 'collision', labelKey: 'kinetic.node.collision.label', icon: 'collision', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateful', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'Makes every particle in this channel+scope group bounce off each other.',
+        hintKey: 'kinetic.node.collision.hint',
         params: {
-            radius: { type: 'float', label: 'Particle radius', default: 0.4, min: 0.05, max: 3, decimals: 2 },
-            restitution: { type: 'float', label: 'Bounciness', default: 0.7, min: 0, max: 1, decimals: 2 },
+            radius: { type: 'float', labelKey: 'kinetic.param.collision.radius.label', default: 0.4, min: 0.05, max: 3, decimals: 2 },
+            restitution: { type: 'float', labelKey: 'kinetic.param.collision.restitution.label', default: 0.7, min: 0, max: 1, decimals: 2 },
             ...modifierSharedParams, ...edgeParams('none'),
         },
         createField: createCollisionField,
     },
 
     atomise: {
-        id: 'atomise', label: 'Atomise', icon: '·°·', color: CATEGORY_COLOURS.modifier,
+        id: 'atomise', labelKey: 'kinetic.node.atomise.label', icon: 'atomise', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateful', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'Continuously dissolves the input into fine dust.',
+        hintKey: 'kinetic.node.atomise.hint',
         params: {
-            kickStrength: { type: 'float', label: 'Kick strength', default: 4, min: 0, max: 40, decimals: 1 },
-            spread: { type: 'float', label: 'Spread', default: 1, min: 0, max: 1, decimals: 2, hint: '0 = every atom moves at the same speed, 1 = fully varied.' },
-            lifespan: { type: 'float', label: 'Lifespan', default: 1.2, min: 0.1, max: 10, decimals: 1, unit: 's' },
-            seed: { type: 'int', label: 'Seed', default: 0, min: 0, max: 9999 },
+            kickStrength: { type: 'float', labelKey: 'kinetic.param.atomise.kickStrength.label', default: 4, min: 0, max: 40, decimals: 1 },
+            spread: { type: 'float', labelKey: 'kinetic.param.atomise.spread.label', default: 1, min: 0, max: 1, decimals: 2, hintKey: 'kinetic.param.atomise.spread.hint' },
+            lifespan: { type: 'float', labelKey: 'kinetic.param.atomise.lifespan.label', default: 1.2, min: 0.1, max: 10, decimals: 1, unit: 's' },
+            seed: { type: 'int', labelKey: 'kinetic.param.atomise.seed.label', default: 0, min: 0, max: 9999 },
             ...modifierSharedParams, ...edgeParams('none'),
         },
         createField: createAtomiseField,
     },
 
     turbulence: {
-        id: 'turbulence', label: 'Turbulence', icon: '〰', color: CATEGORY_COLOURS.modifier,
+        id: 'turbulence', labelKey: 'kinetic.node.turbulence.label', icon: 'turbulence', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateless', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'Warps the input\'s sampled position with drifting noise.',
+        hintKey: 'kinetic.node.turbulence.hint',
         params: {
-            amount: { type: 'float', label: 'Amount', default: 1.5, min: 0, max: 10, decimals: 2 },
-            scale: { type: 'float', label: 'Noise scale', default: 0.5, min: 0.05, max: 5, decimals: 2 },
-            speed: { type: 'float', label: 'Speed', default: 0.02, min: -1, max: 1, decimals: 3 },
-            seed: { type: 'int', label: 'Seed', default: 0, min: 0, max: 9999 },
+            amount: { type: 'float', labelKey: 'kinetic.param.turbulence.amount.label', default: 1.5, min: 0, max: 10, decimals: 2 },
+            scale: { type: 'float', labelKey: 'kinetic.param.turbulence.scale.label', default: 0.5, min: 0.05, max: 5, decimals: 2 },
+            speed: { type: 'float', labelKey: 'kinetic.param.turbulence.speed.label', default: 0.02, min: -1, max: 1, decimals: 3 },
+            seed: { type: 'int', labelKey: 'kinetic.param.turbulence.seed.label', default: 0, min: 0, max: 9999 },
         },
         createField: createTurbulenceField,
     },
 
     shiver: {
-        id: 'shiver', label: 'Shiver', icon: '⚡', color: CATEGORY_COLOURS.modifier,
+        id: 'shiver', labelKey: 'kinetic.node.shiver.label', icon: 'shiver', color: CATEGORY_COLOURS.modifier,
         category: 'modifier', subcategory: null, kind: 'stateless', role: 'modifier',
         hasInput: true, isMultiInput: false,
-        hint: 'Small, fast per-pad jitter.',
+        hintKey: 'kinetic.node.shiver.hint',
         params: {
-            jitter: { type: 'float', label: 'Jitter amount', default: 0.4, min: 0, max: 3, decimals: 2 },
-            rateHz: { type: 'float', label: 'Rate', default: 12, min: 0.5, max: 60, decimals: 1, unit: 'Hz' },
-            seed: { type: 'int', label: 'Seed', default: 0, min: 0, max: 9999 },
+            jitter: { type: 'float', labelKey: 'kinetic.param.shiver.jitter.label', default: 0.4, min: 0, max: 3, decimals: 2 },
+            rateHz: { type: 'float', labelKey: 'kinetic.param.shiver.rateHz.label', default: 12, min: 0.5, max: 60, decimals: 1, unit: 'Hz' },
+            seed: { type: 'int', labelKey: 'kinetic.param.shiver.seed.label', default: 0, min: 0, max: 9999 },
         },
         createField: createShiverField,
     },
 
-// miscellaneous ––––––––––––––––––––––––––––––––––––––––––––––––––––
+// miscellaneous
 
     groupInput: {
-        id: 'groupInput', label: 'Group Input', icon: '⇥', color: CATEGORY_COLOURS.utility,
+        id: 'groupInput', labelKey: 'kinetic.node.groupInput.label', icon: 'groupInput', color: CATEGORY_COLOURS.utility,
         category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
         hasInput: false, isMultiInput: false, internal: true,
-        hint: 'Stands in for whatever is wired into this composite from outside. Created automatically by grouping.',
+        hintKey: 'kinetic.node.groupInput.hint',
         params: {},
         createField: createGroupInputField,
     },
 
     groupInputB: {
-        id: 'groupInputB', label: 'Group Input B', icon: '⇥', color: CATEGORY_COLOURS.utility,
+        id: 'groupInputB', labelKey: 'kinetic.node.groupInputB.label', icon: 'groupInputB', color: CATEGORY_COLOURS.utility,
         category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
         hasInput: false, isMultiInput: false, internal: true,
-        hint: 'Stands in for whatever is wired into this composite\'s second (B) input port from outside. Created automatically by grouping.',
+        hintKey: 'kinetic.node.groupInputB.hint',
         params: {},
         createField: createGroupInputBField,
     },
 
     composite: {
-        id: 'composite', label: 'Composite', icon: '▣', color: CATEGORY_COLOURS.utility,
+        id: 'composite', labelKey: 'kinetic.node.composite.label', icon: 'composite', color: CATEGORY_COLOURS.utility,
         category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
         hasInput: false, isMultiInput: false, internal: true,
-        hint: 'A grouped sub-graph. Open it to edit its contents. Created automatically by grouping.',
+        hintKey: 'kinetic.node.composite.hint',
         params: {},
         createField: createCompositeField,
     },
 
     output: {
-        id: 'output', label: 'Output', icon: '⏹', color: CATEGORY_COLOURS.utility,
+        id: 'output', labelKey: 'kinetic.node.output.label', icon: 'output', color: CATEGORY_COLOURS.utility,
         category: 'utility', subcategory: null, kind: 'stateless', role: 'utility',
         hasInput: true, isMultiInput: false,
         params: {
             target: {
-                type: 'select', label: 'Target', default: 'canvas',
-                options: [{ value: 'canvas', label: 'Canvas (all devices)' }],
+                type: 'select', labelKey: 'kinetic.param.output.target.label', default: 'canvas',
+                options: [{ value: 'canvas', labelKey: 'kinetic.param.output.target.option.canvas' }],
             },
         },
         createField: createOutputField,
     },
+
+// airbot
+
+    airbot: AIRBOT_NODE_DEF,
 };
 
 // ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
-/**
-    the resolveField implementation compileGraph.js expects. matches its
-    `(instance, fieldA, fieldB, context) => Field|null` signature exactly.
-    builds this instance's resolveParam(key, t) from its params + automation
-    and passes it as createField's 5th argument.
-*/
 export function resolveField(instance, fieldA, fieldB, context) {
     if (instance?.nodeId === 'composite') {
         return resolveCompositeField(instance, fieldA, fieldB, context);

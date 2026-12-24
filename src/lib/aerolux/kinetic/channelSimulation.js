@@ -1,21 +1,5 @@
 // src/lib/aerolux/kinetic/channelSimulation.js
-// ============================================================================
-// KINETIC ENGINE: CHANNEL/GROUP SIMULATION
-// this is used for the per-channel associated interaction now present in 
-// the new modifier nodes. this is how the order of things happen in within
-// one tick for one group:
-//
-// 1. seed:         every member owner spawns new particles from its upstream input into
-//                  the shared pool.
-// 2. force:        every member's force generator is applied once to the whole pool.
-//                  this is what makes co-simulation function.
-// 3. integrate:    advances the positions or the ages and resolves bounds
-// 4. collide:      if any member in the group is a collision node, pairwise resolution
-//                  runs once against the whole pool.
-// 5. retire:       any member that has opted into ageing-out despawns its own
-//                  expired particles.
-//
-// ============================================================================
+// MAIN ENGINE FILE
 
 import {
     createParticlePool, groupKey, seedFromField, applyForce,
@@ -23,13 +7,6 @@ import {
     computeLiveCap, updateVisibility
 } from './particlePhysics.js';
 
-/**
-    this just makes sure that context.channelGroups exists
-    if it doesnt, it creates one
-
-@param {Object} context
-@returns {Map<string, GroupState>}
-*/
 export function ensureChannelGroups(context) {
     if (!context.channelGroups) context.channelGroups = new Map();
     return context.channelGroups;
@@ -47,29 +24,11 @@ export function registerGroupMember(channelGroups, channel, scope, nodeType, mem
     return group;
 }
 
-/**
-    this is for when a modifier node wants to opt into hard walls,
-    and it can specify its own wallBounds param.
-
-@param {{minX:number,maxX:number,minY:number,maxY:number}|null} wallBounds
-*/
 export function resolveBounds(wallBounds) {
     return wallBounds ?? null;
 }
 
-/**
-    runs one full seed -> refresh -> force -> integrate -> track visibility -> collide -> retire cycle for one group
-    safeguarded so that subsequent advance calls in the same tick are considered as one
-    in case multiple members of the group try to trigger this at the same time
-
-@param {GroupState} group
-@param {number} dt
-@param {number} stepId
-@param {{minX:number,maxX:number,minY:number,maxY:number}} bounds
-@param {'clamp'|'bounce'|'none'} edgeMode
-@param {number} edgeRestitution
-@param {number} t
-*/
+/* seed->refresh->force->integrate->track->collide->retire per group per tick; repeat advance() in same tick counts as one */
 export function stepGroup(group, dt, stepId, bounds, edgeMode = 'clamp', edgeRestitution = 0.6, t = 0, devices = []) {
     if (group._lastStepRun === stepId) return;
     group._lastStepRun = stepId;

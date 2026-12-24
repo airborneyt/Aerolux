@@ -1,32 +1,24 @@
 // src/lib/aerolux/kinetic/noteImport.js
-// MIDI clip -> note pattern. replaces clipImport's field adapter: a clip is
-// just a pattern authored elsewhere.
 import { getDeviceGrid, localToCanvas } from './sampleDevice.js';
 import { newNoteId } from './noteEdit.js';
 import { NOTE_PATTERN_VERSION } from './nodes/generators/notePattern.js';
-import { ZONE } from '../midi-layout.js';
+import { ZONE, LEGACY_EXTRA_ROW_NOTES } from '../midi-layout.js';
 
 const ORIGIN_DEVICE = { position: { x: 0, y: 0 }, rotation: 0 };
 
-// exportNote -> canvas cell for a device at the origin, unrotated (the same
-// assumption clipImport always made). mode is skipped so note 27 -> logo.
 function noteToCellMap() {
     const map = new Map();
     for (const c of getDeviceGrid()) {
         if (c.exportNote == null || c.zone === ZONE.CORNER || c.zone === ZONE.MODE) continue;
         if (!Number.isInteger(c.x) || !Number.isInteger(c.y)) continue;
         const p = localToCanvas(c, ORIGIN_DEVICE);
-        map.set(c.exportNote, { x: Math.round(p.x), y: Math.round(p.y) });
+        const pos = { x: Math.round(p.x), y: Math.round(p.y) };
+        map.set(c.exportNote, pos);
+        if (c.zone === ZONE.BOTTOM) map.set(LEGACY_EXTRA_ROW_NOTES[c.x - 1], pos);
     }
     return map;
 }
 
-/**
- * @param {{noteOns:Array<{absTime,noteNum,velocity}>, timeDiv:number}} clip  from parseClipFile
- * @param {{timeDiv?:number, timeStretch?:number, transpose?:number}} [opts]
- *   timeDiv = target PPQ. pass clip.timeDiv for 1:1 ticks (legacy behaviour).
- * @returns {{pattern:object, dropped:number}}  dropped = events with no addressable cell
- */
 export function midiToPattern(clip, { timeDiv = 96, timeStretch = 1, transpose = 0 } = {}) {
     const cells = noteToCellMap();
     const ratio = (timeDiv / (clip.timeDiv || 96)) * (timeStretch || 1);
@@ -45,8 +37,17 @@ export function midiToPattern(clip, { timeDiv = 96, timeStretch = 1, transpose =
         const cell = cells.get(ev.noteNum + transpose);
         if (!cell) { dropped++; continue; }
         const cur = open.get(ev.noteNum);
-        if (cur) { close(cur, ev.absTime); open.delete(ev.noteNum); } // off, or retrigger
-        if (ev.velocity > 0) open.set(ev.noteNum, { cell, start: ev.absTime, vel: ev.velocity });
+        if (ev.velocity === 0) {
+            if (cur) { close(cur, ev.absTime); open.delete(ev.noteNum); }
+            continue;
+        }
+        if (cur) {
+            // extend the run while colour matches; close and start a new note when the palette colour changes
+            if (cur.vel === ev.velocity) continue;
+            close(cur, ev.absTime);
+            open.delete(ev.noteNum);
+        }
+        open.set(ev.noteNum, { cell, start: ev.absTime, vel: ev.velocity });
     }
     for (const o of open.values()) close(o, Math.max(lastTick, o.start + 1));
 

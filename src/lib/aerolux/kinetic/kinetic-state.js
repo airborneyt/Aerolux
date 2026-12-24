@@ -1,21 +1,12 @@
 // src/lib/aerolux/kinetic/kinetic-state.js
-// ============================================================================
-// KINETIC ENGINE: UNDO/REDO TRACKER
-//
-// this is the kinetic equivalent for the undo/redo stack and session history
-// since velocity and kinetic are not interchangeable, both editors' history
-// have to be treated separately.
-//
-// usage:
-//   const kineticState = createU
-// ============================================================================
+// MAIN ENGINE FILE
+// undo/redo tracker for kinetic
+
+import { t } from '../../../stores/locale.svelte.js';
 
 const MAX_UNDO    = 40;
 const MAX_HISTORY = 12;
 
-/**
- * @param {{ getSnapshot: () => *, applySnapshot: (snap:*) => void, afterRestore?: () => void, onToast: () => void, onHistoryChange: () => void, onStackChange: () => void }} config
- */
 export function createUndoEngine({ 
     getSnapshot, 
     applySnapshot, 
@@ -36,31 +27,32 @@ export function createUndoEngine({
 
     function undo() {
         if (!undoStack.length) {
-            onToast('Nothing to undo', 'info', 1200);
+            onToast(t('toasts.kinetic.nothingToUndo'), 'info', 1200);
             return;
         }
         redoStack.push(getSnapshot());
         applySnapshot(undoStack.pop());
         afterRestore?.();
-        onToast('Undone', 'info', 1000);
+        onToast(t('toasts.kinetic.undone'), 'info', 1000);
+        return true;
     }
 
     function redo() {
         if (!redoStack.length) {
-            onToast('Nothing to redo', 'info', 1200);
+            onToast(t('toasts.kinetic.nothingToRedo'), 'info', 1200);
             return false;
         }
         undoStack.push(getSnapshot());
         applySnapshot(redoStack.pop());
         afterRestore?.();
-        onToast('Redone', 'info', 1000);
+        onToast(t('toasts.kinetic.redone'), 'info', 1000);
         return true;
     }
 
     function canUndo() { return undoStack.length > 0; }
     function canRedo() { return redoStack.length > 0; }
 
-    // session history ––––––––––––––––––––––––––––––––––––––––––––––
+    // session history
 
     function pushHistory(entry) {
         history.unshift(entry);
@@ -73,8 +65,6 @@ export function createUndoEngine({
         onHistoryChange?.([]);
     }
 
-    // Loading or creating a project starts a new editing session. Clear all
-    // undoable state as well as the visible session history in one operation.
     function clear() {
         undoStack = [];
         redoStack = [];
@@ -87,7 +77,7 @@ export function createUndoEngine({
         return [...history];
     }
 
-    // public API –––––––––––––––––––––––––––––––––––––––––––––––––––
+    // public API
 
     return { 
         pushUndo, 

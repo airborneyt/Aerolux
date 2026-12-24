@@ -1,24 +1,6 @@
 // src/lib/aerolux/kinetic/colourMath.js
-// ============================================================================
-// KINETIC ENGINE: COLOUR MATH
-// small, dependency-free RGB63<->HSL conversion for colour nodes.
-//
-// deliberately NOT imported from Velocity's lib/aerolux/palette.js, even
-// though that file has equivalent functions. Kinetic's engine (field.js,
-// nodeRegistry.js, this file) never imports from a store or from Velocity's
-// modules, so it stays independent with zero app context, exactly
-// like every other engine file in this project. this decision may be reversed
-// in the future, but for now is good enough.
-//
-// operates directly in 6-bit (0-63) space.
-// ============================================================================
+// MAIN ENGINE FILE
 
-/**
- * @param {number} r 0-63
- * @param {number} g 0-63
- * @param {number} b 0-63
- * @returns {{h:number, s:number, l:number}} each 0-1
- */
 export function rgb63ToHsl(r, g, b) {
     const rn = r / 63, gn = g / 63, bn = b / 63;
     const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
@@ -47,12 +29,6 @@ function hue2rgb(p, q, t) {
     return p;
 }
 
-/**
- * @param {number} h 0-1
- * @param {number} s 0-1
- * @param {number} l 0-1
- * @returns {[number,number,number]} each 0-63, rounded
- */
 export function hslToRgb63(h, s, l) {
     if (s === 0) {
         const v = Math.round(l * 63);

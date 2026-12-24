@@ -7,7 +7,8 @@ const near = v => Math.abs(v - Math.round(v)) < 1e-6;
 export function deviceCells(device) {
     const out = [];
     for (const c of getDeviceGrid()) {
-        if (c.sysexPad == null || c.zone === 'corner') continue;
+        // Mode is a preview-only fractional cell, not an ordinary note-roll row.
+        if (c.sysexPad == null || c.zone === 'corner' || c.zone === 'mode') continue;
         if (!near(c.x) || !near(c.y)) continue;
         const p = localToCanvas(c, device);
         out.push({ x: Math.round(p.x), y: Math.round(p.y) });
@@ -15,11 +16,6 @@ export function deviceCells(device) {
     return out;
 }
 
-/**
-    unique canvas rows for all enabled devices, plus orphan rows for notes no enabled device addresses.
-    with `filterDeviceId`, only that device's rows (and orphans) are returned
-    @returns {Array<{key:string,x:number,y:number,deviceIds:string[],orphan:boolean,group:string}>}
-*/
 export function buildRows(devices, notes = [], filterDeviceId = null) {
     const rows = new Map();
     for (const d of devices) {
@@ -43,11 +39,6 @@ export function buildRows(devices, notes = [], filterDeviceId = null) {
     return [...addressable, ...[...orphans.values()].sort(cmp)];
 }
 
-/**
-    flat row list, or (with 2+ device groups) collapsible per-device sections
-    a shared cell stays one row, listed under its first device
-    @returns {Array<{type:'row',id:string,row:object}|{type:'header',id:string,groupId:string,label:string,count:number,collapsed:boolean}>}
-*/
 export function buildLayout(rows, devices, collapsed = new Set()) {
     const flat = () => rows.map(row => ({ type: 'row', id: row.key, row }));
     const groups = [...new Set(rows.filter(r => !r.orphan).map(r => r.group))];

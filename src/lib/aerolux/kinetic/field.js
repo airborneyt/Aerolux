@@ -1,32 +1,13 @@
 // src/lib/aerolux/kinetic/field.js
-// ============================================================================
-// KINETIC ENGINE: FIELD ENGINE
-//
-// a field is either:
-//   stateless : { kind: 'stateless', sample(x, y, t) -> RGB63 | null }
-//   stateful  : { kind: 'stateful', advance(dt, context) -> void,
-//                 sample(x, y) -> RGB63 | null }
-//
-// colour stays in this continuous space through the whole graph; snapping to a
-// discrete palette index happens exactly once, at export, never here.
-// ============================================================================
+// MAIN ENGINE FILE
+// stateless: sample(x,y,t). stateful: advance(dt,ctx) + sample. palette snap only at export, never here
 
-/**
-    always unlit. safe default for unwired inputs.
-    add this to every node that is NOT a generator.
-    this ensures light still passes with no changes.
-*/
+/* always unlit. safe default for unwired inputs. add this to every node that is NOT a generator. this ensures light still passes with no changes */
 export const nullField = Object.freeze({
     kind: 'stateless',
     sample() { return null; },
 });
 
-/**
-    a field that returns the same colour everywhere, always
-
-@param {[number,number,number]} rgb63
-@returns {Field}
-*/
 export function constantField(rgb63) {
     return {
         kind: 'stateless',
@@ -52,12 +33,6 @@ export function transformField(inputField, remap) {
     };
 }
 
-/**
-@param {Field|null} inputField
-@param {number | ((t:number) => number)} degreesOrFn
-@param {{x:number,y:number}} [pivot]
-@returns {Field}
-*/
 export function rotateField(inputField, degreesOrFn, pivot = { x: 0, y: 0 }) {
     return transformField(inputField, (x, y, t) => {
         const degrees = typeof degreesOrFn === 'function' ? degreesOrFn(t) : degreesOrFn;
@@ -70,13 +45,6 @@ export function rotateField(inputField, degreesOrFn, pivot = { x: 0, y: 0 }) {
     });
 }
 
-/**
-    wraps a mutable state object into a stateful field
-@param {*} initialState
-@param {(state:*, dt:number, context:*) => void} step
-@param {(state:*, x:number, y:number) => ([number,number,number]|null)} read
-@returns {Field}
-*/
 export function statefulField(initialState, step, read) {
     const state = initialState;
     return {
@@ -86,13 +54,6 @@ export function statefulField(initialState, step, read) {
     };
 }
 
-/**
-    colour-SPACE wrapper (remaps the colour an upstream field returns)
-
-@param {Field|null} inputField
-@param {(rgb:[number,number,number], x:number, y:number, t:number|undefined) => [number,number,number]} mapFn
-@returns {Field}
-*/
 export function colourMapField(inputField, mapFn) {
     if (!inputField) return nullField;
 
@@ -116,13 +77,6 @@ export function colourMapField(inputField, mapFn) {
     };
 }
 
-/**
-    time-space wrapper (remaps the time an upstream field is queried at)
-
-@param {Field|null} inputField
-@param {(t:number) => number} remapTime
-@returns {Field}
-*/
 export function timeMapField(inputField, remapTime) {
     if (!inputField) return nullField;
     if (inputField.kind === 'stateful') return inputField;
@@ -134,14 +88,6 @@ export function timeMapField(inputField, remapTime) {
     };
 }
 
-/**
-    time-bounds wrapper (makes a node active only within [startTick, endTick])
-
-@param {Field|null} inputField
-@param {number|null} [startTick]
-@param {number|null} [endTick]
-@returns {Field}
-*/
 export function gateField(inputField, startTick = null, endTick = null) {
     if (!inputField) return nullField;
     if (startTick == null && endTick == null) return inputField;
@@ -172,16 +118,6 @@ function clamp63(v) {
     return Math.max(0, Math.min(63, Math.round(v)));
 }
 
-/**
-    colour-SOURCE wrapper (replaces an upstream SHAPE field's colour entirely) 
-    reading it only for a brightness value in (0,1] (or null = unlit)
-
-@param {Field|null} shapeField  sample() returns brightness (0,1] or null
-@param {(t:number, triggerTick:number|null) => [number,number,number]} resolveColour
-@param {'synced'|'perTrigger'} [mode]
-@param {{resolution?:number, litThreshold?:number, cycleTicks?:number, holdMode?:'linked'|'full'}} [opts]
-@returns {Field}
-*/
 export function colourCycleField(shapeField, resolveColour, mode = 'synced', opts = {}) {
     if (!shapeField) return nullField;
     const { resolution = 40, litThreshold = 0.001, cycleTicks = null, holdMode = 'linked' } = opts;
@@ -224,20 +160,6 @@ export function colourCycleField(shapeField, resolveColour, mode = 'synced', opt
         };
     }
 
-    // perTrigger: tracks, per fixed grid cell:
-    //   wasLitRaw:     the shape's own last-known lit/unlit state, used
-    //                  only to detect fresh unlit->lit transitions
-    //                  (including re-triggers mid-hold). never used
-    //                  directly to decide whether to render.
-    //   triggerTick:   the tick of the most recent such transition.
-    //   brightness:    snapshot of the shape's brightness, updated only
-    //                  while raw-lit (frozen at its last real value during
-    //                  a 'full' hold, so a held pixel keeps whatever
-    //                  intensity it had at the moment it went dark rather
-    //                  than reading as undefined/zero).
-    //   active:        whether this pixel should currently render at all
-    //                  true while raw-lit, or (holdMode:'full' only)
-    //                  while still within cycleTicks of its triggerTick.
     return statefulField(
         { wasLitRaw: new Map(), triggerTick: new Map(), brightness: new Map(), active: new Map(), lastTick: 0 },
         (state, dt, ctx) => {

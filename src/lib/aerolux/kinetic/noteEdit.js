@@ -1,5 +1,4 @@
 // src/lib/aerolux/kinetic/noteEdit.js
-// immutable pattern operations. every op returns {ok, pattern, ...} or {ok:false, reason}
 import { notesOverlap } from './nodes/generators/notePattern.js';
 
 export const GRID_OPTIONS = [
@@ -162,11 +161,6 @@ export function addChord(pattern, cells, startTick, durationTicks) {
     return ids.length ? { ok: true, pattern: p, ids, skipped } : fail(reason ?? 'nothing to add');
 }
 
-/**
- * step-sequencer toggle: commits a chord the same way addChord does, except a cell
- * that already has a note starting exactly at 'startTick' is treated as "already on"
- * and gets removed
- */
 export function toggleChordStep(pattern, cells, startTick, durationTicks) {
     let p = pattern, added = 0, removed = 0, skipped = 0, reason = null;
     const addedIds = [], removedIds = [];

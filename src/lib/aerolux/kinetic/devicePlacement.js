@@ -1,15 +1,7 @@
 // src/lib/aerolux/kinetic/devicePlacement.js
-// ============================================================================
-// KINETIC ENGINE: DEVICE AUTO-PLACEMENT
-//
-// placement heuristic: suggests where a brand-new device should land on
-// the stage automatically. once a device has a position (whether
-// from this function or from a manual drag in the stage modal) that
-// position is just data like any other; this function is never consulted
-// again for that device. the stage modal is the only caller.
-// ============================================================================
-
-// local grid span (incl. side buttons/corners), canvas units.
+// MAIN ENGINE FILE
+// once a device has a position this is never consulted again for it; StageModal is the only caller
+// local grid span (incl. side buttons/corners), canvas units
 export const DEVICE_FOOTPRINT = { width: 10, height: 10 };
 export const DEVICE_GAP = 0;
 
@@ -19,16 +11,7 @@ export function rotatedFootprint(rotation, footprint) {
     return { width: footprint.width * c + footprint.height * s, height: footprint.width * s + footprint.height * c };
 }
 
-/**
-    packs a new device flush against the current stage bounds, wrapping to a
-    new row beneath the arrangement when the next device would exceed
-    `maxRowWidth`. rotated axis-aligned bounds are used for gapless placement 
-    at arbitrary angles
-
-@param {DeviceInstance[]} existingDevices
-@param {{footprint?, gap?, maxRowWidth?, newRotation?}} [opts]
-@returns {{x:number, y:number}}
-*/
+/* wrap to a new row past maxRowWidth; rotated AABB bounds keep packing gapless */
 export function computeAutoPosition(existingDevices, opts = {}) {
     const {
         footprint   = DEVICE_FOOTPRINT,

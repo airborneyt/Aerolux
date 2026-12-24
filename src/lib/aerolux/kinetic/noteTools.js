@@ -1,7 +1,4 @@
 // src/lib/aerolux/kinetic/noteTools.js
-// Power Tools: one-shot bulk pattern edits
-// spatial/colour math mirrors the equivalent live nodes (colour/hueShift.js,
-// transforms/rotate.js|scale.js|shift.js, temporal/clockScale.js|timeRemap.js)
 import { rgb63ToHsl, hslToRgb63 } from './colourMath.js';
 import { notesOverlap, validateColour } from './nodes/generators/notePattern.js';
 import { newNoteId } from './noteEdit.js';
@@ -54,13 +51,8 @@ function applyBulk(pattern, ids, mapFn) {
     return { ok: true, pattern: { ...pattern, notes: [...untouched, ...kept] }, affected, skipped };
 }
 
-// colour –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// colour
 
-/**
-    assigns a gradient colour to the targeted notes.
-    'synced' just tags each note with the gradient colour
-    'individual' replaces each origin note with a run of new notes
-*/
 export function assignGradient(pattern, ids, { gradientId, cycleMode = 'synced', cycleTicks = 96, stepTicks, gradients }) {
     if (cycleMode === 'individual') {
         if (!gradientId) return fail('gradientId required (initialise a gradient first)');
@@ -124,7 +116,7 @@ export function setRowDefaults(pattern, ids, rowKeys, colour) {
     return { ok: true, pattern: { ...pattern, rowDefaults }, affected: keys.length, skipped: 0 };
 }
 
-// transforms –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+// transforms
 
 export function hueShift(pattern, ids, degrees, palette) {
     return applyBulk(pattern, ids, n => {
@@ -282,7 +274,7 @@ export function timeRemap(pattern, ids, { curveType = 'linear', pinchAmount = 0.
     });
 }
 
-// other bulk tools –––––––––––––––––––––––––––––––––––––––––––––––––
+// other bulk tools
 
 export function humanizeVelocity(pattern, ids, range) {
     return applyBulk(pattern, ids, n => ({ velocity: clamp01(n.velocity + (Math.random() * 2 - 1) * range) }));

@@ -1,24 +1,8 @@
 // src/lib/aerolux/kinetic/sharedHelpers.js
-// ============================================================================
-// KINETIC ENGINE: SHARED HELPERS
+// MAIN ENGINE FILE
+// small dependency-free helpers used across individual node files under nodes/generators/, nodes/simulation/
 
-// small dependency-free helpers used across individual node files under
-// nodes/generators/, nodes/simulation/, etc. not used by anything engine-specific
-// or major.
-//
-// not imported from Velocity even though the other editor has similar functions.
-// this is so that both editors stay independent as much as possible.
-// ============================================================================
-
-/**
-    resolves a palette index to raw 6-bit RGB. Falls back to a visible grey
-    rather than silently disappearing if the index or palette is missing, so a
-    misconfigured node is obvious in preview instead of being invisible.
-
-@param {Array<{i,r,g,b}>|undefined} palette
-@param {number} idx
-@returns {[number,number,number]}
-*/
+/* resolves a palette index to raw 6-bit RGB */
 export function resolvePaletteColour(palette, idx) {
     const entry = palette?.[idx];
     if (!entry) return [40, 40, 40];
@@ -27,18 +11,7 @@ export function resolvePaletteColour(palette, idx) {
 
 export function clamp63(v) { return Math.max(0, Math.min(63, Math.round(v))); }
 
-/**
-    builds a (t, triggerTick) => RGB63 colour resolver from a
-    ColourOrGradientControl value.
-
-    this function only computes colour. whether a pixel should still be 
-    rendering at all once its shape has gone unlit is handled by 
-    colourCycleField (in field.js).
-
-@param {{mode?:string, index?:number, gradientId?:string, cycleMode?:string, cycleTicks?:number}|undefined} value
-@param {{palette?:Array, gradients?:Map}} context
-@returns {(t:number, triggerTick:number|null) => [number,number,number]}
-*/
+/* colour resolver only; whether a pixel still renders once unlit is caller's job */
 export function resolveColourOrGradient(value, context) {
     const v = value ?? { mode: 'palette', index: 8 };
 
@@ -67,29 +40,11 @@ export function resolveColourOrGradient(value, context) {
     };
 }
 
-/**
-    'perTrigger' cycling only makes sense once a node has actually
-    opted into it via its own colour param
-
-@param {{mode?:string, cycleMode?:string}|undefined} colourValue
-@returns {'synced'|'perTrigger'}
-*/
 export function resolveCycleMode(colourValue) {
     return colourValue?.mode === 'gradient' && colourValue.cycleMode === 'perTrigger'
         ? 'perTrigger' : 'synced';
 }
 
-/**
-    support for the two options of colourCycleField's 'perTrigger' mode.
-        - cycleTicks (how long the full gradient actually takes, so colourCycleField
-          knows when a held cycle is allowed to finish)
-        - holdMode ('linked' is the default, a pixel's colour stops the instant its
-          shape goes unlit. 'full' = once triggered, the gradient is played through
-          to completion regardless if whether the shape goes unlit first.)
-
-@param {{mode?:string, cycleTicks?:number, holdMode?:string}|undefined} colourValue
-@returns {{cycleTicks?:number, holdMode?:string}}
-*/
 export function resolveCycleOpts(colourValue) {
     if (colourValue?.mode !== 'gradient') return {};
     return {
@@ -98,9 +53,6 @@ export function resolveCycleOpts(colourValue) {
     };
 }
 
-// same fixed-step accumulator found in simClock.js, but made available here
-// as the inner equivalent for a single node that wants to step at its own
-// configurable rate (simClock was for the OUTER (whole graph) simulation clock)
 export function createStepAccumulator(stepsPerSecond) {
     const stepDt = 1 / Math.max(0.0001, stepsPerSecond);
     let acc = 0;
@@ -115,13 +67,6 @@ export function createStepAccumulator(stepsPerSecond) {
     };
 }
 
-/**
-    fixed-grid particle rasteriser + decay buffer for every particle-based simulation node.
-    this controls deposition, decay, and read-back. the nodes only handle how the particles move
-
-@param {number} resolution
-@param {number} decay
-*/
 export function createParticleBuffer(resolution, decay) {
     const size = resolution + 1;
     let grid = new Float64Array(size * size);

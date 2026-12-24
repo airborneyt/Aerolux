@@ -1,41 +1,14 @@
 // src/lib/aerolux/kinetic/particlePhysics.js
-// ============================================================================
-// KINETIC ENGINE: PARTICLE PHYSICS CORE
-// this is for any node that wants to apply physics-based transformations
-//
-// since this is a shared engine, nodes with this modifier are able to interact
-// with one another. therefore, this behaviour has been split into two modes;
-// a 'global' mode by default, and a 'type' mode. global mode means that any
-// and every node with the same 'global' setting that uses this physics
-// engine will interact with each other, and type mode means that only nodes
-// of the same type will interact with each other.
-// there is also individually assignable channels for the type mode so that
-// different particle pools can exist and interact without affecting other
-// particle pools.
-//
-// ============================================================================
+// MAIN ENGINE FILE
+// global mode: all pools interact. type mode: same-type (+channel) pools only
 
 export const DEFAULT_MAX_PARTICLES = 125; // should be enough for one device i think
 export const HARD_MAX_PARTICLES = 250;    // more devices if needed
 
-/**
-    the stable group key a modifier instance's particles/forces belong to
-
-@param {number|string} channel
-@param {'type'|'global'} scope
-@param {string} nodeType
-@returns {string}
-*/
 export function groupKey(channel, scope, nodeType) {
     return `${channel}:${scope === 'global' ? 'global' : nodeType}`;
 }
 
-/**
-    this creates an empty particle pool. one pool per group
-
-@param {number} [maxParticles]
-@returns {{particles: Map<string,Object>, maxParticles: number}}
-*/
 export function createParticlePool(maxParticles = DEFAULT_MAX_PARTICLES) {
     return {
         particles: new Map(), // seedKey -> particle
@@ -49,17 +22,7 @@ export function sampleUpstream(field, x, y, t) {
     return field.kind === 'stateful' ? field.sample(x, y) : field.sample(x, y, t);
 }
 
-/**
-    this function re-reads the colour for every particle that is still attached
-    from its origin cell's current value on the upstream field
-
-    a particle detaches and keeps its last colour forever after the moment either
-    its origin cell goes dark or it has moved meaningfully off its origin cell
-
-@param {{particles:Map}} pool
-@param {Map<string, {field:Field|null, resolution:number}>} ownerFields
-@param {number} t
-*/
+/* attached: re-read origin-cell colour. detached: keeps last colour */
 export function refreshAttachedColours(pool, ownerFields, t) {
     for (const p of pool.particles.values()) {
         if (!p.attached) continue;
@@ -77,14 +40,6 @@ export function refreshAttachedColours(pool, ownerFields, t) {
     }
 }
 
-/**
-    this applies one force generator to every particle that is currently
-    in the pool and mutates vx/vy only
-
-@param {{particles:Map}} pool
-@param {(particle:Object, dt:number) => {ax:number, ay:number}} forceFn
-@param {number} dt
-*/
 export function applyForce(pool, forceFn, dt) {
     for (const p of pool.particles.values()) {
         const { ax, ay } = forceFn(p, dt);
@@ -93,20 +48,7 @@ export function applyForce(pool, forceFn, dt) {
     }
 }
 
-/**
-    this integrates position from velocity, ages every particle and resolves
-    bounds. 
-    clamp holds a particle at the boundary and zeros the velocity, bounce
-    reflects the velocity instead (as though it was a wall)
-    bounds is the same as simulation nodes so that it doesnt become too
-    performance heavy
-
-@param {{particles:Map}} pool
-@param {number} dt
-@param {{minX:number,maxX:number,minY:number,maxY:number}} bounds
-@param {'clamp'|'bounce'|'none'} edgeMode
-@param {number} [restitution]  0-1, only used when edgeMode is bounce
-*/
+/* this integrates position from velocity, ages every particle and resolves bounds. clamp holds a particle at the boundary and zeros the velocity */
 export function integrate(pool, dt, bounds, edgeMode = 'clamp', restitution = 0.6) {
     for (const p of pool.particles.values()) {
         p.x += p.vx * dt;
@@ -122,20 +64,7 @@ export function integrate(pool, dt, bounds, edgeMode = 'clamp', restitution = 0.
     }
 }
 
-/**
-    this does pairwise elastic-esque collision resolution across the whole pool.
-    this is why every pool has a hard-limit of the max. no of particles (O(n^2))
-
-    two particles that are closer than the diameter get pushed apart along the
-    contact normal and have their velocities exchanged (scaled by restitution). 
-    since particles in aerolux are assumed to be scalar points without mass, 
-    this remains mostly elastic (and also lightweight instead of having proper 
-    physics solving)
-
-@param {{particles:Map}} pool
-@param {number} radius
-@param {number} [restitution]
-*/
+/* pairwise collision, O(n^2); hard pool-size limit exists for this */
 export function resolveCollisions(pool, radius, restitution = 0.7) {
     const list = [...pool.particles.values()];
     const minDist = radius * 2;
@@ -154,9 +83,7 @@ export function resolveCollisions(pool, radius, restitution = 0.7) {
             a.x -= nx * overlap * 0.5; a.y -= ny * overlap * 0.5;
             b.x += nx * overlap * 0.5; b.y += ny * overlap * 0.5;
 
-            // exchange the velocity component along the normal (equal-mass
-            // elastic approximation)
-            // scaled by restitution as mentioned
+            // exchange the velocity component along the normal (equal-mass elastic approximation) scaled by restitution as mentioned
             const avn = a.vx * nx + a.vy * ny;
             const bvn = b.vx * nx + b.vy * ny;
             const diff = (bvn - avn) * restitution;
@@ -166,33 +93,12 @@ export function resolveCollisions(pool, radius, restitution = 0.7) {
     }
 }
 
-/**
-    this removes particles owned by `ownerId` that is older than `maxAge`, or
-    whose colour has decayed below visibility if a decay curve is
-    supplied (potential future extention).
-    earlier it was mentioned in a previous function that a node has to opt-in
-    to a function if it wants to despawn a particle. this is that function
-
-@param {{particles:Map}} pool
-@param {string} ownerId
-@param {number} maxAge in seconds
-*/
 export function retireAged(pool, ownerId, maxAge) {
     for (const [key, p] of pool.particles) {
         if (p.ownerId === ownerId && p.age >= maxAge) pool.particles.delete(key);
     }
 }
 
-/**
-    this rasterises only the particles belonging to one owner in a lookup map.
-    through this performance can be kept under control. also it helps to return
-    back to the field output that's required after every node type regardless
-    of type or function, even after its physics are shaped by the whole group.
-
-@param {{particles:Map}} pool
-@param {string} ownerId
-@returns {Map<string,[number,number,number]>}
-*/
 export function rasterizeOwner(pool, ownerId) {
     const frame = new Map();
     for (const p of pool.particles.values()) {
@@ -202,17 +108,7 @@ export function rasterizeOwner(pool, ownerId) {
     return frame;
 }
 
-// force generator factories ––––––––––––––––––––––––––––––––––––––––
-// each returns a (particle, dt) -> {ax, ay} function for applyForce.
 
-
-/**
-    this provides a constant directional acceleration
-    - gravity uses this in the downwards direction
-    - wind uses this in an arbirtrary angle that can be optionally gusted
-
-@param {{accel:number, directionRad:number, gust?:number}} opts
-*/
 export function constantForce({ accel, directionRad, gust = 0 }) {
     const dirX = Math.cos(directionRad), dirY = Math.sin(directionRad);
     return (particle, dt) => {
@@ -221,18 +117,11 @@ export function constantForce({ accel, directionRad, gust = 0 }) {
     };
 }
 
-/** 
-    air resistance (velocity-proportional drag)
-    the coefficient is per-second decay strength
-*/
 export function dragForce({ coefficient }) {
     return (particle) => ({ ax: -particle.vx * coefficient, ay: -particle.vy * coefficient });
 }
 
-/** 
-    tangential force around a centre point
-    positive strength is clockwise    
-*/
+/* tangential force around a centre point positive strength is clockwise */
 export function vortexForce({ centerX, centerY, strength }) {
     return (particle) => {
         const dx = particle.x - centerX, dy = particle.y - centerY;
@@ -242,13 +131,7 @@ export function vortexForce({ centerX, centerY, strength }) {
     };
 }
 
-/**
-    this is a single-point radial force 
-    positive strength attracts towards the origin, negative repels.
-    for falloff:
-    - linear divides by distance
-    - inverseSquare divides by distance^2 (clamped to avoid singularities)
-*/
+/* radial force: + attracts, - repels. falloff: linear or inverseSquare */
 export function radialForce({ originX, originY, strength, falloff = 'inverseSquare' }) {
     return (particle) => {
         const dx = originX - particle.x, dy = originY - particle.y;
@@ -259,12 +142,7 @@ export function radialForce({ originX, originY, strength, falloff = 'inverseSqua
     };
 }
 
-/**
-    two-pole dipole force like a magnet's poles 
-    a positive pole and a negative pole sit at +-poleGap/2 along the axis 
-    defined by poleAngle, both centred on (originX, originY). 
-    net force is the sum of two radial forces
- */
+/* dipole: poles at +-poleGap/2 along poleAngle; net force is sum of both */
 export function dipoleForce({ originX, originY, poleAngle, poleGap, strength, falloff = 'inverseSquare' }) {
     const dirX = Math.cos(poleAngle), dirY = Math.sin(poleAngle);
     const half = poleGap / 2;
@@ -281,13 +159,6 @@ export function dipoleForce({ originX, originY, poleAngle, poleGap, strength, fa
     };
 }
 
-/**
-    yet another random seed generator. how many does this codebase have now
-    used for impulse
-
-@param {{strength:number, spread?:number, seed?:number}} opts
-@returns {(x:number,y:number)=>{vx:number,vy:number}}
-*/
 export function randomImpulse({ strength, spread = 1, seed = 0 }) {
     return (x, y) => {
         const h = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453;
@@ -297,31 +168,11 @@ export function randomImpulse({ strength, spread = 1, seed = 0 }) {
     };
 }
 
-/**
-    this function is to fix the issue of particles being considered 'active'
-    despite going dark or off-screen, which can lead to any new input particle
-    not being affected or passed-through making the canvas look frozen.
-
-    for each group there is a live particle budget. each currently-enabled
-    device has a fixed allowance of 100 buttons, summed then clamped by the
-    node's own maxParticles.
-
-@param {Array<{enabled:boolean}>} devices
-@param {number} configuredMax
-*/
 export function computeLiveCap(devices, configuredMax) {
     const enabledCount = Math.max(1, devices?.filter(d => d.enabled).length ?? 1);
     return Math.max(1, Math.min(HARD_MAX_PARTICLES, configuredMax, enabledCount * 98));
 }
 
-/**
-    this checks if a canvas-space point falls inside any enabled device's
-    actual footprint (including rotation)
-
-@param {number} x
-@param {number} y
-@param {Array<{position:{x,y}, rotation:number, enabled:boolean}>} devices
-*/
 export function isCanvasPointVisible(x, y, devices) {
     for (const device of devices ?? []) {
         if (!device.enabled) continue;
@@ -334,8 +185,6 @@ export function isCanvasPointVisible(x, y, devices) {
     return false;
 }
 
-// this marks a new particle's canvas-space home position, done by placing
-// the local seed coordinate through the first enabled device's placement
 function stampCanvasPosition(localX, localY, devices) {
     const device = (devices ?? []).find(d => d.enabled) ?? { position: { x: 0, y: 0 }, rotation: 0 };
     const dx = localX - 4.5, dy = localY - 4.5;
@@ -345,30 +194,7 @@ function stampCanvasPosition(localX, localY, devices) {
     return { x: rx + 4.5 + device.position.x, y: ry + 4.5 + device.position.y };
 }
 
-/**
-    this samples an upstream field over a fixed local grid and spawns a particle
-    for every newly-lit cell that this owner hasn't seeded yet. but this does
-    not despawn the particle because that is the node's job to opt-in to a function
-    established later
-
-    unlike other "seed from" functions (stateful), this remembers the origin position of the 
-    particles along with an 'attached' flag so it can track the live colour of the particle
-    while being modified
-
-    if the pool is at capacity when a new particle wants to spawn, the particle
-    that has been out of bounds for the longest time is evicted to make room, and
-    if every existing particle is visible, the new spawn is skipped
-
-@param {{particles:Map, maxParticles:number}} pool
-@param {string} ownerId (instanceId)
-@param {import('./field.js').Field|null} field
-@param {number} resolution
-@param {number} t
-@param {Array} devices (active)
-@param {number} liveCap
-@param {(x:number,y:number)=>{vx:number,vy:number}} [initialVelocity] optional per-spawn impulse but default is rest
-@returns {number} how many new particles were actually spawned
-*/
+/* spawn per newly-lit upstream cell this owner has not seeded yet */
 export function seedFromField(pool, ownerId, field, resolution, t, devices, liveCap, initialVelocity) {
     if (!field) return 0;
     let spawned = 0;
@@ -404,12 +230,6 @@ export function seedFromField(pool, ownerId, field, resolution, t, devices, live
     return spawned;
 }
 
-/**
-    this evicts the particle that has been out of bounds the longest
-
-@param {{particles:Map}} pool
-@param {Array} devices
-*/
 function evictLongestInvisible(pool, devices) {
     let oldestKey = null, oldestSince = Infinity;
     for (const [key, p] of pool.particles) {
@@ -423,16 +243,6 @@ function evictLongestInvisible(pool, devices) {
     return true;
 }
 
-/**
-    this updates each particle's invisibleSince every tick to factor for
-    particles that re-enter an active device; sets it back to 0 so it
-    doesnt randomly vanish if its in the frame after leaving the bounds
-    a long time ago
-
-@param {{particles:Map}} pool
-@param {Array} devices
-@param {number} t
-*/
 export function updateVisibility(pool, devices, t) {
     for (const p of pool.particles.values()) {
         const visible = isCanvasPointVisible(p.x, p.y, devices);

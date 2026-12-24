@@ -1,5 +1,4 @@
 // src/lib/aerolux/kinetic/mirrorLayout.js
-// layout math shared by MultiDevicePreview, NoteMirror and SplineMirror
 import { DEVICE_FOOTPRINT, rotatedFootprint } from './devicePlacement.js';
 
 export const PADDING_PX = 28;
@@ -32,10 +31,7 @@ export function computeFitScale(containerW, containerH, boundsW, boundsH, opts =
     return Math.max(min, Math.min(max, fit));
 }
 
-/**
-    maps a point in a css-rotated square (side `size`, clockwise `rotation` degrees) back to the
-    unrotated square's coordinates, so pad hit-testing stays correct on rotated tiles.
-*/
+/* maps a point in a css-rotated square (side `size`, clockwise `rotation` degrees) back to the unrotated square's coordinates, so pad hit-testing stays correct on rotated tiles */
 export function unrotatePoint(x, y, size, rotation) {
     const rad = (rotation * Math.PI) / 180, c = size / 2;
     const dx = x - c, dy = y - c;
