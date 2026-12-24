@@ -15,7 +15,7 @@ export const AIRBOT_NODE_DEF = Object.freeze({
     id: 'airbot',
     label: 'Airbot',
     labelKey: 'airbot.nodeLabel',
-    icon: '✦',
+    icon: 'airbot',
     color: 'linear-gradient(#3a86ff, #8e6bff, #ff8c42, #ffd166, #fff6ea)',
     glowColor: '#8e6bff',
     isGradient: true,
