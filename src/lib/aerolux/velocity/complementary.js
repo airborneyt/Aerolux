@@ -1,10 +1,10 @@
+// src/lib/aerolux/velocity/complementary.js
 import { toHSL, rgbToLab, labDist } from './palette.js';
 
 const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 const arcDelta = (a, b) => ((b - a + 540) % 360) - 180;
 const colourWeight = c => clamp(c.chroma * 2.5);
 
-// analysis ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 export function analyseGradient(result, palette) {
     const samples = result.map(({ velocity }) => {
         const p = palette[velocity] ?? palette[0];
@@ -48,7 +48,6 @@ export function describeProfile(p) {
     return [temp, p.character, p.chromatic ? `${Math.round(p.span)}° span` : null, light, sat].filter(Boolean);
 }
 
-// association types –––––––––––––––––––––––––––––––––––––––––––––––
 // offsets: acceptable hue relations to the original, per step (null = any hue)
 // light:   'match' | 'contrast' | 'invert'
 // minSep:  smallest LAB distance the partner should keep from the original
@@ -69,7 +68,6 @@ export const ROLES = [
     { id: 'highlight', label: 'Highlight' },
 ];
 
-// solver ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 const W = { hue: 3, light: 1.5, sat: 0.6, sep: 1.5, pace: 1.2 };
 const TOP_K = 32;
 
@@ -110,7 +108,6 @@ export function fitAssociation(assoc, profile, cands, { offset = 0, role = 'bala
              + sepW * sep;
     };
 
-    // keep the best few candidates per step, then find the smoothest cheapest path through them
     const layers = [];
     for (let i = 0; i < n; i++) {
         const a = at(i);
@@ -137,7 +134,6 @@ export function fitAssociation(assoc, profile, cands, { offset = 0, role = 'bala
     const path = new Array(n);
     for (let i = n - 1; i >= 0; i--) { path[i] = layers[i][k].c; k = layers[i][k].from; }
 
-    // measured fit
     let err = 0, wSum = 0;
     if (assoc.offsets) {
         path.forEach((c, i) => {

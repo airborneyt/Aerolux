@@ -1,6 +1,4 @@
 // src/lib/aerolux/velocity/gradient.js
-// gradient building, easing, interpolation, and palette lookup
-
 import {
   toHSL,
   hslToRgb63,
@@ -10,7 +8,6 @@ import {
   getSat,
 } from './palette.js';
 
-// easing ────────────────────────────────────────────────────────────
 
 export const lerp = (a, b, t) => a + t * (b - a);
 
@@ -45,7 +42,6 @@ export function applyEasing(t, e) {
   }
 }
 
-// interpolation ─────────────────────────────────────────────────────
 
 export const lerpRgb = (ca, cb, t) => ca.map((v, i) => v + t * (cb[i] - v));
 
@@ -66,7 +62,6 @@ export function lerpHsl(ca, cb, t, dir) {
   return hslToRgb63(h, s, l);
 }
 
-// palette lookup ────────────────────────────────────────────────────
 
 export function findNearest(target, palette, mode, labCache) {
   let best=-1, bd=Infinity;
@@ -91,14 +86,13 @@ export function findNearestVivid(target, palette, labCache) {
       s: getSat(c)
     }))
     .sort((a, b) => a.d - b.d);
-  if (!cands.length) return 1; // fallback for empty palette
+  if (!cands.length) return 1;
   const thresh  = cands[0].d * 3 + 5;
   const close   = cands.filter(c => c.d <= thresh);
-  const vivid   = close.length ? close : cands; // fallback if filter empties
+  const vivid   = close.length ? close : cands;
   return vivid.reduce((best, c) => c.s > best.s ? c : best, vivid[0]).i;
 }
 
-// envelope ──────────────────────────────────────────────────────────
 
 export function envelopeBrightness(t, envelope) {
   const {shape, attack, release, floor} = envelope;
@@ -117,7 +111,6 @@ export function envelopeBrightness(t, envelope) {
   return 1.0;
 }
 
-// hue shift helper (private, not exported) ──────────────────────────
 
 function getStopColour(ci, palette, hueShift) {
   const c = palette[ci] || palette[0];
@@ -129,14 +122,13 @@ function getStopColour(ci, palette, hueShift) {
   return palette[newCi] || palette[0];
 }
 
-// main gradient builder ─────────────────────────────────────────────
 
 export function buildGradient(
   stops, palette, algorithm, easing, steps,
   tint, envelope, antiRepeat, hueShift, hslDir,
   labCache
 ) {
-  // sort a copy. callers should pre-sort but this is a defensive guarantee
+  // sort a copy: callers should pre-sort, this is just defensive
   const sorted = [...stops].sort((a, b) => a.pos - b.pos);
   const result = [];
 
@@ -176,7 +168,6 @@ export function buildGradient(
         const tc  = palette[tint.ci] || palette[0];
         let   str = tint.str / 100;
 
-        // apply optional fade direction using the eased position t (0–1)
         if      (tint.fade === 'in')     str = str * t;
         else if (tint.fade === 'out')    str = str * (1 - t);
         else if (tint.fade === 'centre') str = str * (1 - Math.abs(t - 0.5) * 2);
@@ -201,7 +192,7 @@ export function buildGradient(
           if (d < bd2) { bd2=d; best2=c.i; }
         }
         const origDist = rgbDist(interp,[palette[vel].r,palette[vel].g,palette[vel].b]);
-        if (best2!==-1 && bd2<=origDist*2.5) vel=best2; // magic number is 2.5, tune for more or less aggressive anti-repetition. maybe add as a user option later
+        if (best2!==-1 && bd2<=origDist*2.5) vel=best2; // 2.5 is hand-tuned: lower = less aggressive anti-repeat. maybe make it an option later
     }
 
     result.push({step:i, velocity:vel});

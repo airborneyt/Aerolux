@@ -1,8 +1,4 @@
-// src/lib/aerolux/palette.js
-// palette data and colour math
-
-// palette data ──────────────────────────────────────────────────────
-
+// src/lib/aerolux/velocity/palette.js
 export const DEFAULT_PALETTE = [
   [0,0,0],[63,63,63],[53,53,53],[42,42,42],[32,32,32],[21,21,21],[11,11,11],[0,0,0],
   [63,0,0],[47,0,0],[32,0,0],[16,0,0],[63,25,0],[47,19,0],[32,12,0],[16,6,0],
@@ -22,7 +18,6 @@ export const DEFAULT_PALETTE = [
   [63,16,53],[47,12,40],[32,8,26],[16,4,13],[63,16,34],[47,12,26],[32,8,17],[16,4,8],
 ];
 
-// colour math ───────────────────────────────────────────────────────
 
 export const to8   = v => Math.round(v * 255 / 63);
 export const toHex = (r,g,b) =>
@@ -75,15 +70,12 @@ export const labDist  = (a,b) => Math.sqrt((a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b
 export const getSat   = c => toHSL(c.r,c.g,c.b).s;
 export const getLum   = c => toHSL(c.r,c.g,c.b).l;
 
-// palette & layout ──────────────────────────────────────────────────
 
-// converts a column + row-from-bottom into a flat palette index
-// this matches the physical Launchpad pad layout
+// col + row-from-bottom -> flat index, matching physical Launchpad layout
 export const indexAt = (col, rowFromBottom) =>
   Math.floor(col/4)*32 + rowFromBottom*4 + (col%4);
 
-// returns the palette sorted by the current sort mode
-// note: takes everything as parameters instead of reading global state
+// takes everything as parameters instead of reading global state
 export function getSortedPalette(palette, sortMode, swatchOrder) {
   if (sortMode==='swatch') return swatchOrder.map(i => palette[i]);
   if (sortMode==='hue') {

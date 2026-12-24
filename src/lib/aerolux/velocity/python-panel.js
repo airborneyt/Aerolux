@@ -1,24 +1,39 @@
-// src/lib/aerolux/python-panel.js
-// python batch script generator UI
-// reads editor state, builds and downloads a self-contained python file
-// call initPythonPanel(callbacks) once after the DOM is ready
-
+// src/lib/aerolux/velocity/python-panel.js
 import { generatePythonScript, stopToCode } from './pythongen.js';
 import { downloadText } from '../utils.js';
+import { t, formatDateTime, onLocaleChange } from '../../../stores/locale.svelte.js';
+
+export function escapePythonString(s) {
+  return String(s ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t');
+}
 
 export function initPythonPanel({
-  getEditorState,   // () => { stops, steps, algorithm, easing, hslDir, tint, envelope }
-  getPalette,       // () => palette array
-  toHex,            // (r,g,b) => string
-  showToast,        // (msg, type, duration) => void
-  playSound,        // (name) => void
+  getEditorState,
+  getPalette,
+  toHex,
+  showToast,
+  playSound,
 }) {
 
-  // tint serialiser ─────────────────────────────────────────────────
+  const registrations = [];
+
+  function _listen(el, event, handler) {
+    if (!el) return;
+    el.addEventListener(event, handler);
+    registrations.push([el, event, handler]);
+  }
+
+  function _listenById(id, event, handler) {
+    _listen(document.getElementById(id), event, handler);
+  }
 
   function _tintToCode() {
     const { tint } = getEditorState();
-    const { getPalette: _p } = { getPalette }; // keep lint happy
     const palette  = getPalette();
     const mode     = document.getElementById('py-tint-mode').value;
     if (mode === 'none') return 'None';
@@ -38,14 +53,14 @@ export function initPythonPanel({
       return `Tint((${c.r}, ${c.g}, ${c.b}), ${str.toFixed(2)}${fadeArg})`;
     }
     if (mode === 'custom') {
-      const hex = document.getElementById('py-tint-hex').value.trim() || '#ffffff';
+      const rawHex = document.getElementById('py-tint-hex').value.trim() || '#ffffff';
+      const hex = /^#[0-9a-fA-F]{3,8}$/.test(rawHex) ? rawHex : '#ffffff';
       const str = (parseInt(document.getElementById('py-tint-str').value) || 30) / 100;
       return `tint_hex('${hex}', ${str.toFixed(2)}${fadeArg})`;
     }
     return 'None';
   }
 
-  // envelope serialiser ─────────────────────────────────────────────
 
   function _envelopeToCode() {
     const shape = document.getElementById('py-env-shape').value;
@@ -60,70 +75,88 @@ export function initPythonPanel({
     return `Envelope(shape='${shape}', attack=${attack.toFixed(2)}, release=${release.toFixed(2)}, floor=${floor.toFixed(2)})`;
   }
 
-  // estimate counter ────────────────────────────────────────────────
 
   function _updateEstimate() {
+    const estimateEl = document.getElementById('py-estimate');
+    if (!estimateEl) return;
+    const checked = (id) => document.getElementById(id)?.checked;
+    const value = (id) => document.getElementById(id)?.value || '';
     let count = 1;
-    if (document.getElementById('py-var-hue').checked)
-      count += parseInt(document.getElementById('py-var-hue-count').value) || 12;
-    if (document.getElementById('py-var-sat').checked)
-      count += document.getElementById('py-var-sat-vals').value.split(',').filter(Boolean).length;
-    if (document.getElementById('py-var-lum').checked)
-      count += document.getElementById('py-var-lum-vals').value.split(',').filter(Boolean).length;
-    if (document.getElementById('py-var-steps').checked)
-      count += document.getElementById('py-var-steps-vals').value.split(',').filter(Boolean).length;
-    if (document.getElementById('py-var-algo').checked)    count += 6;
-    if (document.getElementById('py-var-easing').checked)  count += 13;
-    if (document.getElementById('py-var-tint-str').checked)
-      count += document.getElementById('py-var-tint-str-vals').value.split(',').filter(Boolean).length;
-    if (document.getElementById('py-var-env').checked)     count += 6;
-    document.getElementById('py-estimate').textContent = `${count} gradient file${count !== 1 ? 's' : ''}`;
+    if (checked('py-var-hue'))
+      count += parseInt(value('py-var-hue-count')) || 12;
+    if (checked('py-var-sat'))
+      count += value('py-var-sat-vals').split(',').filter(Boolean).length;
+    if (checked('py-var-lum'))
+      count += value('py-var-lum-vals').split(',').filter(Boolean).length;
+    if (checked('py-var-steps'))
+      count += value('py-var-steps-vals').split(',').filter(Boolean).length;
+    if (checked('py-var-algo'))    count += 6;
+    if (checked('py-var-easing'))  count += 13;
+    if (checked('py-var-tint-str'))
+      count += value('py-var-tint-str-vals').split(',').filter(Boolean).length;
+    if (checked('py-var-env'))     count += 6;
+    estimateEl.textContent = t('velocity.estimatedFiles', { count });
   }
 
-  // wire estimate listeners
   ['py-var-hue','py-var-sat','py-var-lum','py-var-steps',
    'py-var-algo','py-var-easing','py-var-tint-str','py-var-env']
-    .forEach(id => document.getElementById(id)?.addEventListener('change', _updateEstimate));
+    .forEach(id => _listenById(id, 'change', _updateEstimate));
   ['py-var-hue-count','py-var-hue-step','py-var-sat-vals','py-var-lum-vals',
    'py-var-steps-vals','py-var-tint-str-vals']
-    .forEach(id => document.getElementById(id)?.addEventListener('input', _updateEstimate));
+    .forEach(id => _listenById(id, 'input', _updateEstimate));
 
-  // sub-option visibility
-  document.getElementById('py-tint-mode').addEventListener('change', e => {
-    document.getElementById('py-tint-options').style.display =
+  function _onTintModeChange(e) {
+    const optionsEl = document.getElementById('py-tint-options');
+    if (!optionsEl) return;
+    optionsEl.style.display =
       e.target.value === 'custom' ? 'flex' : 'none';
-  });
-  document.getElementById('py-env-shape').addEventListener('change', e => {
-    document.getElementById('py-env-options').style.display =
+  }
+  function _onEnvShapeChange(e) {
+    const optionsEl = document.getElementById('py-env-options');
+    if (!optionsEl) return;
+    optionsEl.style.display =
       ['fade_in','fade_out','fade_both'].includes(e.target.value) ? 'flex' : 'none';
-  });
+  }
+  _listenById('py-tint-mode', 'change', _onTintModeChange);
+  _listenById('py-env-shape', 'change', _onEnvShapeChange);
 
   _updateEstimate();
+  const unsubscribeLocale = onLocaleChange(_updateEstimate);
 
-  // generate ────────────────────────────────────────────────────────
 
-  document.getElementById('auto-gen-script-btn').addEventListener('click', () => {
+  function _onGenerateClick() {
+    const requiredIds = [
+      'auto-gen-script-btn',
+      'py-job-name', 'py-out-dir', 'py-algo', 'py-easing', 'py-hsl-dir', 'py-steps', 'py-include-examples',
+      'py-tint-mode', 'py-tint-hex', 'py-tint-str', 'py-tint-fade',
+      'py-env-shape', 'py-env-attack', 'py-env-release', 'py-env-floor',
+      'py-var-hue', 'py-var-sat', 'py-var-lum', 'py-var-steps',
+      'py-var-algo', 'py-var-easing', 'py-var-tint-str', 'py-var-env',
+      'py-var-hue-count', 'py-var-hue-step', 'py-var-sat-vals', 'py-var-lum-vals',
+      'py-var-steps-vals', 'py-var-tint-str-vals',
+    ];
+    if (requiredIds.some(id => !document.getElementById(id))) return;
     const state   = getEditorState();
     const palette = getPalette();
 
-    const jobName  = document.getElementById('py-job-name').value.trim() || 'my_gradient';
+    const jobName  = escapePythonString(document.getElementById('py-job-name').value.trim() || 'my_gradient');
     const outDir   = document.getElementById('py-out-dir').value.trim()  || 'aerolux_output';
     const pyAlgo   = document.getElementById('py-algo').value;
     const pyEasing = document.getElementById('py-easing').value;
     const pyHslDir = document.getElementById('py-hsl-dir').value;
     const pyStepsRaw = document.getElementById('py-steps').value;
-    const pySteps    = pyStepsRaw ? parseInt(pyStepsRaw) : null;
+    const pyStepsParsed = pyStepsRaw ? parseInt(pyStepsRaw) : NaN;
+    const pySteps    = Number.isNaN(pyStepsParsed) ? null : Math.max(2, Math.min(32, pyStepsParsed));
     const inclExamples = document.getElementById('py-include-examples').checked;
 
     const effAlgo   = pyAlgo   === 'current' ? state.algorithm : pyAlgo;
     const effEasing = pyEasing === 'current' ? state.easing    : pyEasing;
     const effHslDir = pyHslDir === 'current' ? state.hslDir    : pyHslDir;
-    const effSteps  = pySteps  ?? state.steps;
+    const effSteps  = Math.max(2, Math.min(32, pySteps ?? state.steps ?? 16));
 
     const sortedStops = [...state.stops].sort((a, b) => a.pos - b.pos);
     const stopsCode   = sortedStops.map(s => stopToCode(s, palette, toHex)).join('\n');
 
-    // variation blocks ───────────────────────────────────────────────
     const varBlocks = [];
     const hasAnyVariation = ['py-var-hue','py-var-sat','py-var-lum','py-var-steps',
       'py-var-algo','py-var-easing','py-var-tint-str','py-var-env']
@@ -160,7 +193,7 @@ export function initPythonPanel({
 
     if (document.getElementById('py-var-steps').checked) {
       const vals = document.getElementById('py-var-steps-vals').value
-        .split(',').map(v => parseInt(v.trim())).filter(v => !isNaN(v) && v >= 2 && v <= 16);
+        .split(',').map(v => parseInt(v.trim())).filter(v => !isNaN(v) && v >= 2 && v <= 32);
       const entries = vals.map(v =>
         `        Variation(name_suffix='_${v}steps', steps=${v}),`
       ).join('\n');
@@ -218,7 +251,7 @@ export function initPythonPanel({
       : '';
 
     const generatedJob = `
-    # Generated from Aerolux editor. ${new Date().toLocaleString()}
+    # Generated from Aerolux editor. ${formatDateTime(new Date())}
     GradientJob(
         name      = '${jobName}${nameStar}',
         steps     = ${effSteps},
@@ -234,16 +267,15 @@ ${stopsCode}
 ${variationsCode}
     ),`;
 
-    // pass '' to omit examples, or reconstruct the block here if needed.
     const examplesBlock = inclExamples ? _buildExamplesBlock() : '';
 
-    const script = generatePythonScript('', outDir, generatedJob, examplesBlock);
+    const script = generatePythonScript(outDir, generatedJob, examplesBlock);
     downloadText(script, 'aerolux_batch.py');
-    showToast('Python script downloaded', 'success');
+    showToast(t('toasts.velocity.pythonDownloaded'), 'success');
     playSound('downloadSuccess');
-  });
+  }
+  _listenById('auto-gen-script-btn', 'click', _onGenerateClick);
 
-  // examples block ──────────────────────────────────────────────────
 
   function _buildExamplesBlock() {
     return `
@@ -523,4 +555,12 @@ ${variationsCode}
         ],
     ),`;
   }
+
+  return () => {
+    for (const [el, event, handler] of registrations) {
+      el.removeEventListener(event, handler);
+    }
+    registrations.length = 0;
+    unsubscribeLocale?.();
+  };
 }

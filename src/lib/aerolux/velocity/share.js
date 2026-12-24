@@ -1,7 +1,5 @@
-// src/lib/aerolux/share.js
-// encode/decode for gradient state URL sharing 
+// src/lib/aerolux/velocity/share.js
 // qr sharing is defunct in 2.0
-
 
 const VALID_ALGOS   = ['rgb','lab','hsl','vivid','stepped'];
 const VALID_EASINGS = ['linear','easeIn','easeOut','sCurve','cubicIn','cubicOut',
@@ -10,12 +8,6 @@ const VALID_DIRS    = ['shortest','longest'];
 const VALID_ENVS    = ['none','fade_in','fade_out','fade_both','bell','valley'];
 const VALID_FADES   = ['in','out','centre'];
 
-/**
- * encode current editor state into a compact base64url string
- * @param {object} state  — { stops, algorithm, easing, hslDir, steps,
- *                            hueShift, tint, envelope }
- * @returns {string}
- */
 export function encodeState(state) {
   const { stops, algorithm, easing, hslDir, steps, hueShift, tint, envelope } = state;
 
@@ -41,12 +33,6 @@ export function encodeState(state) {
   return btoa(json).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/**
- * decode a base64url string back into editor state
- * @param {string}   encoded
- * @param {number}   paletteLength  — for bounds-clamping ci values
- * @returns {object|null}  decoded state, or null on any error
- */
 export function decodeState(encoded, paletteLength) {
   try {
     const json = atob(encoded.replace(/-/g, '+').replace(/_/g, '/'));
@@ -69,7 +55,7 @@ export function decodeState(encoded, paletteLength) {
       algorithm: VALID_ALGOS.includes(p.a)   ? p.a : 'rgb',
       easing:    VALID_EASINGS.includes(p.e) ? p.e : 'linear',
       hslDir:    VALID_DIRS.includes(p.h)    ? p.h : 'shortest',
-      steps:     Math.max(2, Math.min(16, parseInt(p.n) || 16)),
+      steps:     Math.max(2, Math.min(32, parseInt(p.n) || 16)),
       hueShift:  Math.max(0, Math.min(360, parseInt(p.hs) || 0)),
       tint: p.t
         ? { ci:   clampCi(p.t.c),
@@ -90,12 +76,6 @@ export function decodeState(encoded, paletteLength) {
   }
 }
 
-/**
- * build a full share URL from an encoded state string
- * strips any existing `?g=` param and hash before adding the new one
- * @param {string} encoded
- * @returns {string}
- */
 export function buildShareUrl(encoded) {
   const url = new URL(window.location.href);
   url.search = '';
@@ -104,17 +84,10 @@ export function buildShareUrl(encoded) {
   return url.toString();
 }
 
-/**
- * read the `?g=` param from the current URL, if present
- * @returns {string|null}
- */
 export function getShareParam() {
   return new URLSearchParams(window.location.search).get('g');
 }
 
-/**
- * remove `?g=` from the browser URL without reloading
- */
 export function cleanShareUrl() {
   const url = new URL(window.location.href);
   url.searchParams.delete('g');

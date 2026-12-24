@@ -1,4 +1,3 @@
-<!-- src/components/preset/PresetOverlay.svelte -->
 <script>
 import { onMount } from 'svelte';
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
@@ -18,15 +17,42 @@ import {
     EASING_TAGS, DIRECTION_TAGS, ENVELOPE_TAGS,
     DELETED_EXPIRY_DAYS,
 } from '../../lib/aerolux/velocity/presets.js';
+import { t, formatDate } from '../../stores/locale.svelte.js';
 
-// props ─────────────────────────────────────────────────────────────
+const TAG_LABEL_KEYS = {
+    red: 'preset.tagRed', orange: 'preset.tagOrange', yellow: 'preset.tagYellow', green: 'preset.tagGreen',
+    blue: 'preset.tagBlue', purple: 'preset.tagPurple', pink: 'preset.tagPink',
+    white: 'velocity.white', black: 'velocity.black',
+    bright: 'preset.tagBright', muted: 'preset.tagMuted', dim: 'preset.tagDim', dark: 'preset.tagDark',
+    deep: 'preset.tagDeep', pastel: 'preset.tagPastel',
+    rgb: 'preset.tagRgb', lab: 'preset.tagLab', hsl: 'preset.tagHsl',
+    vivid: 'velocity.algorithmVivid', stepped: 'velocity.algorithmStepped',
+    linear: 'velocity.easingLinear', easeIn: 'velocity.easingEaseIn', easeOut: 'velocity.easingEaseOut',
+    sCurve: 'velocity.easingSCurve', cubicIn: 'velocity.easingCubicIn', cubicOut: 'velocity.easingCubicOut',
+    sineIn: 'velocity.easingSineIn', sineOut: 'velocity.easingSineOut', sineBoth: 'velocity.easingSineBoth',
+    expoIn: 'velocity.easingExpoIn', expoOut: 'velocity.easingExpoOut', bounce: 'velocity.easingBounce', elastic: 'velocity.easingElastic',
+    shortest: 'velocity.directionShortest', longest: 'velocity.directionLongest',
+    env_none: 'velocity.none', env_fade_in: 'velocity.envFadeIn', env_fade_out: 'velocity.envFadeOut',
+    env_fade_both: 'velocity.envFadeBoth', env_bell: 'velocity.envBell', env_valley: 'velocity.envValley',
+};
+const ENV_LABEL_KEYS = { fade_in: 'velocity.envFadeIn', fade_out: 'velocity.envFadeOut', fade_both: 'velocity.envFadeBoth', bell: 'velocity.envBell', valley: 'velocity.envValley' };
+function tagDisplay(tag) {
+    if (TAG_LABEL_KEYS[tag]) return t(TAG_LABEL_KEYS[tag]);
+    if (String(tag).includes('-')) {
+        return String(tag).split('-').map(part => TAG_LABEL_KEYS[part] ? t(TAG_LABEL_KEYS[part]) : part).join('-');
+    }
+    return tag;
+}
+function envDisplay(shape) {
+    return ENV_LABEL_KEYS[shape] ? t(ENV_LABEL_KEYS[shape]) : String(shape).replace('_', ' ');
+}
+
 let {
     open: overlayOpen = $bindable(false),
     initialName      = '',
     saveGradient     = $bindable(null),
 } = $props();
 
-// local state ───────────────────────────────────────────────────────
 let localPresets   = $state([]);
 let deletedPresets = $state([]);
 let searchTags     = $state([]);
@@ -44,7 +70,6 @@ let presetImportOpen = $state(false);
 const PRESET_CARD_HEIGHT = 172;
 const PRESET_OVERSCAN = 6;
 
-// derived filtered + sorted list ────────────────────────────────────
 const filteredPresets = $derived(
     sortPresets(searchPresets(searchTags, localPresets), sortMode)
 );
@@ -59,7 +84,6 @@ $effect(() => {
     }
 });
 
-// available tags for greying out unavailable ones
 const availableTags = $derived(() => {
     const s = new Set();
     for (const p of localPresets) {
@@ -78,7 +102,6 @@ const availableTags = $derived(() => {
     return s;
 });
 
-// load on open ──────────────────────────────────────────────────────
 $effect(() => {
     if (overlayOpen) {
         showDeleted = false;
@@ -109,13 +132,12 @@ async function loadAll() {
     requestAnimationFrame(() => updateVisibleRange());
 }
 
-// expose saveCurrentGradient to parent ──────────────────────────────
 onMount(() => {
     const handleResize = () => updateVisibleRange();
     window.addEventListener('resize', handleResize);
 
     saveGradient = async (name) => {
-        if (!name?.trim()) { showToast('Add a name first', 'warning'); return; }
+        if (!name?.trim()) { showToast(t('toasts.velocity.addNameFirst'), 'warning'); return; }
         const gr      = gradResult();
         const state   = {
             stops:     editor.stops,
@@ -131,15 +153,14 @@ onMount(() => {
 
         const { duplicate, storageError, countWarning } = await savePreset(name, state, gr);
 
-        if (storageError) { showToast(`Save failed: ${storageError}`, 'error', 6000); return; }
+        if (storageError) { showToast(t('preset.saveFailed', { error: storageError }), 'error', 6000); return; }
         if (duplicate) {
-            showToast(`"${name}" saved. Identical gradient already exists as "${duplicate.name}"`, 'warning', 5000);
+            showToast(t('preset.duplicateSaved', { name, existing: duplicate.name }), 'warning', 5000);
         } else {
-            showToast(`"${name}" saved`, 'success');
+            showToast(t('preset.savedNamed', { name }), 'success');
         }
         if (countWarning) setTimeout(() => showToast(countWarning, 'info', 6000), 1000);
 
-        // refresh list if overlay is open
         if (overlayOpen) {
             localPresets = await loadPresets();
             requestAnimationFrame(() => updateVisibleRange());
@@ -151,7 +172,6 @@ onMount(() => {
     };
 });
 
-// load preset into editor ───────────────────────────────────────────
 function loadPresetIntoEditor(preset) {
     pushUndo();
     const s = preset.state;
@@ -165,35 +185,31 @@ function loadPresetIntoEditor(preset) {
     editor.steps     = s.steps;
     editor.selStop   = s.stops[0].id;
     editor.nextId    = Math.max(...s.stops.map(s => s.id)) + 1;
-    showToast(`"${preset.name}" loaded`, 'success');
+    showToast(t('preset.loadedNamed', { name: preset.name }), 'success');
     overlayOpen = false;
 }
 
-// delete ────────────────────────────────────────────────────────────
 async function handleDelete(preset) {
     await softDeletePreset(preset.id);
     localPresets   = await loadPresets();
     deletedPresets = await loadDeletedPresets();
     requestAnimationFrame(() => updateVisibleRange());
-    showToast(`"${preset.name}" moved to Recently Deleted`, 'info', 2000);
+    showToast(t('preset.movedToDeleted', { name: preset.name }), 'info', 2000);
 }
 
-// restore ───────────────────────────────────────────────────────────
 async function handleRestore(preset) {
     await restorePreset(preset.id);
     [localPresets, deletedPresets] = await Promise.all([loadPresets(), loadDeletedPresets()]);
     requestAnimationFrame(() => updateVisibleRange());
-    showToast(`"${preset.name}" restored`, 'success');
+    showToast(t('preset.restoredNamed', { name: preset.name }), 'success');
 }
 
-// permanent delete ──────────────────────────────────────────────────
 async function handlePermanentDelete(preset) {
     await permanentDeletePreset(preset.id);
     deletedPresets = await loadDeletedPresets();
-    showToast(`"${preset.name}" permanently deleted`, 'info', 1500);
+    showToast(t('preset.permanentlyDeletedNamed', { name: preset.name }), 'info', 1500);
 }
 
-// rename ────────────────────────────────────────────────────────────
 function startRename(preset) {
     renamingId  = preset.id;
     renameValue = preset.name;
@@ -205,7 +221,7 @@ async function commitRename(id) {
     renamingId   = null;
     localPresets = await loadPresets();
     requestAnimationFrame(() => updateVisibleRange());
-    showToast('Renamed', 'success', 1500);
+    showToast(t('preset.renamed'), 'success', 1500);
 }
 
 function cancelRename() {
@@ -213,7 +229,6 @@ function cancelRename() {
     renameValue = '';
 }
 
-// tag search ────────────────────────────────────────────────────────
 function toggleTag(tag) {
     if (searchTags.includes(tag)) {
         searchTags = searchTags.filter(t => t !== tag);
@@ -222,11 +237,10 @@ function toggleTag(tag) {
     }
 }
 
-// export / import ───────────────────────────────────────────────────
 async function handleExport() {
     const json = await exportPresetsJSON();
     downloadText(json, `aerolux_presets_${Date.now()}.json`);
-    showToast('Presets exported', 'success');
+    showToast(t('preset.exported'), 'success');
 }
 
 async function handleImport(e) {
@@ -236,7 +250,7 @@ async function handleImport(e) {
     });
 
     if (!files.length) {
-        showToast('No preset or gradient files were selected', 'warning', 3000);
+        showToast(t('preset.noFilesSelected'), 'warning', 3000);
         e.target.value = '';
         return;
     }
@@ -255,14 +269,16 @@ async function handleImport(e) {
         }
 
         if (storageError) {
-            showToast(`Import completed with a storage issue: ${storageError}`, 'warning', 6000);
+            showToast(t('preset.importStorageIssue', { error: storageError }), 'warning', 6000);
         } else {
             localPresets = await loadPresets();
             requestAnimationFrame(() => updateVisibleRange());
-            showToast(`Imported ${imported} preset${imported !== 1 ? 's' : ''}${skipped ? `, ${skipped} skipped` : ''}`, 'success', 4000);
+            showToast(skipped
+                ? t('preset.importedSummarySkipped', { count: imported, skipped })
+                : t('preset.importedSummary', { count: imported }), 'success', 4000);
         }
     } catch (err) {
-        showToast(`Import failed: ${err.message}`, 'error', 5000);
+        showToast(t('preset.importFailed', { error: err.message }), 'error', 5000);
     }
 
     e.target.value = '';
@@ -273,7 +289,6 @@ async function refreshPresets() {
     requestAnimationFrame(() => updateVisibleRange());
 }
 
-// gradient bar helper ───────────────────────────────────────────────
 function buildBarSegments(velocities) {
     const palette = editor.palette;
     return (velocities ?? []).map(vel => {
@@ -282,26 +297,24 @@ function buildBarSegments(velocities) {
     });
 }
 
-// days left helper ──────────────────────────────────────────────────
 function daysLeft(preset) {
     return Math.max(0, Math.ceil(
         (preset.deletedAt + DELETED_EXPIRY_DAYS * 86400000 - Date.now()) / 86400000
     ));
 }
 
-// tag groups for the panel
-const TAG_GROUPS = [
-    { label: 'Colour',    tags: [...COLOUR_TAGS]    },
-    { label: 'Mood',      tags: [...MODIFIER_TAGS]  },
-    { label: 'Algorithm', tags: [...ALGORITHM_TAGS] },
-    { label: 'Easing',    tags: [...EASING_TAGS]    },
-    { label: 'Direction', tags: [...DIRECTION_TAGS] },
-    { label: 'Envelope',  tags: [
+const TAG_GROUPS = $derived([
+    { labelKey: 'preset.tagGroupColour',    tags: [...COLOUR_TAGS]    },
+    { labelKey: 'preset.tagGroupMood',      tags: [...MODIFIER_TAGS]  },
+    { labelKey: 'velocity.algorithm',       tags: [...ALGORITHM_TAGS] },
+    { labelKey: 'velocity.easing',          tags: [...EASING_TAGS]    },
+    { labelKey: 'preset.tagGroupDirection', tags: [...DIRECTION_TAGS] },
+    { labelKey: 'preset.tagGroupEnvelope',  tags: [
         ['env_none','none'],['env_fade_in','fade in'],['env_fade_out','fade out'],
         ['env_fade_both','fade both'],['env_bell','bell'],['env_valley','valley'],
     ]},
-    { label: 'Length', tags: Array.from({length:15},(_,i)=>String(i+2)) },
-];
+    { labelKey: 'preset.tagGroupLength', tags: Array.from({length:31},(_,i)=>String(i+2)) },
+]);
 
     const gr = $derived(gradResult());
 
@@ -328,26 +341,24 @@ const TAG_GROUPS = [
 </script>
 
 {#if overlayOpen}
-<!-- overlay backdrop -->
 <div class="al-pm-overlay open" onclick={() => overlayOpen = false}>
 
-    <!-- container — stop clicks propagating to backdrop -->
+    <!-- container: stop clicks propagating to backdrop -->
     <div class="al-pm-container" onclick={e => e.stopPropagation()}>
 
-        <!-- ── recently deleted view ── -->
         {#if showDeleted}
             <div class="al-pm-deleted-view">
                 <div class="al-pm-deleted-header">
-                    <button class="al-btn al-btn-ghost" onclick={() => showDeleted = false}>← Back</button>
-                    <span class="al-pm-section-title">Recently Deleted</span>
+                    <button class="al-btn al-btn-ghost" onclick={() => showDeleted = false}>← {t('common.back')}</button>
+                    <span class="al-pm-section-title">{t('preset.recentlyDeleted')}</span>
                     <span class="al-dim" style="font-size:11px;margin-right:auto">
-                        Items expire after {DELETED_EXPIRY_DAYS} days
+                        {t('preset.expireAfterDays', { count: DELETED_EXPIRY_DAYS })}
                     </span>
                 </div>
 
                 <div class="al-pm-deleted-grid">
                     {#if !deletedPresets.length}
-                        <p class="al-hint-text" style="padding:6px 2px">No recently deleted presets.</p>
+                        <p class="al-hint-text" style="padding:6px 2px">{t('preset.noneDeleted')}</p>
                     {:else}
                         {#each deletedPresets as preset (preset.id)}
                             {@const segs = buildBarSegments(preset.meta?.velocities)}
@@ -364,13 +375,13 @@ const TAG_GROUPS = [
                                     <div class="al-pm-meta-row">
                                         <span class="al-pm-meta-pill">{preset.meta?.algorithm}</span>
                                         <span class="al-pm-meta-pill">{preset.meta?.easing}</span>
-                                        <span class="al-pm-meta-pill">{preset.meta?.length} steps</span>
+                                        <span class="al-pm-meta-pill">{t('velocity.stepsCount', { count: preset.meta?.length ?? 0 })}</span>
                                     </div>
                                 </div>
                                 <div class="al-pm-card-footer">
-                                    <span class="al-pm-card-source">expires in {daysLeft(preset)}d</span>
-                                    <button class="al-btn al-btn-sm" onclick={() => handleRestore(preset)}>Restore</button>
-                                    <button class="al-btn al-btn-sm al-btn-danger" onclick={() => handlePermanentDelete(preset)}>Delete</button>
+                                    <span class="al-pm-card-source">{t('preset.expiresInDays', { days: daysLeft(preset) })}</span>
+                                    <button class="al-btn al-btn-sm" onclick={() => handleRestore(preset)}>{t('preset.restore')}</button>
+                                    <button class="al-btn al-btn-sm al-btn-danger" onclick={() => handlePermanentDelete(preset)}>{t('common.delete')}</button>
                                 </div>
                             </div>
                         {/each}
@@ -379,10 +390,9 @@ const TAG_GROUPS = [
             </div>
         {/if}
 
-        <!-- ── left: current gradient card ── -->
         <div class="al-pm-left">
             <div class="al-pm-current-card">
-                <div class="al-pm-current-eyebrow">Current gradient</div>
+                <div class="al-pm-current-eyebrow">{t('preset.currentGradient')}</div>
                 <div class="al-pm-bar-wrap">
                     <div class="al-pm-bar">
                         {#each segs as col}
@@ -394,21 +404,19 @@ const TAG_GROUPS = [
                     <div class="al-pm-meta-row">
                         <span class="al-pm-meta-pill">{editor.algorithm}</span>
                         <span class="al-pm-meta-pill">{editor.easing}</span>
-                        <span class="al-pm-meta-pill">{editor.steps} steps</span>
+                        <span class="al-pm-meta-pill">{t('velocity.stepsCount', { count: editor.steps })}</span>
                     </div>
                     <div class="al-pm-tag-group">
                         {#each (meta.colourTags ?? []) as tag}
-                            <span class="al-pm-tag">{tag}</span>
+                            <span class="al-pm-tag">{tagDisplay(tag)}</span>
                         {/each}
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- ── right: search + preset list ── -->
         <div class="al-pm-right">
 
-            <!-- search bar -->
             <br>
             <br>
             <div class="al-pm-search-zone">
@@ -417,13 +425,13 @@ const TAG_GROUPS = [
                     <div class="al-pm-chips-row">
                         {#each searchTags as tag}
                             <span class="al-pm-chip" onclick={() => toggleTag(tag)}>
-                                {tag} ×
+                                {tagDisplay(tag)} ×
                             </span>
                         {/each}
                         <input
                             type="text"
                             class="al-pm-search-input"
-                            placeholder={searchTags.length ? '' : 'Search presets…'}
+                            placeholder={searchTags.length ? '' : t('preset.searchPlaceholder')}
                             bind:value={searchInput}
                             autocomplete="off"
                             onkeydown={e => {
@@ -435,15 +443,14 @@ const TAG_GROUPS = [
                     </div>
                 </div>
 
-                <!-- tag panel -->
                 <div class="al-pm-tag-panel">
                     <div class="al-pm-tag-divider"></div>
                     {#each TAG_GROUPS as group}
                         <div class="al-pm-tag-row">
-                            <span class="al-pm-tag-label">{group.label}</span>
+                            <span class="al-pm-tag-label">{t(group.labelKey)}</span>
                             {#each group.tags as tag}
                                 {@const tagVal   = Array.isArray(tag) ? tag[0] : tag}
-                                {@const tagLabel = Array.isArray(tag) ? tag[1] : tag}
+                                {@const tagLabel = tagDisplay(tagVal)}
                                 {@const isActive = searchTags.includes(tagVal)}
                                 {@const isAvail  = availableTags().has(tagVal)}
                                 <button
@@ -456,26 +463,25 @@ const TAG_GROUPS = [
                 </div>
             </div>
 
-            <!-- preset list -->
             <div class="al-pm-columns">
                 <div class="al-pm-col">
                     <div class="al-pm-col-header">
-                        <span class="al-pm-col-title">My Presets</span>
-                        <span class="al-pm-col-count">{filteredPresets.length === localPresets.length ? localPresets.length : `${filteredPresets.length} of ${localPresets.length}`}</span>
+                        <span class="al-pm-col-title">{t('preset.myPresets')}</span>
+                        <span class="al-pm-col-count">{filteredPresets.length === localPresets.length ? localPresets.length : t('preset.countOf', { shown: filteredPresets.length, total: localPresets.length })}</span>
                         <select class="al-select" style="font-size:11px;padding:2px 6px;min-width:75px;flex:0"
                             bind:value={sortMode}>
-                            <option value="newest">Newest</option>
-                            <option value="oldest">Oldest</option>
+                            <option value="newest">{t('preset.sortNewest')}</option>
+                            <option value="oldest">{t('preset.sortOldest')}</option>
                             <option value="alpha">A–Z</option>
                         </select>
                     </div>
 
                     <div class="al-pm-list" bind:this={presetListEl} onscroll={updateVisibleRange}>
                         {#if loading}
-                            <p class="al-hint-text" style="padding:6px 2px">Loading…</p>
+                            <p class="al-hint-text" style="padding:6px 2px">{t('common.loading')}</p>
                         {:else if !filteredPresets.length}
                             <p class="al-hint-text" style="padding:6px 2px">
-                                {localPresets.length ? 'No presets match your search.' : 'No presets yet. Save a gradient to get started.'}
+                                {localPresets.length ? t('preset.noMatch') : t('preset.noneYet')}
                             </p>
                         {:else}
                             <div style:height={`${spacerTop}px`}></div>
@@ -483,7 +489,6 @@ const TAG_GROUPS = [
                                 {@const segs = buildBarSegments(preset.meta?.velocities)}
                                 <div class="al-pm-card">
 
-                                    <!-- name / rename -->
                                     {#if renamingId === preset.id}
                                         <div class="al-pm-rename-wrap">
                                             <input
@@ -498,12 +503,11 @@ const TAG_GROUPS = [
                                         </div>
                                     {:else}
                                         <div class="al-pm-card-name pm-rename-trigger"
-                                            title="Double-click to rename"
+                                            title={t('preset.doubleClickRename')}
                                             ondblclick={() => startRename(preset)}
                                         >{preset.name}</div>
                                     {/if}
 
-                                    <!-- gradient bar -->
                                     <div class="al-pm-bar-wrap">
                                         <div class="al-pm-bar">
                                             {#each segs as col}
@@ -512,33 +516,31 @@ const TAG_GROUPS = [
                                         </div>
                                     </div>
 
-                                    <!-- meta -->
                                     <div class="al-pm-card-body">
                                         <div class="al-pm-meta-row" style="margin-top:8px;">
                                             <span class="al-pm-meta-pill">{preset.meta?.algorithm}</span>
                                             <span class="al-pm-meta-pill">{preset.meta?.easing}</span>
-                                            <span class="al-pm-meta-pill">{preset.meta?.length} steps</span>
+                                            <span class="al-pm-meta-pill">{t('velocity.stepsCount', { count: preset.meta?.length ?? 0 })}</span>
                                             {#if (preset.meta?.hueShift ?? 0) !== 0}
                                                 <span class="al-pm-meta-pill">⟳ {preset.meta.hueShift}°</span>
                                             {/if}
                                             {#if preset.meta?.envelopeShape && preset.meta.envelopeShape !== 'none'}
-                                                <span class="al-pm-meta-pill">{preset.meta.envelopeShape.replace('_',' ')}</span>
+                                                <span class="al-pm-meta-pill">{envDisplay(preset.meta.envelopeShape)}</span>
                                             {/if}
                                         </div>
                                         <div class="al-pm-tag-group">
                                             {#each (preset.meta?.colourTags ?? []) as tag}
-                                                <span class="al-pm-tag">{tag}</span>
+                                                <span class="al-pm-tag">{tagDisplay(tag)}</span>
                                             {/each}
                                         </div>
                                     </div>
 
-                                    <!-- footer actions -->
                                     <div class="al-pm-card-footer">
                                         <span class="al-pm-card-source">
-                                            saved {new Date(preset.savedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                                            {t('preset.savedOn', { date: formatDate(new Date(preset.savedAt), { month: 'short', day: 'numeric' }) })}
                                         </span>
-                                        <button class="al-btn al-btn-sm" onclick={() => loadPresetIntoEditor(preset)}>Load</button>
-                                        <button class="al-btn al-btn-sm al-btn-danger" onclick={() => handleDelete(preset)}>Delete</button>
+                                        <button class="al-btn al-btn-sm" onclick={() => loadPresetIntoEditor(preset)}>{t('velocity.load')}</button>
+                                        <button class="al-btn al-btn-sm al-btn-danger" onclick={() => handleDelete(preset)}>{t('common.delete')}</button>
                                     </div>
                                 </div>
                             {/each}
@@ -549,15 +551,14 @@ const TAG_GROUPS = [
             </div>
         </div>
 
-        <!-- ── overlay controls (top right) ── -->
         {#if !showDeleted} 
         <div class="al-pm-controls" style="right:0;left: 316px;">
             <button class="al-btn al-btn-ghost" style="font-size:11px;opacity:0.6"
-                onclick={handleExport}>⬇ Export</button>
+                onclick={handleExport}>⬇ {t('preset.exportButton')}</button>
             <button class="al-btn al-btn-ghost" style="font-size:11px;opacity:0.6"
-                onclick={() => presetImportOpen = true}>⬆ Import</button>
+                onclick={() => presetImportOpen = true}>⬆ {t('velocity.import')}</button>
             <button class="al-btn al-btn-ghost" style="font-size:11px;opacity:0.6"
-                onclick={() => showDeleted = true}>🗑 Recently Deleted</button>
+                onclick={() => showDeleted = true}>🗑 {t('preset.recentlyDeleted')}</button>
         </div>
         {/if}
         <div class="al-pm-controls">        
@@ -571,12 +572,10 @@ const TAG_GROUPS = [
 <PresetImportModal bind:open={presetImportOpen} onImported={refreshPresets} />
 
 <style>
-/* overlay + container use global styles from app.css */
 .al-pm-container {
     height: 80vh;
     width: 80vw;
 }
-/* only component-specific overrides live here */
 
 .al-pm-left {
     width:        300px;
@@ -732,7 +731,6 @@ const TAG_GROUPS = [
     gap:            var(--space-2);
 }
 
-/* preset cards */
 .al-pm-card {
     min-height: 160px;
     background:    var(--color-surface-1);
@@ -822,7 +820,6 @@ const TAG_GROUPS = [
 }
 .al-pm-chip:hover { background: var(--color-surface-3); }
 
-/* overlay controls */
 .al-pm-controls {
     position:    absolute;
     top:         var(--space-3);
@@ -850,7 +847,6 @@ const TAG_GROUPS = [
 }
 .al-pm-close-btn:hover { background: var(--color-danger-subtle); color: var(--color-danger); border-color: var(--color-danger-border); }
 
-/* deleted view */
 .al-pm-deleted-view {
     position:       absolute;
     inset:          0;

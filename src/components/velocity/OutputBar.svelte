@@ -1,3 +1,4 @@
+<!-- src/components/velocity/OutputBar.svelte -->
 <script>
 import { toHex } from '../../lib/aerolux/velocity/palette.js';
 let { gradResult, palette, height = '28px' } = $props();

@@ -1,22 +1,19 @@
-// src/lib/aerolux/keyboard.js
-// velocity's keyboard shortcut handler.
-// this will be converted to a global system once kinetic is complete
-// call initKeyboardShortcuts(callbacks) once after the DOM is ready
+// src/lib/aerolux/velocity/keyboard.js
+import { t } from '../../../stores/locale.svelte.js';
 
 export function initKeyboardShortcuts({
-  undo,             // () => void
-  redo,             // () => void
-  focusSwatch,      // (idx: number) => void
-  getHoveredSwatchIdx, // () => number
-  getGridCols,      // () => number
-  getSwatchEls,     // () => Element[]
-  setPickingTint,   // (active: boolean) => void
-  showToast,        // (msg, type, duration) => void
+  undo,
+  redo,
+  focusSwatch,
+  getHoveredSwatchIdx,
+  getGridCols,
+  getSwatchEls,
+  setPickingTint,
+  showToast,
 }) {
   document.addEventListener('keydown', e => {
     const tag = document.activeElement.tagName;
 
-    // arrow key swatch navigation
     const typingInText = tag === 'TEXTAREA' ||
       (tag === 'INPUT' || tag === 'TEXTAREA' || ['ai-prompt','auto-ai-prompt-input'].includes(document.activeElement.id));
 
@@ -35,7 +32,6 @@ export function initKeyboardShortcuts({
       return;
     }
 
-    // enter to click keyboard-focused swatch
     if (!typingInText && e.key === 'Enter') {
       const swatches = getSwatchEls();
       const target   = swatches[getHoveredSwatchIdx()];
@@ -60,7 +56,7 @@ export function initKeyboardShortcuts({
       if (e.key === 'c') {
         e.preventDefault();
         navigator.clipboard.writeText(document.getElementById('out-text').value);
-        showToast('Copied to clipboard', 'success', 1500);
+        showToast(t('toasts.copiedToClipboard'), 'success', 1500);
       }
     }
 

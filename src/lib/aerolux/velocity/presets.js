@@ -1,11 +1,10 @@
-// src/lib/aerolux/presets.js 
-// local preset storage, metadata, and search
+// src/lib/aerolux/velocity/presets.js
 // todo: confirm store method
 
 import { toHSL } from './palette.js';
 import { parseImportedGradient } from './import-logic.js';
+import { t, locale } from '../../../stores/locale.svelte.js';
 
-// constants ─────────────────────────────────────────────────────────
 
 const STORAGE_KEY         = 'aerolux_presets';
 const DELETED_STORAGE_KEY = 'aerolux_deleted_presets';
@@ -20,23 +19,19 @@ export const EASING_TAGS    = new Set(['linear','easeIn','easeOut','sCurve','cub
                                         'sineIn','sineOut','sineBoth','expoIn','expoOut','bounce','elastic']);
 export const DIRECTION_TAGS = new Set(['shortest','longest']);
 
-// id generation ─────────────────────────────────────────────────────
 
 function generateId() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
-// colour tagging ────────────────────────────────────────────────────
 
 function getColourTags(paletteEntry, paletteIndex) {
-    // greyscale range — indices 1-7
     if (paletteIndex >= 1 && paletteIndex <= 7) {
         return paletteIndex === 7 ? ['black'] : ['white'];
     }
 
     const { h, l } = toHSL(paletteEntry.r, paletteEntry.g, paletteEntry.b);
 
-    // hue bucket
     let hue;
     if (h >= 0.95 || h < 0.05) { hue = 'red'; }
     else if (h < 0.13)          { hue = 'orange'; }
@@ -46,14 +41,12 @@ function getColourTags(paletteEntry, paletteIndex) {
     else if (h < 0.85)          { hue = 'purple'; }
     else                        { hue = 'pink'; }
 
-    // brightness band
     let brightness;
     if      (l >= 0.45) { brightness = 'bright'; }
     else if (l >= 0.30) { brightness = 'muted'; }
     else if (l >= 0.18) { brightness = 'dim'; }
     else                { brightness = 'dark'; }
 
-    // palette region
     const variant = paletteIndex >= 68 ? 'pastel' : 'deep';
 
     return [
@@ -62,7 +55,6 @@ function getColourTags(paletteEntry, paletteIndex) {
     ];
 }
 
-// meta builder ──────────────────────────────────────────────────────
 
 export function buildMeta(state, gradResult, palette, paletteMeta = null) {
     const paletteTags = Array.from(new Set((gradResult ?? []).flatMap(g => {
@@ -89,7 +81,6 @@ export function buildMeta(state, gradResult, palette, paletteMeta = null) {
     };
 }
 
-// storage helpers ───────────────────────────────────────────────────
 
 import { presetsStore } from '../store.js';
 
@@ -108,11 +99,10 @@ async function writeStorage(key, data) {
         return { ok: true };
     } catch (e) {
         console.error('Aerolux storage write failed:', e);
-        return { ok: false, reason: 'Could not save. Storage unavailable.'};
+        return { ok: false, reason: t('preset.storageUnavailable') };
     }
 }
 
-// main preset CRUD ──────────────────────────────────────────────────
 
 export async function savePreset(name, state, gradResult, palette) {
     const presets = await readStorage(STORAGE_KEY);
@@ -148,7 +138,7 @@ export async function savePreset(name, state, gradResult, palette) {
         duplicate,
         storageError: result.ok ? null : result.reason,
         countWarning: presets.length >= 30
-            ? `You have ${presets.length} saved presets. Consider exporting a backup.`
+            ? t('preset.countWarning', { count: presets.length })
             : null,
     };
 }
@@ -165,12 +155,11 @@ export async function deletePreset(id) {
 export async function updatePreset(id, changes) {
     const presets = await readStorage(STORAGE_KEY);
     const idx = presets.findIndex(p => p.id === id);
-    if (idx === -1) return { ok: false, reason: 'Preset not found' };
+    if (idx === -1) return { ok: false, reason: t('preset.notFound') };
     presets[idx] = { ...presets[idx], ...changes };
     return writeStorage(STORAGE_KEY, presets);
 }
 
-// soft delete / recently deleted ────────────────────────────────────
 
 export async function softDeletePreset(id, origin = 'local') {
     const presets = await readStorage(STORAGE_KEY);
@@ -217,7 +206,6 @@ export async function purgeExpiredDeleted() {
     await writeStorage(DELETED_STORAGE_KEY, valid);
 }
 
-// search ────────────────────────────────────────────────────────────
 
 export function searchPresets(activeTags, presets) {
     if (!activeTags.length) return presets;
@@ -234,18 +222,15 @@ export function searchPresets(activeTags, presets) {
         const meta = preset.meta ?? {};
         const colourTags = Array.isArray(meta.colourTags) ? meta.colourTags : [];
 
-        // colour + modifier logic
         let colourPass;
         if (!activeColours.length && !activeMods.length) {
             colourPass = true;
         } else if (!activeColours.length) {
-            // only modifiers act as main tags
             colourPass = colourTags.some(tag => {
                 const [, tagMod] = tag.split('-');
                 return activeMods.some(m => tagMod === m);
             });
         } else {
-            // if colours are present, modifiers narrow within matched colours
             colourPass = colourTags.some(tag => {
                 const [tagColour, tagMod] = tag.split('-');
                 const colourMatch   = activeColours.some(c => c.startsWith('palette_') ? tag === c : tagColour === c);
@@ -255,7 +240,6 @@ export function searchPresets(activeTags, presets) {
             });
         }
 
-        // independent tag checks
         const algoPass   = activeAlgos.length === 0   || activeAlgos.includes(meta.algorithm);
         const easingPass = activeEasings.length === 0 || activeEasings.includes(meta.easing);
         const dirPass    = activeDirs.length === 0    || activeDirs.includes(meta.hslDir);
@@ -266,39 +250,32 @@ export function searchPresets(activeTags, presets) {
     });
 }
 
-// envelope tags ─────────────────────────────────────────────────────
 
 export const ENVELOPE_TAGS = new Set([
     'env_none','env_fade_in','env_fade_out','env_fade_both','env_bell','env_valley'
 ]);
 
-// sort ──────────────────────────────────────────────────────────────
 
-// sortMode: 'newest' | 'oldest' | 'alpha'
 export function sortPresets(presets, sortMode = 'newest') {
     const copy = [...presets];
     if (sortMode === 'newest') return copy.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
     if (sortMode === 'oldest') return copy.sort((a, b) => (a.savedAt ?? 0) - (b.savedAt ?? 0));
-    if (sortMode === 'alpha')  return copy.sort((a, b) => a.name.localeCompare(b.name));
+    if (sortMode === 'alpha')  return copy.sort((a, b) => a.name.localeCompare(b.name, locale.resolved));
     return copy;
 }
 
-// rename ────────────────────────────────────────────────────────────
 
-// returns { ok: true } or { ok: false, reason: string }
 export async function renamePreset(id, newName) {
     const trimmed = newName.trim();
-    if (!trimmed) return { ok: false, reason: 'Name cannot be empty' };
+    if (!trimmed) return { ok: false, reason: t('preset.nameEmpty') };
     const presets = await readStorage(STORAGE_KEY);
     const idx = presets.findIndex(p => p.id === id);
-    if (idx === -1) return { ok: false, reason: 'Preset not found' };
+    if (idx === -1) return { ok: false, reason: t('preset.notFound') };
     presets[idx] = { ...presets[idx], name: trimmed };
     return writeStorage(STORAGE_KEY, presets);
 }
 
-// export / import ───────────────────────────────────────────────────
 
-// returns a JSON string ready for download
 export async function exportPresetsJSON() {
     const presets = await readStorage(STORAGE_KEY);
     return JSON.stringify({
@@ -323,11 +300,11 @@ function extractPresetCandidates(parsed) {
     return null;
 }
 
-function buildPresetFromGradientText(text, fallbackName = 'Imported gradient', palette = null) {
+function buildPresetFromGradientText(text, fallbackName = null, palette = null) {
     const result = parseImportedGradient(text, 128, 0);
-    const name = fallbackName.trim() || 'Imported gradient';
+    const name = fallbackName?.trim() || t('preset.importedGradient');
     const stops = result.stops.map(stop => ({ ...stop }));
-    const steps = Math.max(2, Math.min(16, result.steps));
+    const steps = Math.max(2, Math.min(32, result.steps));
     const velocities = stops.map(stop => stop.ci);
     const state = {
         stops,
@@ -408,10 +385,6 @@ function normalizeImportedPreset(preset, palette = null) {
     };
 }
 
-// merges imported presets, skipping any whose ID already exists.
-// accepts the consolidated export shape, a single preset object,
-// or plain-text Aerolux gradient files.
-// returns { imported, skipped, storageError }
 export async function clearAllPresets() {
     const presetsResult = await writeStorage(STORAGE_KEY, []);
     if (!presetsResult.ok) return presetsResult;
@@ -420,7 +393,8 @@ export async function clearAllPresets() {
     return deletedResult.ok ? { ok: true } : deletedResult;
 }
 
-export async function importPresetsJSON(jsonString, fallbackName = 'Imported gradient', palette = null) {
+// skips presets whose ID already exists; accepts export shape, single preset, or plain .txt gradient files
+export async function importPresetsJSON(jsonString, fallbackName = null, palette = null) {
     let parsed;
     try {
         parsed = JSON.parse(jsonString);
@@ -445,7 +419,7 @@ export async function importPresetsJSON(jsonString, fallbackName = 'Imported gra
 
     const candidates = extractPresetCandidates(parsed);
     if (!candidates) {
-        throw new Error('File does not look like an Aerolux preset export, preset object, or gradient text');
+        throw new Error(t('preset.importUnrecognisedFile'));
     }
 
     const existing = await readStorage(STORAGE_KEY);

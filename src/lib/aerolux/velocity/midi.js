@@ -1,18 +1,5 @@
-// src/lib/aerolux/midi.js
-// MIDI file parsing, SysEx communication, and Launchpad animation
-
-// airborne's planning
-  // ableton live uses a split chromatic note layout
-  // left 4 columns cover midi 36 (c1) to midi 67 😂 (g3), 4 notes per row going up
-  // right 4 columns continue with midi 68 (g#3) to midi 99 (d#6) following the same pattern
-  // we will ignore the side buttons
-
-  // to convert this to the coordinate-based pad positions defined earlier, we can some formulas
-  // left column: midi = 36 + row * 4 + col
-  // right column: midi = 68 + row * 4 + (col - 4)
-  // row 0 is the bottom, row 7 is the top
-//
-
+// src/lib/aerolux/velocity/midi.js
+import { t } from '../../../stores/locale.svelte.js';
 import { buildLaunchpadGrid, cellByExportNote, cellAt, ZONE } from '../midi-layout.js';
 
 const _cells = buildLaunchpadGrid('LPP3');
@@ -31,11 +18,8 @@ export function noteName(midi) {
   return NOTE_NAMES[midi % 12] + octave;
 }
 
-// this code has been retrofitted to utilise the new implementation in midi-layout.js
-// it is only used by velocity's live gradient preview
-// any new code must only use midi-layout.js and avoid referencing this
+// retrofitted to midi-layout.js; only velocity's live preview uses this now. new code: midi-layout.js only
 
-// binary midi parser that only requires note on/off signals
 export function readVarLen(bytes, pos) {
   let val = 0;
   do {
@@ -46,20 +30,18 @@ export function readVarLen(bytes, pos) {
 }
 
 export function parseMidiFile(bytes) {
-  // validate the file
   if (bytes[0]!==0x4D||bytes[1]!==0x54||bytes[2]!==0x68||bytes[3]!==0x64)
-    throw new Error('Not a valid MIDI file (missing MThd)');
+    throw new Error(t('errors.invalidMidiFile'));
 
   const hdrLen  = (bytes[4]<<24)|(bytes[5]<<16)|(bytes[6]<<8)|bytes[7];
   const format  = (bytes[8]<<8)|bytes[9];
   const numTrks = (bytes[10]<<8)|bytes[11];
   const timeDiv = (bytes[12]<<8)|bytes[13];
 
-  if (format > 1) throw new Error(`MIDI format ${format} not supported (need 0 or 1)`);
+  if (format > 1) throw new Error(t('errors.midiFormatUnsupported', { format }));
 
-  // collect all note on events with their byte positions in the file
   // store the positions so the gradient can be patched in-place during injection
-  const noteOns = []; // {absTime, noteNum, velocity, velBytePos}
+  const noteOns = [];
 
   let filePos = 8 + hdrLen;
   for (let t = 0; t < numTrks; t++) {
@@ -67,7 +49,7 @@ export function parseMidiFile(bytes) {
     const tag = String.fromCharCode(bytes[filePos],bytes[filePos+1],bytes[filePos+2],bytes[filePos+3]);
     const trkLen = (bytes[filePos+4]<<24)|(bytes[filePos+5]<<16)|(bytes[filePos+6]<<8)|bytes[filePos+7];
     filePos += 8;
-    if (tag !== 'MTrk') { filePos = filePos - 8 + 8 + trkLen; continue; } // skip non-track chunks
+    if (tag !== 'MTrk') { filePos = filePos - 8 + 8 + trkLen; continue; }
     const trkEnd = filePos + trkLen;
     let pos = filePos;
     let absTime = 0;
@@ -109,11 +91,9 @@ export function parseMidiFile(bytes) {
   return {format, numTrks, timeDiv, noteOns};
 }
 
-// detect the gradient and grab the velocity info
 export function detectGradient(noteOns) {
   const seen    = new Set();
   const ordered = [];
-  // sort by absolute time to grab the movement of the light effect
   const sorted = [...noteOns].sort((a,b) => a.absTime - b.absTime);
   for (const ev of sorted) {
     if (!seen.has(ev.velocity)) {
@@ -124,18 +104,15 @@ export function detectGradient(noteOns) {
   return ordered;
 }
 
-// injecting the new gradient
 export function injectGradient(bytes, noteOns, oldGradVels, newGradResult) {
-  const clone = new Uint8Array(bytes); // copy
+  const clone = new Uint8Array(bytes);
 
-  // build mapping
   const velMap = {};
   oldGradVels.forEach((oldVel, idx) => {
     const newVel = newGradResult[idx % newGradResult.length]?.velocity ?? oldVel;
     velMap[oldVel] = newVel;
   });
 
-  // patch each note on's velocity byte
   for (const ev of noteOns) {
     if (ev.velocity in velMap) {
       clone[ev.velBytePos] = velMap[ev.velocity];
@@ -144,9 +121,6 @@ export function injectGradient(bytes, noteOns, oldGradVels, newGradResult) {
   return clone;
 }
 
-// 15.2
-// build rgb data for one animation frame
-// returns: array of {note, r, g, b}. one entry per pad that has a colour
 export function buildAnimFrame(frameIdx, gradResult = [], palette = []) {
   if (!gradResult.length || !palette.length) return [];
   const len    = gradResult.length;
@@ -154,7 +128,6 @@ export function buildAnimFrame(frameIdx, gradResult = [], palette = []) {
 
   for (let row=0; row<8; row++) {
     for (let col=0; col<8; col++) {
-      // pad's linear index in reading order programmer order
       const padIdx  = row * 8 + col;
       const stepIdx = (padIdx + frameIdx) % len;
       const vel     = gradResult[stepIdx]?.velocity ?? 0;
@@ -166,13 +139,8 @@ export function buildAnimFrame(frameIdx, gradResult = [], palette = []) {
   return leds;
 }
 
-// 15.3
-// CONNECT_LIGHTSHOW is the framework for the animations
-// frame format:
 //   bare array  (uses frameDuration): [{note,r,g,b}, …]
 //   object with override (custom ms per frame): {duration:200, leds:[{note,r,g,b}, …]}
-//
-// uses coordinate-based pad layout defined earlier
 
 export const CONNECT_LIGHTSHOW = {
   frameDuration: 20,
@@ -248,18 +216,15 @@ export const CONNECT_LIGHTSHOW = {
   ],  
 };
 
-export function playLightshow(output, show) {
-  if(!output) return Promise.resolve();
+export function playLightshow(sendPads, show) {
+  if(!sendPads) return Promise.resolve();
   return new Promise(resolve=>{
     let fi=0;
-    const sendLeds=leds=>{
-      const pd=leds.flatMap(({note,r,g,b})=>[note,r,g,b]);
-      output.send([0xF0,0x00,0x20,0x29,0x02,0x10,0x0B,...pd,0xF7]);
-    };
+    const sendLeds=leds=>{ sendPads(leds); };
     const clearAll=()=>{
-      const pd=[];
-      for(let r=1;r<=8;r++) for(let c=1;c<=8;c++) pd.push(r*10+c,0,0,0);
-      output.send([0xF0,0x00,0x20,0x29,0x02,0x10,0x0B,...pd,0xF7]);
+      const pads=[];
+      for(let r=1;r<=8;r++) for(let c=1;c<=8;c++) pads.push({note:r*10+c,r:0,g:0,b:0});
+      sendPads(pads);
     };
     if(show.clearFirst) clearAll();
     function tick(){

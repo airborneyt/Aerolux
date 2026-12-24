@@ -1,16 +1,10 @@
-// src/lib/aerolux/palette-panel.js
-// palette grid, sort tabs, swatch pick, tint pick, keyboard navigation 
-// calls initPalettePanel(callbacks)
-// returns { renderDOM, render, focusSwatch, getHoveredSwatchIdx,
-//           getGridCols, getSwatchEls, setPickingTint }
-
+// src/lib/aerolux/velocity/palette-panel.js
 import { toHex, toHSL, indexAt, getSortedPalette } from './palette.js';
+import { t } from '../../../stores/locale.svelte.js';
 
-// hue bucket helper ─────────────────────────────────────────────────
-// returns a hue name for a palette entry, or null for greyscale
 function _hueOf(c) {
   const { h, s } = toHSL(c.r, c.g, c.b);
-  if (s < 0.08) return null; // greyscale
+  if (s < 0.08) return null;
   if (h >= 0.95 || h < 0.05) return 'red';
   if (h < 0.13) return 'orange';
   if (h < 0.21) return 'yellow';
@@ -47,7 +41,6 @@ export function initPalettePanel({
   let hoveredSwatchIdx = 0;
   const paletteSwatchMap = new Map();
 
-  // highlight update (fast path) ────────────────────────────────────
 
   function render() {
     const palette     = getPalette();
@@ -69,13 +62,12 @@ export function initPalettePanel({
       el.classList.toggle('picking-tint', isPickingTint());
     });
 
-    // filter indicator above grid
     const indicator = document.getElementById('swpick-filter-indicator');
     if (indicator) {
       if (hasFilter && sortMode !== 'swatch') {
         indicator.style.display = 'flex';
         indicator.querySelector('#swpick-filter-count').textContent =
-          `${swatchOrder.length} colour${swatchOrder.length !== 1 ? 's' : ''} filtered`;
+          t('velocity.coloursFiltered', { count: swatchOrder.length });
       } else {
         indicator.style.display = 'none';
       }
@@ -84,7 +76,6 @@ export function initPalettePanel({
     _focusSwatchHighlight();
   }
 
-  // full DOM rebuild ────────────────────────────────────────────────
 
   function renderDOM() {
     const palette     = getPalette();
@@ -103,21 +94,19 @@ export function initPalettePanel({
   if (c.i === 0) {
     el.className     = 'al-sw al-sw-disabled';
     el.style.cssText = 'opacity:0.2;cursor:not-allowed';
-    el.title         = 'Index 0 is invalid.';
+    el.title         = t('velocity.index0Invalid');
     grid.appendChild(el);
     return;
   }
 
   const isFiltered = sortMode !== 'swatch' && hasFilter && !filterSet.has(c.i);
 
-  // non-original modes: skip filtered swatches entirely
   if (isFiltered && sortMode !== 'original') return;
 
   el.className        = 'al-sw';
   el.style.background = toHex(c.r, c.g, c.b);
 
   if (isFiltered) {
-    // original mode: keep in place but dim and non-interactive
     el.classList.add('al-sw-filtered-out');
     el.style.cssText = `background:${toHex(c.r, c.g, c.b)};opacity:0.1;cursor:not-allowed;pointer-events:none`;
     el.title = '';
@@ -152,8 +141,7 @@ export function initPalettePanel({
     } else if (sortMode === 'swatch') {
       grid.style.gridTemplateColumns = 'repeat(16, minmax(0, 1fr))';
       grid.style.gridTemplateRows = '';
-      // Keep the Launchpad's physical layout in Pick mode, matching Original.
-      // Selection is shown with a highlight instead of changing swatch positions.
+      // keep Launchpad layout in pick mode (like original); highlight selection instead of moving swatches
       for (let cssRow = 0; cssRow < 8; cssRow++) {
         const rfb = 7 - cssRow;
         for (let col = 0; col < 16; col++) {
@@ -170,16 +158,15 @@ export function initPalettePanel({
 
     const visibleCount = hasFilter && sortMode !== 'swatch'
       ? swatchOrder.length
-      : palette.length - 1; // exclude index 0
+      : palette.length - 1;
     document.getElementById('palette-count').textContent = hasFilter && sortMode !== 'swatch'
-      ? `${visibleCount} of ${palette.length - 1} colours`
-      : `${palette.length - 1} colours`;
+      ? t('velocity.coloursOf', { count: palette.length - 1, visible: visibleCount, total: palette.length - 1 })
+      : t('velocity.coloursCount', { count: palette.length - 1 });
 
     _updateQuickSelectButtons();
     render();
   }
 
-  // swatch click ────────────────────────────────────────────────────
 
   function _onSwatchClick(e) {
     const ci = parseInt(e.currentTarget.dataset.ci);
@@ -199,13 +186,11 @@ export function initPalettePanel({
     onSwatchSelected(ci);
   }
 
-  // quick-select helpers ────────────────────────────────────────────
 
   function _selectByPredicate(pred) {
     const palette = getPalette();
     const current = new Set(getSwatchOrder());
     const matching = palette.filter(c => c.i !== 0 && pred(c)).map(c => c.i);
-    // toggle: if all matching are already selected, deselect them; otherwise add all
     const allSelected = matching.every(ci => current.has(ci));
     let newOrder;
     if (allSelected) {
@@ -258,7 +243,6 @@ export function initPalettePanel({
     }
   }
 
-  // keyboard navigation ─────────────────────────────────────────────
 
   function getSwatchEls() {
     return Array.from(document.querySelectorAll('#palette-grid .al-sw'));
@@ -298,7 +282,6 @@ export function initPalettePanel({
     }
   }
 
-  // swatch pick bar ─────────────────────────────────────────────────
 
   function renderSwatchPickBar() {
     const palette     = getPalette();
@@ -306,13 +289,13 @@ export function initPalettePanel({
     document.getElementById('swpick-order').innerHTML =
       swatchOrder.map(ci => {
         const c = palette[ci] || palette[0];
-        return `<div class="al-sw-chip" title="Index ${ci}" style="background:${toHex(c.r,c.g,c.b)}"></div>`;
+        return `<div class="al-sw-chip" title="${t('velocity.indexTitle', { index: ci })}" style="background:${toHex(c.r,c.g,c.b)}"></div>`;
       }).join('');
 
     const countEl = document.getElementById('swpick-count');
     if (countEl) countEl.textContent = swatchOrder.length
-      ? `${swatchOrder.length} selected`
-      : 'None selected. Click swatches or use quick-select';
+      ? t('velocity.selectedCount', { count: swatchOrder.length })
+      : t('velocity.swatchesNoneSelected');
 
     renderDOM();
   }
@@ -321,7 +304,6 @@ export function initPalettePanel({
     onSwatchPickChanged([]);
   });
 
-  // public API ──────────────────────────────────────────────────────
 
   return {
     render,

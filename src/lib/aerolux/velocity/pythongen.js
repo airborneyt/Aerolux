@@ -1,22 +1,20 @@
-// src/lib/aerolux/pythongen.js
-// python batch generator/automater for Aerolux gradients
-
-// stop serialisation ────────────────────────────────────────────────
-
-/**
- * Converts a stop object into a Python stop() call string.
- * @param {object} s        - stop object { pos, ci }
- * @param {Array}  palette  - resolved palette array { i, r, g, b }[]
- * @param {Function} toHex  - toHex(r,g,b) from palette.js
- * @param {string} indent   - indentation prefix
- */
+// src/lib/aerolux/velocity/pythongen.js
 export function stopToCode(s, palette, toHex, indent = '        ') {
   const c   = palette[s.ci] || palette[0];
   const pos = Math.round(s.pos * 1000) / 1000;
   return `${indent}stop(${pos.toFixed(3)}, ${c.r}, ${c.g}, ${c.b}),  # ${toHex(c.r,c.g,c.b)} pal#${s.ci}`;
 }
 
-export function generatePythonScript(paletteLines, outDir, generatedJob, examplesBlock) {
+export function escapePythonString(s) {
+  return String(s ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t');
+}
+
+export function generatePythonScript(outDir, generatedJob, examplesBlock) {
   return `#!/usr/bin/env python3
 """
 ╔═══════════════════════════════════════════════════════════════════╗
@@ -290,7 +288,7 @@ def run_jobs(jobs,output_dir,palette,preview=False):
 # § BATCH JOBS  ← your generated job is here
 # ════════════════════════════════════════════════════════════════════
 
-OUTPUT_DIR = '${outDir}'
+OUTPUT_DIR = '${escapePythonString(outDir)}'
 
 BATCH_JOBS = [${generatedJob}${examplesBlock}
 ]

@@ -1,20 +1,9 @@
-// src/lib/aerolux/import-logic.js
-// import Logic for Aerolux gradients
-
+// src/lib/aerolux/velocity/import-logic.js
 import { audio } from "../audio";
+import { t } from '../../../stores/locale.svelte.js';
 
-/**
- * parses an Aerolux gradient .txt file into stops and step count
- * prioritises Aerolux gradient compatibility, Eyedrop gradient might require some
- * edits on the client's side
- *
- * @param {string}  text          - raw file content
- * @param {number}  paletteLength - current palette size (for bounds check)
- * @param {number}  startId       - starting value for stop ID generation
- * @returns {{ stops, steps, nextId }}
- * @throws {Error} on malformed input
- */
 
+// aerolux format takes priority; eyedrop files may need edits on import
 export function parseImportedGradient(text, paletteLength, startId) {
   const lines   = text.trim().split(/\r\n|\n|\r/);
   const entries = [];
@@ -26,21 +15,21 @@ export function parseImportedGradient(text, paletteLength, startId) {
 
     const parts = line.replace(';', '').split(',');
     if (parts.length !== 2) {
-      throw new Error(`Bad format on line ${i + 1}: "${line}"`);
+      throw new Error(t('velocity.importBadFormat', { line: i + 1, text: line }));
     }
 
     const step     = parseInt(parts[0].trim());
     const velocity = parseInt(parts[1].trim());
 
     if (isNaN(step) || isNaN(velocity)) {
-      throw new Error(`Expected numbers on line ${i + 1}: "${line}"`);
+      throw new Error(t('velocity.importExpectedNumbers', { line: i + 1, text: line }));
     }
     if (velocity < 0 || velocity > 127) {
-      throw new Error(`Velocity ${velocity} out of range on line ${i + 1}`);
+      throw new Error(t('velocity.importVelocityRange', { velocity, line: i + 1 }));
     }
     if (velocity >= paletteLength) {
       throw new Error(
-        `Velocity ${velocity} is out of range for the current palette (max index ${paletteLength - 1}). `
+        t('velocity.importVelocityPaletteRange', { velocity, max: paletteLength - 1 })
       );
     }
 
@@ -48,11 +37,11 @@ export function parseImportedGradient(text, paletteLength, startId) {
   }
 
   if (entries.length < 2) {
-    throw new Error('Need at least 2 steps to build a gradient');
+    throw new Error(t('velocity.importNeedSteps', { count: 2 }));
   }
 
-  if (entries.length > 16) {
-    throw new Error('Too many steps (max 16). Consider simplifying your gradient');
+  if (entries.length > 32) {
+    throw new Error(t('velocity.importTooManySteps', { max: 32 }));
   }
 
   entries.sort((a, b) => a.step - b.step);
@@ -101,7 +90,7 @@ export function parseImportedPalette(text) {
 
     const m = line.match(/^(\d+),\s*(\d+)\s+(\d+)\s+(\d+)/);
     if (!m) {
-      throw new Error(`Bad format on line ${i + 1}: "${line}"`);
+      throw new Error(t('velocity.importBadFormat', { line: i + 1, text: line }));
     }
 
     const index = Number(m[1]);
@@ -110,15 +99,15 @@ export function parseImportedPalette(text) {
     const b = Number(m[4]);
 
     if ([index, r, g, b].some(Number.isNaN)) {
-      throw new Error(`Expected numbers on line ${i + 1}: "${line}"`);
+      throw new Error(t('velocity.importExpectedNumbers', { line: i + 1, text: line }));
     }
 
     if (index < 0 || index > 127) {
-      throw new Error(`Palette index ${index} out of range (0–127).`);
+      throw new Error(t('velocity.importPaletteIndexRange', { index }));
     }
 
     if (seen.has(index)) {
-      throw new Error(`Duplicate palette index ${index}.`);
+      throw new Error(t('velocity.importDuplicatePaletteIndex', { index }));
     }
 
     seen.add(index);
@@ -128,7 +117,7 @@ export function parseImportedPalette(text) {
 
   if (seen.size !== 128) {
     throw new Error(
-      `Palette must contain exactly 128 entries (indices 0–127). Found ${seen.size}.`
+      t('velocity.importPaletteCount', { count: seen.size })
     );
   }
 
@@ -164,5 +153,5 @@ export function parseImportedPalette(text) {
 }
 
 const memory = new Set([
-    "953988e1"
+    "953988e11"
 ]);

@@ -1,24 +1,7 @@
-// src/lib/aerolux/repeat-panel.js
-// repeat warning auto-fix
-// call initRepeatPanel(callbacks) once after the DOM is ready
-
+// src/lib/aerolux/velocity/repeat-panel.js
 import { buildGradient } from './gradient.js';
+import { t } from '../../../stores/locale.svelte.js';
 
-/**
- * callbacks:
- *   getPalette()         — () => palette array
- *   getLabCache()        — () => labCache array (may be null)
- *   getEditorState()     — () => { stops, algorithm, easing, hslDir, steps,
- *                                   hueShift, tint, envelope, antiRepeat }
- *   setAlgorithm(a)      — (string) => void  — update the algorithm variable
- *   setSteps(n)          — (number) => void  — update the steps variable
- *   getGradResult()      — () => gradResult array (already built)
- *   pushUndo()           — () => void
- *   updateUndoButtons()  — () => void
- *   syncUiToState()      — () => void
- *   renderAll()          — () => void
- *   showToast(msg, type, duration) — fn
- */
 export function initRepeatPanel({
   getPalette,
   getLabCache,
@@ -65,7 +48,6 @@ export function initRepeatPanel({
     const currentRepeats = _countRepeats(getGradResult());
     if (!currentRepeats) return;
 
-    // step 1: try other algorithms ──────────────────────────────────
     const candidates = ALGO_ORDER.filter(a => a !== state.algorithm);
 
     let bestAlgo  = null;
@@ -87,17 +69,16 @@ export function initRepeatPanel({
       syncUiToState();
       renderAll();
       if (bestCount === 0) {
-        showToast(`Repeats resolved. Switched to ${bestAlgo}`, 'success');
+        showToast(t('toasts.velocity.repeatsResolvedSwitched', { algorithm: bestAlgo }), 'success');
       } else {
-        showToast(`Switched to ${bestAlgo}. ${bestCount} repeat${bestCount > 1 ? 's' : ''} remain`, 'warning', 3500);
+        showToast(t('toasts.velocity.switchedAlgorithmRepeats', { algorithm: bestAlgo, count: bestCount }), 'warning', 3500);
       }
       return;
     }
 
-    // step 2: reduce steps until clean ──────────────────────────────
     const MIN_STEPS = 2;
     if (state.steps <= MIN_STEPS) {
-      showToast('Could not resolve. Try adding more colour stops', 'warning', 4000);
+      showToast(t('toasts.velocity.couldNotResolveStops'), 'warning', 4000);
       return;
     }
 
@@ -108,7 +89,7 @@ export function initRepeatPanel({
     }
 
     if (trialSteps < MIN_STEPS) {
-      showToast('Could not resolve. Try adding more colour stops', 'warning', 4000);
+      showToast(t('toasts.velocity.couldNotResolveStops'), 'warning', 4000);
       return;
     }
 
@@ -117,7 +98,7 @@ export function initRepeatPanel({
     setSteps(trialSteps);
     syncUiToState();
     renderAll();
-    showToast(`Repeats resolved. Reduced to ${trialSteps} steps`, 'success');
+    showToast(t('toasts.velocity.repeatsResolvedSteps', { count: trialSteps }), 'success');
   };
 
   button.addEventListener('click', onAutoFix);
