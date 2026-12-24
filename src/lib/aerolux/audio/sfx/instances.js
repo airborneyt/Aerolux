@@ -12,18 +12,8 @@ import { computePan } from './spatial.js';
 import { registerActive, unregisterActive } from './limiter.js';
 
 let nextInstanceId = 1;
-const DEFAULT_STOP_FADE = 0.03; // seconds (avoids popping/clicks)
+const DEFAULT_STOP_FADE = 0.03;
 
-/**
- * @param {{
- *   ctx: AudioContext,
- *   bus: import('../buses.js').BusHandle,
- *   def: import('./definitions.js').SoundDef,
- *   buffer: AudioBuffer,
- *   x?: number, y?: number,
- *   volumeOverride?: number,
- * }} args
- */
 export function createInstance({ ctx, bus, def, buffer, x, volumeOverride }) {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -93,6 +83,5 @@ export function createInstance({ ctx, bus, def, buffer, x, volumeOverride }) {
 
 function safeStop(sourceNode) {
     try { sourceNode.stop(); } catch { 
-        // already stopped/ended 
     }
 }

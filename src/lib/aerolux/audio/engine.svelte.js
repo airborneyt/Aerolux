@@ -15,18 +15,13 @@ import {
     setEnabled as setEnabledState, setActivity,
 } from './state.svelte.js';
 
-// module-level singleton state –––––––––––––––––––––––––––––––––––––
-// this is the app's AudioContext
 
-/** @type {AudioContext|null} */
 let ctx = null;
-/** @type {Map<string, import('./buses.js').BusHandle>|null} */
 let buses = null;
 let initialized = false;
 let initPromise = null;
 
-// small local pub/sub 
-const listeners = new Map(); // event -> Set<fn>
+const listeners = new Map();
 function emit(event, payload) {
     for (const fn of listeners.get(event) ?? []) {
         try { fn(payload); } catch (err) { console.error(`[audio] listener for "${event}" threw`, err); }
@@ -43,22 +38,16 @@ function reportError(err) {
     emit('error', err);
 }
 
-// hooks for modules
 let sfxInitHook = null;
 let ostInitHook = null;
-//c alled once by sfx/manager.js before engine init completes
+// called once by sfx/manager.js before engine init completes
 export function registerSfxModule(hooks) { sfxInitHook = hooks; }
 // called once by ost/manager.js before engine init completes
 export function registerOstModule(hooks) { ostInitHook = hooks; }
 
-// cleanup registry for lifecycle listeners –––––––––––––––––––––––––
 const teardownFns = [];
 
-// initialisation –––––––––––––––––––––––––––––––––––––––––––––––––––
 
-/**
-@returns {Promise<void>}
-*/
 export function init() {
     if (initPromise) return initPromise;
     initPromise = doInit();
@@ -67,33 +56,16 @@ export function init() {
 
 async function doInit() {
     try {
-        // 1. AudioContext
         ctx = new (window.AudioContext || window.webkitAudioContext)();
-
-        // 2. bus graph
         buses = buildBusTree(ctx, DEFAULT_BUS_SPEC);
 
-        // 3 & 4. read persisted settings, apply as initial (instant, no
-        // ramp) gain values
         applySoundSettings(normaliseSoundSettings(settings.sound), { instant: true });
-
-        // 5. lifecycle listeners (focus/blur/minimise → activity state)
         registerLifecycleListeners();
-
-        // 6. clock-change monitoring
-
-        // 7. AudioContext suspend/recovery
         registerContextRecovery();
         registerGestureUnlock();
 
-        // 8. preload SFX
         if (sfxInitHook?.preload) await sfxInitHook.preload();
-
-        // 9-11. OST scheduler bring-up
         if (ostInitHook?.start) await ostInitHook.start();
-
-        // 12. (OST enable/disable itself is handled inside the OST
-        // module's own `start()` per current `settings.sound.enabled`.)
 
         initialized = true;
         setReady(true);
@@ -105,20 +77,11 @@ async function doInit() {
             'Audio engine failed to initialise',
             { cause: err, userVisible: false },
         ));
-        // if the audio engine cant start callers are told to ignore
         setReady(false);
     }
 }
 
-// settings application –––––––––––––––––––––––––––––––––––––––––––––
 
-/**
-    this applies a normalised 'settings.sound' shaped opject to the live bus graph.
-    gets called on init and whenever 'settings.sound' changes
-
-@param {{enabled:boolean, master:number, ost:number, sfx:number, notifications:number}} sound
-@param {{instant?: boolean}} [opts]
-*/
 function applySoundSettings(sound, { instant = false } = {}) {
     if (!ctx || !buses) return;
     const RAMP = instant ? 0 : 0.05; // short ramp to avoid pops/clicks on slider drags
@@ -140,25 +103,14 @@ function applySoundSettings(sound, { instant = false } = {}) {
     setEnabledState(sound.enabled);
 }
 
-// this reacts to settings changes made from anywhere in the app through
-// the existing 'saveSetting('sound.master', v)' call.
 const stopSettingsEffect = $effect.root(() => {
     $effect(() => {
-        // Read every field so the effect re-runs on any of them changing,
-        // not just reference identity of the `sound` object.
         const snapshot = normaliseSoundSettings(settings.sound);
         if (initialized) applySoundSettings(snapshot);
     });
 });
 
-// volume API –––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
-/**
-    live preview for settings
-
-@param {'master'|'ost'|'sfx'|'notifications'} bus
-@param {number} value 0-1
-*/
 export function previewVolume(bus, value) {
     if (!ctx || !buses) return;
     const handle = buses.get(bus);
@@ -166,10 +118,6 @@ export function previewVolume(bus, value) {
     fadeGain(handle.volumeGain, ctx, { to: clampVolume(value), duration: 0 });
 }
 
-/**
- * @param {'master'|'ost'|'sfx'|'notifications'} bus
- * @param {number} value 0-1
- */
 export function setVolume(bus, value) {
     if (!BUS_IDS.includes(bus)) {
         console.warn(`[audio] setVolume: unknown bus "${bus}"`);
@@ -182,19 +130,16 @@ export function setSoundEnabled(enabled) {
     saveSetting('sound.enabled', !!enabled);
 }
 
-// state API ––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 
 export function getState() {
     return JSON.parse(JSON.stringify(audioState));
 }
 
-// internal accessors for sibling modules (sfx/, ost/) ––––––––––––––
 
 export function getAudioContext() { return ctx; }
 export function getBus(id) { return buses?.get(id) ?? null; }
 export function isInitialized() { return initialized; }
 
-// lifecycle: focus / background / minimise –––––––––––––––––––––––––
 
 function registerLifecycleListeners() {
     const win = getCurrentWindow();
@@ -216,9 +161,6 @@ function registerLifecycleListeners() {
     Promise.resolve(unlistenResize).then(fn => teardownFns.push(fn));
 }
 
-// backgound OST attenuation multiplier that is applied to the OST bus'
-// attenuated stage only and not to persisted volume
-// minimised goes further and stops teh OST entirely
 const BACKGROUND_OST_ATTENUATION = 0.4;
 
 function setActivityState(next) {
@@ -236,7 +178,6 @@ function setActivityState(next) {
     emit('stateChanged', getState());
 }
 
-// AudioContext suspend/recovery ––––––––––––––––––––––––––––––––––––
 
 function registerContextRecovery() {
     if (!ctx) return;
@@ -267,12 +208,11 @@ function registerGestureUnlock() {
     });
 }
 
-// teardown –––––––––––––––––––––––––––––––––––––––––––––––––––––––––
 // not called anywhere but made for debug purposes
 
 export function destroy() {
     for (const fn of teardownFns.splice(0)) {
-        try { fn?.(); } catch { /* best-effort */ }
+        try { fn?.(); } catch { }
     }
     stopSettingsEffect();
     if (buses) teardownBusTree(buses);

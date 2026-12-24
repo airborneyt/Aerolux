@@ -14,7 +14,7 @@ const allActive = new Set();     // every live instance, for ducking sweeps
 // a new sound only ducks instances at least this much lower in priority
 const DUCK_PRIORITY_GAP = 25;
 const DUCK_FACTOR = 0.5;
-const DUCK_DURATION = 0.25; // seconds the attenuation holds before restoring
+const DUCK_DURATION = 0.25;
 
 export function registerActive(instance) {
     allActive.add(instance);
@@ -41,10 +41,6 @@ function oldestActive(defId) {
     return oldest;
 }
 
-/**
-@param {import('./definitions.js').SoundDef} def
-@returns {{allow: boolean, evict?: object}}
-*/
 export function checkConcurrency(def) {
     if (countActive(def.id) < def.maxInstances) return { allow: true };
 
@@ -52,9 +48,6 @@ export function checkConcurrency(def) {
         case 'replaceOldest':
             return { allow: true, evict: oldestActive(def.id) };
         case 'attenuate':
-            // if allowed past the cap, it plays at a lower volume
-            // but it is rare because it has to be specifically configured
-            // to use this (default to normal behaviour unless essential)
             return { allow: true };
         case 'reject':
         default:
@@ -62,12 +55,6 @@ export function checkConcurrency(def) {
     }
 }
 
-/**
-    ducks every currently-active instance whose priority is meaningfully
-    lower than 'priority'
-
-@param {number} priority
-*/
 export function duckLowerPriority(priority) {
     for (const inst of allActive) {
         if (priority - inst.priority >= DUCK_PRIORITY_GAP) {

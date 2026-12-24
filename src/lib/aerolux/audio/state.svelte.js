@@ -1,18 +1,13 @@
 // src/lib/aerolux/audio/state.svelte.js
-//
-// this is a read-only snapshot for components to react to.
-// the only component that is able to mutate anything in this file
-// is engine.svelte.js
+// the only component that is able to mutate anything in this file is engine.svelte.js
 
 export const audioState = $state({
     ready: false,
 
     context: {
-        state: /** @type {'closed'|'suspended'|'running'} */ ('closed'),
+        state: ('closed'),
     },
 
-    // mirrors settings.sound, but this is the live effective view 
-    // (what's actually applied to the graph right now)
     volumes: {
         master: 1,
         ost: 1,
@@ -21,10 +16,8 @@ export const audioState = $state({
     },
     enabled: true,
 
-    // 'active' | 'background' | 'minimised' | 'recovering'
     activity: 'active',
 
-    // OST diagnostic block
     ost: {
         enabled: true,
         pack: null,
@@ -33,11 +26,10 @@ export const audioState = $state({
         duration: 0,
         hour: null,
         transitionAt: null,
-        state: /** @type {'idle'|'loading'|'playing'|'fading'} */ ('idle'),
+        state: ('idle'),
     },
 });
 
-// engine-only setters ––––––––––––––––––––––––––––––––––––––––––––––
 
 export function setReady(ready) {
     audioState.ready = ready;

@@ -14,13 +14,12 @@ import { createRegistry } from '../assets/registry.js';
 
 const registry = createRegistry('sound');
 
-/** @type {Required<Omit<SoundDef, 'id'|'source'>>} */
 const DEFAULTS = {
     bus: 'sfx',
     baseVolume: 1,
     priority: 50,
     maxInstances: 4,
-    onLimitReached: 'reject', // 'reject' | 'replaceOldest' | 'attenuate'
+    onLimitReached: 'reject',
     spatial: false,
     loop: false,
     cooldown: 0,    // ms; 0 = no cooldown guard
@@ -43,10 +42,6 @@ const DEFAULTS = {
 }} SoundDef
 */
 
-/**
-@param {SoundDef} def
-@returns {SoundDef|null} the merged defaulted definition 
-*/
 export function defineSound(def) {
     if (!def?.id || !def?.source) {
         console.error('[audio] defineSound requires at least { id, source }. Skipping', def);
@@ -55,7 +50,6 @@ export function defineSound(def) {
     return registry.define(def.id, { ...DEFAULTS, ...def });
 }
 
-/** @param {SoundDef[]} defs */
 export function defineSounds(defs) {
     return defs.map(defineSound);
 }

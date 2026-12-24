@@ -11,14 +11,11 @@ import { getSoundDef, listSoundDefs } from './definitions.js';
 import { checkConcurrency, duckLowerPriority } from './limiter.js';
 import { createInstance } from './instances.js';
 
-const lastPlayedAt = new Map();  // defId -> ctx.currentTime of last trigger (cooldown guard)
-const instancesById = new Map(); // public instance id -> live instance
+const lastPlayedAt = new Map(); 
+const instancesById = new Map();
 
-// priority at/above which a newly-played sound ducks lower-priority ones
-// already playing
 const DUCK_THRESHOLD_PRIORITY = 75;
 
-// preloads every registered sound
 async function preload() {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -37,13 +34,7 @@ async function preload() {
 
 registerSfxModule({ preload });
 
-/**
-@param {string} id
-@param {{x?: number, y?: number, volume?: number, pitch?: number}} [opts]
-@returns {{id: number|null, stop: Function, setVolume: Function, setPitch: Function, setPan: Function}|null}
-    null if the sound couldn't be started at all (engine not ready, unknown
-    id, concurrency rejected it, cooldown active)
-*/
+// returns null if not started
 export function play(id, opts = {}) {
     const ctx = getAudioContext();
     if (!ctx) return null;
@@ -87,7 +78,6 @@ export function play(id, opts = {}) {
         handle._instance = instance;
     };
 
-    // if already decoded then use that, else cache it
     const cached = getResolvedBuffer(def.source);
     if (cached) {
         startWith(cached);
