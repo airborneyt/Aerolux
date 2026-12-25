@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: install dependencies (ubuntu only)
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils libasound2-dev
+
+      - name: setup node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: check version strings agree
+        run: sh scripts/check-versions.sh
+
+      - name: install frontend dependencies
+        run: npm ci
+
+      - name: test frontend
+        run: npm test
+
+      - name: check i18n keys
+        run: npm run i18n:check
+
+      - name: build frontend
+        run: npm run build
+
+      - name: test Rust core
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: lint Rust core
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+
+      - name: check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check

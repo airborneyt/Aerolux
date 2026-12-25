@@ -1,10 +1,10 @@
-name: 'Aerolux 2.0.0-alpha.7'
+name: 'Aerolux Release'
 
 on:
   workflow_dispatch:
-  # push:
-    # branches:
-      # - main
+  push:
+    branches:
+      - main
 
 # uncomment to build
 
@@ -55,9 +55,26 @@ jobs:
           # This matches tauri's default project layout. Change this if you have a different layout.
           workspaces: './src-tauri -> target'
 
+      - name: check version strings agree
+        run: sh scripts/check-versions.sh
+
       - name: install frontend dependencies
-        # If you don't have `beforeBuildCommand` configured you may want to build your frontend here too.
-        run: npm install # change this to npm, yarn or pnpm depending on which one you use.
+        run: npm ci
+
+      - name: test frontend
+        run: npm test
+
+      - name: check i18n keys
+        run: npm run i18n:check
+
+      - name: test Rust core
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: lint Rust core
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+
+      - name: check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 
       - uses: tauri-apps/tauri-action@v1
         env:
@@ -67,7 +84,7 @@ jobs:
         with:
           tagName: Aerolux-v__VERSION__ # the action automatically replaces __VERSION__ with the app version.
           releaseName: 'Aerolux v__VERSION__'
-          releaseBody: 'One step back, two steps forward. Alpha 7 brings fixes and additions to the Note generator, and introduces a new Spline power node.'
+          releaseBody: 'From thought to light.'
           releaseDraft: true
           prerelease: true
           uploadUpdaterJson: true
