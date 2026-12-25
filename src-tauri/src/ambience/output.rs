@@ -32,9 +32,7 @@ pub struct Envelope {
 pub enum Health {
     Idle,
     Ok,
-    Failing {
-        consecutive: u32,
-    },
+    Failing { consecutive: u32 },
     Stalled,
 }
 

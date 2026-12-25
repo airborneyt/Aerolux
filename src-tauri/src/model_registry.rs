@@ -379,7 +379,7 @@ where
     let append = if resume_from > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT {
         true
     } else if status.is_success() {
-        false 
+        false
     } else {
         return Err(format!("download failed: HTTP {status} for {}", entry.file));
     };

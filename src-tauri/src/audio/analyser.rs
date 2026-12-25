@@ -923,7 +923,6 @@ impl AudioAnalyser {
         let tempo_confidence =
             clamp01(pulse_target) * clamp01(self.beat_intervals.len() as f32 / 6.0);
 
-
         self.pitch_counter += 1;
         if self.pitch_counter >= 4 {
             self.pitch_counter = 0;

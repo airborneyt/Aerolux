@@ -191,9 +191,10 @@ pub fn run() {
             });
 
             // support opening an .alx project passed as a CLI argument
-            if let Some(path) = std::env::args().skip(1).find(|arg| {
-                arg.to_ascii_lowercase().ends_with(".alx")
-            }) {
+            if let Some(path) = std::env::args()
+                .skip(1)
+                .find(|arg| arg.to_ascii_lowercase().ends_with(".alx"))
+            {
                 if let Ok(mut pending) = app.state::<PendingOpenFile>().0.lock() {
                     *pending = Some(path);
                 }

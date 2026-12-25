@@ -1,7 +1,6 @@
 //! src-tauri/src/audio/personalisation.rs
 //! personalisation core: training examples and lightweight residual linear heads
 
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

@@ -17,7 +17,6 @@ pub struct MeasuredFeatures {
     pub active: bool,
 
     // hop tier –––––––––––––––––––––––––––––––––––––––––––––––––––––
-
     pub rms: f32,
     pub rms_dbfs: f32,
     pub peak_amplitude: f32,
@@ -39,7 +38,6 @@ pub struct MeasuredFeatures {
     pub stereo_correlation: f32,
 
     // smoothed tier ––––––––––––––––––––––––––––––––––––––––––––––––
-
     pub spectral_centroid: f32,
     pub spectral_centroid_hz: f32,
     pub spectral_rolloff: f32,
@@ -51,12 +49,10 @@ pub struct MeasuredFeatures {
     pub stereo_width: f32,
 
     // slow tier ––––––––––––––––––––––––––––––––––––––––––––––––––––
-
     pub dynamic_range_db: f32,
     pub energy_variation: f32,
 
     // confidence –––––––––––––––––––––––––––––––––––––––––––––––––––
-
     pub signal_confidence: f32,
     pub tempo_confidence: f32,
     pub stereo_confidence: f32,

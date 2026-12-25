@@ -30,14 +30,8 @@ pub enum ParamValue {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParamKind {
-    Number {
-        min: f32,
-        max: f32,
-        step: f32,
-    },
-    Choice {
-        options: &'static [&'static str],
-    },
+    Number { min: f32, max: f32, step: f32 },
+    Choice { options: &'static [&'static str] },
     Colour,
     Text,
 }

@@ -263,10 +263,7 @@ pub async fn bridge_stop(
 }
 
 #[tauri::command]
-pub async fn bridge_send(
-    json: String,
-    state: State<'_, BridgeServerState>,
-) -> Result<(), String> {
+pub async fn bridge_send(json: String, state: State<'_, BridgeServerState>) -> Result<(), String> {
     let tx = {
         let inner = state.shared.inner.lock().await;
         match inner.active.as_ref() {
@@ -279,8 +276,6 @@ pub async fn bridge_send(
         Err(mpsc::error::TrySendError::Full(_)) => {
             Err("bridge: outbound queue is full".to_string())
         }
-        Err(mpsc::error::TrySendError::Closed(_)) => {
-            Err("bridge: connection closed".to_string())
-        }
+        Err(mpsc::error::TrySendError::Closed(_)) => Err("bridge: connection closed".to_string()),
     }
 }
