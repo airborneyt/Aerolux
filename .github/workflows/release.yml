@@ -2,9 +2,9 @@ name: 'Aerolux Release'
 
 on:
   workflow_dispatch:
-  # push:
-    # branches:
-      # - main
+  push:
+    branches:
+      - main
 
 # uncomment to build
 
