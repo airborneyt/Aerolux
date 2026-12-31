@@ -1,4 +1,5 @@
 <script>
+import { exportImpressionsSnapshot } from '../../lib/aerolux/impressions/index.js';
 import { onMount } from 'svelte';
 import { setDiscordContext } from '../../lib/aerolux/discord.js';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -7,7 +8,7 @@ import { showToast } from '../../lib/aerolux/toast.js';
 import { clearAllPresets, exportPresetsJSON, importPresetsJSON } from '../../lib/aerolux/velocity/presets.js';
 import { settings, saveSetting, resetSettings } from '../../stores/settings.svelte.js';
 import { router } from '../../stores/router.svelte.js';
-import { setMode, getResolvedAccentH, setAccentH, resetAccent, applyTheme } from '../../stores/theme.svelte.js';
+import { setMode, applyTheme } from '../../stores/theme.svelte.js';
 import { audio, audioState } from '../../lib/aerolux/audio/index.js';
 import { setMotionTier, applyMotion, MOTION_TIERS } from '../../stores/motion.svelte.js';
 import { locale, t, SORTED_LOCALES, setLocalePreference, localeEndonym, formatNumber, formatPercent } from '../../stores/locale.svelte.js';
@@ -21,6 +22,10 @@ import { hapticTick } from '../../lib/aerolux/haptics.js';
 
 import AiSettingsSection from '../settings/AiSettingsSection.svelte';
 import LaunchpadSettings from '../settings/LaunchpadSettings.svelte';
+import AppearanceOptions from '../settings/AppearanceOptions.svelte';
+import AccentControls from '../settings/AccentControls.svelte';
+import CustomColours from '../settings/CustomColours.svelte';
+import GradientSettings from '../settings/GradientSettings.svelte';
 
 const VALID_SECTIONS = ['general', 'editor', 'airbot', 'sound', 'storage', 'about'];
 let activeSection = $state(VALID_SECTIONS.includes(router.subPath) ? router.subPath : 'general');
@@ -38,22 +43,6 @@ $effect(() => {
     if (router.page === 'settings' && VALID_SECTIONS.includes(router.subPath)) activeSection = router.subPath;
 });
 
-
-let draftH = $state(getResolvedAccentH());
-$effect(() => { draftH = getResolvedAccentH(); });
-
-function onHueInput(e) {
-    draftH = parseInt(e.target.value);
-    document.documentElement.style.setProperty('--accent-h', String(draftH));
-}
-async function onHueCommit(e) { await setAccentH(parseInt(e.target.value)); }
-
-// Escape while dragging the hue slider restores the saved hue, so the
-// preview and the stored value can't silently diverge.
-function revertHue() {
-    draftH = getResolvedAccentH();
-    document.documentElement.style.setProperty('--accent-h', String(draftH));
-}
 
 function radioNav(e, values, current, pick) {
     const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown';
@@ -104,6 +93,20 @@ async function chooseProjectDirectory() {
     if (!path) return;
     await saveSetting('paths.lastProjectDir', path);
     showToast(t('toasts.settings.defaultProjectFolderSaved'), 'success', 2000);
+}
+
+async function exportImpressionsData() {
+    try {
+        const day = new Date();
+        const date = [day.getFullYear(), String(day.getMonth()+1).padStart(2,'0'), String(day.getDate()).padStart(2,'0')].join('-');
+        const path = await save({ defaultPath: `aerolux-impressions-${date}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
+        if (!path) return;
+        const snapshot = await exportImpressionsSnapshot();
+        await writeTextFile(path, JSON.stringify(snapshot, null, 2));
+        showToast(t('impressions.exportSuccess'), 'success');
+    } catch {
+        showToast(t('impressions.exportError'), 'error');
+    }
 }
 
 async function exportPresetBackup() {
@@ -293,8 +296,8 @@ async function resetAllSettings() {
                             </div>
                         </div>
                         <div class="al-setting-control" role="radiogroup" tabindex="-1" aria-labelledby="colour-mode-label"
-                            onkeydown={e => radioNav(e, ['dark','light','system'], settings.theme.mode, setMode)}>
-                            {#each ['dark','light','system'] as m}
+                            onkeydown={e => radioNav(e, ['light','dark','system'], settings.theme.mode, setMode)}>
+                            {#each ['light','dark','system'] as m}
                                 <button
                                     class="al-btn al-btn-sm {settings.theme.mode === m ? 'al-btn-blue' : ''}"
                                     role="radio"
@@ -305,45 +308,15 @@ async function resetAllSettings() {
                             {/each}
                         </div>
                     </div>
-                    <div class="al-setting-row">
-                        <div>
-                            <div class="al-setting-label">{t('shared.accentColour')}</div>
-                            <div class="al-setting-desc">
-                                {t('settings.general.accentDescription')}
-                            </div>
-                        </div>
-                        <div class="al-setting-control set-stack">
-                            <div class="set-accent-row">
-                                <div class="al-accent-preview"
-                                    style="background:hsl({draftH},88%,58%);
-                                           box-shadow:0 0 10px hsl({draftH},80%,55%,0.5)">
-                                </div>
-                                <span class="al-mono set-accent-value">
-                                    {draftH}°
-                                </span>
-                                {#if settings.theme.accentH !== null}
-                                    <button class="al-btn al-btn-ghost al-btn-sm" onclick={resetAccent}>
-                                        {t('shared.resetToDefault')}
-                                    </button>
-                                {/if}
-                            </div>
-                            <input type="range" min="0" max="359" step="1"
-                                value={draftH}
-                                class="al-hue-slider set-hue"
-                                aria-label={t('settings.general.accentHue')}
-                                aria-valuetext={t('settings.general.accentHueValue', { degrees: draftH })}
-                                oninput={onHueInput}
-                                onchange={onHueCommit}
-                                onkeydown={e => { if (e.key === 'Escape') revertHue(); }}
-                            />
-                        </div>
-                    </div>
+                    <AppearanceOptions section="presets" />
+                    <AccentControls />
+                    <CustomColours />
+                    <GradientSettings />
                     <div class="al-setting-row">
                         <div>
                             <div class="al-setting-label" id="transparency-label">{t('settings.general.windowTransparency')}</div>
                             <div class="al-setting-desc">
-                                {t('settings.general.windowTransparencyDescription1')}<br>
-                                {t('settings.general.windowTransparencyDescription2')}
+                                {t('settings.general.windowTransparencyDescription1')}
                             </div>
                         </div>
                         <label class="al-toggle-wrap">
@@ -356,6 +329,7 @@ async function resetAllSettings() {
                             <span class="al-dim">{settings.theme.transparency !== false ? t('shared.enabled') : t('shared.disabled')}</span>
                         </label>
                     </div>
+                    <AppearanceOptions section="advanced" />
                 </div>
                 <div class="al-settings-subgroup-title">{t('settings.general.motionAnimation')}</div>
                 <div class="al-card">
@@ -691,6 +665,16 @@ async function resetAllSettings() {
 
                     <div class="al-setting-row">
                         <div>
+                            <div class="al-setting-label">{t('impressions.exportTitle')}</div>
+                            <div class="al-setting-desc">{t('impressions.exportDescription')}</div>
+                        </div>
+                        <div class="al-setting-control">
+                            <button class="al-btn al-btn-sm" onclick={exportImpressionsData}>{t('settings.storage.exportJson')}</button>
+                        </div>
+                    </div>
+
+                    <div class="al-setting-row">
+                        <div>
                             <div class="al-setting-label">{t('settings.storage.exportPresets')}</div>
                             <div class="al-setting-desc">
                                 {t('settings.storage.exportPresetsDescription')}
@@ -822,8 +806,7 @@ async function resetAllSettings() {
     gap: var(--space-5);
     border-bottom: 1px solid var(--set-hair);
 }
-.al-settings-page .al-card > .al-setting-row:last-child,
-.al-settings-page .al-card > details:last-child {
+.al-settings-page .al-card > .al-setting-row:last-child {
     border-bottom: none;
 }
 
@@ -846,13 +829,6 @@ async function resetAllSettings() {
     gap: var(--space-2);
     justify-content: flex-end;
 }
-.al-settings-page .set-stack {
-    flex-direction: column;
-    align-items: flex-end;
-    gap: var(--space-2);
-    min-width: var(--set-w-field);
-}
-
 .al-settings-page .al-btn { height: var(--set-h-md); padding: 0 var(--space-4); }
 .al-settings-page .al-btn-sm { height: var(--set-h-sm); padding: 0 var(--space-3); }
 .al-settings-page .al-btn[role="radio"] { min-width: 76px; }
@@ -866,14 +842,6 @@ async function resetAllSettings() {
 .al-settings-page .al-input--w-md { width: var(--set-w-field); }
 .al-settings-page .al-input--w-lg { width: var(--set-w-field-lg); max-width: 100%; }
 .al-settings-page input[type="range"] { width: var(--set-w-range); flex: none; }
-.al-settings-page .set-accent-row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    width: 100%;
-}
-.al-settings-page .set-accent-value { min-width: 40px; text-align: right; }
-.al-settings-page .set-hue { width: 100%; }
 .al-settings-page .set-volume { width: 280px; gap: var(--space-3); }
 .al-settings-page .set-volume input[type="range"] { flex: 1; width: auto; }
 .al-settings-page .al-val { min-width: 40px; text-align: right; }

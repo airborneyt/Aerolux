@@ -64,19 +64,19 @@
 /* ── 2. Primitive tokens ─────────────────────────────────────────────── */
 
 :root {
-    --space-1:  4px;  --space-2:  8px;  --space-3:  12px;
-    --space-4:  16px; --space-5:  20px; --space-6:  24px;
-    --space-8:  32px; --space-10: 40px; --space-12: 48px;
+    --space-1:  calc(4px * var(--density-scale, 1) * var(--ui-scale, 1));  --space-2:  calc(8px * var(--density-scale, 1) * var(--ui-scale, 1));  --space-3:  calc(12px * var(--density-scale, 1) * var(--ui-scale, 1));
+    --space-4:  calc(16px * var(--density-scale, 1) * var(--ui-scale, 1)); --space-5:  calc(20px * var(--density-scale, 1) * var(--ui-scale, 1)); --space-6:  calc(24px * var(--density-scale, 1) * var(--ui-scale, 1));
+    --space-8:  calc(32px * var(--density-scale, 1) * var(--ui-scale, 1)); --space-10: calc(40px * var(--density-scale, 1) * var(--ui-scale, 1)); --space-12: calc(48px * var(--density-scale, 1) * var(--ui-scale, 1));
 
-    --radius-xs:   4px;  --radius-sm:  6px;
-    --radius-md:   9px;  --radius-lg:  13px;
-    --radius-xl:   18px; --radius-2xl: 24px;
+    --radius-xs:   calc(4px * var(--corner-scale, 1));  --radius-sm:  calc(6px * var(--corner-scale, 1));
+    --radius-md:   calc(9px * var(--corner-scale, 1));  --radius-lg:  calc(13px * var(--corner-scale, 1));
+    --radius-xl:   calc(18px * var(--corner-scale, 1)); --radius-2xl: calc(24px * var(--corner-scale, 1));
     --radius-full: 999px;
 
-    --font-size-2xs: 10px; --font-size-xs: 11px;
-    --font-size-sm:  12px; --font-size-md: 13px;
-    --font-size-lg:  15px; --font-size-xl: 18px;
-    --font-size-2xl: 24px; --font-size-3xl: 32px;
+    --font-size-2xs: calc(10px * var(--ui-scale, 1)); --font-size-xs: calc(11px * var(--ui-scale, 1));
+    --font-size-sm:  calc(12px * var(--ui-scale, 1)); --font-size-md: calc(13px * var(--ui-scale, 1));
+    --font-size-lg:  calc(15px * var(--ui-scale, 1)); --font-size-xl: calc(18px * var(--ui-scale, 1));
+    --font-size-2xl: calc(24px * var(--ui-scale, 1)); --font-size-3xl: calc(32px * var(--ui-scale, 1));
 
     --font-weight-regular:  400;
     --font-weight-medium:   500;
@@ -91,9 +91,9 @@
     --w-input-2xs: 40px;  --w-input-xs:  56px; --w-input-sm: 88px;
     --w-input-md:  160px; --w-input-lg: 280px;
 
-    --duration-fast:  120ms; --duration-base: 200ms;
-    --duration-slow:  340ms; --duration-enter: 260ms;
-    --duration-exit:  160ms;
+    --duration-fast:  calc(120ms * var(--motion-scale, 1)); --duration-base: calc(200ms * var(--motion-scale, 1));
+    --duration-slow:  calc(340ms * var(--motion-scale, 1)); --duration-enter: calc(260ms * var(--motion-scale, 1));
+    --duration-exit:  calc(160ms * var(--motion-scale, 1));
 
     --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
     --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -115,15 +115,15 @@
 .dark {
     color-scheme: dark;
 
-    --accent-s: 88%;
-    --accent-l: 58%;
+    --accent-s: var(--user-accent-s, 88%);
+    --accent-l: var(--user-accent-l, 58%);
     --color-accent:        hsl(var(--accent-h), var(--accent-s), var(--accent-l));
-    --color-accent-hover:  hsl(var(--accent-h), var(--accent-s), 68%);
-    --color-accent-active: hsl(var(--accent-h), var(--accent-s), 50%);
-    --color-accent-subtle: hsl(var(--accent-h), 80%, 55%, 0.13);
-    --color-accent-glow:   hsl(var(--accent-h), 80%, 55%, 0.40);
-    --color-accent-text:   hsl(var(--accent-h), 100%, 76%);
-    --color-accent-border: hsl(var(--accent-h), 60%, 50%, 0.55);
+    --color-accent-hover:  hsl(var(--accent-h), var(--accent-s), clamp(0%, calc(var(--accent-l) + 10%), 100%));
+    --color-accent-active: hsl(var(--accent-h), var(--accent-s), clamp(0%, calc(var(--accent-l) - 8%), 100%));
+    --color-accent-subtle: hsl(var(--accent-h), var(--user-accent-s, 80%), 55%, 0.13);
+    --color-accent-glow:   hsl(var(--accent-h), var(--user-accent-s, 80%), 55%, 0.40);
+    --color-accent-text:   hsl(var(--accent-h), var(--user-accent-s, 100%), clamp(76%, var(--accent-l), 100%));
+    --color-accent-border: hsl(var(--accent-h), var(--user-accent-s, 60%), 50%, 0.55);
 
     --color-bg:        #0c0f1cad;
     --color-bg-solid:  #0c0f1c;
@@ -133,13 +133,13 @@
     --color-surface-2: rgba(255,255,255, 0.10);
     --color-surface-3: rgba(255,255,255, 0.16);
 
-    --color-glass-header:  rgba(12, 15, 28, 0.70);
-    --color-glass-modal:   rgba(10, 13, 24, 0.85);
-    --color-glass-overlay: rgba(5,  8,  18, 0.65);
+    --color-glass-header:  rgba(12, 15, 28, clamp(0.35, calc(0.70 + var(--glass-offset, 0)), 1));
+    --color-glass-modal:   rgba(10, 13, 24, clamp(0.35, calc(0.85 + var(--glass-offset, 0)), 1));
+    --color-glass-overlay: rgba(5,  8,  18, clamp(0.35, calc(0.65 + var(--glass-offset, 0)), 1));
 
-    --color-border:        rgba(255,255,255, 0.08);
-    --color-border-bright: rgba(255,255,255, 0.16);
-    --color-border-input:  rgba(255,255,255, 0.11);
+    --color-border:        rgba(255,255,255, clamp(0, calc(0.08 * var(--border-scale, 1)), 1));
+    --color-border-bright: rgba(255,255,255, clamp(0, calc(0.16 * var(--border-scale, 1)), 1));
+    --color-border-input:  rgba(255,255,255, clamp(0, calc(0.11 * var(--border-scale, 1)), 1));
 
     --catchlight:        linear-gradient(180deg, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0.00) 60%);
     --catchlight-strong: linear-gradient(180deg, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.00) 50%);
@@ -164,7 +164,7 @@
     --color-danger-subtle:  rgba(242,100,100, 0.10);
     --color-danger-border:  rgba(242,100,100, 0.40);
 
-    --glow-accent:  0 0 14px hsl(var(--accent-h), 80%, 55%, 0.45);
+    --glow-accent:  0 0 14px hsl(var(--accent-h), var(--user-accent-s, 80%), 55%, 0.45);
     --glow-success: 0 0 12px rgba(78, 203,113, 0.38);
     --glow-warning: 0 0 12px rgba(245,166, 35, 0.38);
     --glow-danger:  0 0 12px rgba(242,100,100, 0.38);
@@ -200,15 +200,15 @@
 .light {
     color-scheme: light;
 
-    --accent-s: 85%;
-    --accent-l: 52%;
+    --accent-s: var(--user-accent-s, 85%);
+    --accent-l: var(--user-accent-l, 52%);
     --color-accent:        hsl(var(--accent-h), var(--accent-s), var(--accent-l));
-    --color-accent-hover:  hsl(var(--accent-h), var(--accent-s), 44%);
-    --color-accent-active: hsl(var(--accent-h), var(--accent-s), 40%);
-    --color-accent-subtle: hsl(var(--accent-h), 70%, 50%, 0.10);
-    --color-accent-glow:   hsl(var(--accent-h), 70%, 50%, 0.28);
-    --color-accent-text:   hsl(var(--accent-h), 80%, 30%);
-    --color-accent-border: hsl(var(--accent-h), 60%, 55%, 0.50);
+    --color-accent-hover:  hsl(var(--accent-h), var(--accent-s), clamp(0%, calc(var(--accent-l) - 8%), 100%));
+    --color-accent-active: hsl(var(--accent-h), var(--accent-s), clamp(0%, calc(var(--accent-l) - 12%), 100%));
+    --color-accent-subtle: hsl(var(--accent-h), var(--user-accent-s, 70%), 50%, 0.10);
+    --color-accent-glow:   hsl(var(--accent-h), var(--user-accent-s, 70%), 50%, 0.28);
+    --color-accent-text:   hsl(var(--accent-h), var(--user-accent-s, 80%), clamp(0%, var(--accent-l), 30%));
+    --color-accent-border: hsl(var(--accent-h), var(--user-accent-s, 60%), 55%, 0.50);
 
     --color-bg:        #f2ece0db;
     --color-bg-solid:  #f2ece0;
@@ -218,13 +218,13 @@
     --color-surface-2: rgba(255,255,255, 0.72);
     --color-surface-3: rgba(255,255,255, 0.88);
 
-    --color-glass-header:  rgba(242,236,224, 0.78);
-    --color-glass-modal:   rgba(248,244,236, 0.90);
-    --color-glass-overlay: rgba(220,214,200, 0.60);
+    --color-glass-header:  rgba(242,236,224, clamp(0.35, calc(0.78 + var(--glass-offset, 0)), 1));
+    --color-glass-modal:   rgba(248,244,236, clamp(0.35, calc(0.90 + var(--glass-offset, 0)), 1));
+    --color-glass-overlay: rgba(220,214,200, clamp(0.35, calc(0.60 + var(--glass-offset, 0)), 1));
 
-    --color-border:        rgba(0,0,0, 0.07);
-    --color-border-bright: rgba(0,0,0, 0.14);
-    --color-border-input:  rgba(0,0,0, 0.10);
+    --color-border:        rgba(0,0,0, clamp(0, calc(0.07 * var(--border-scale, 1)), 1));
+    --color-border-bright: rgba(0,0,0, clamp(0, calc(0.14 * var(--border-scale, 1)), 1));
+    --color-border-input:  rgba(0,0,0, clamp(0, calc(0.10 * var(--border-scale, 1)), 1));
 
     --catchlight:        linear-gradient(180deg, rgba(255,255,255,0.70) 0%, rgba(255,255,255,0.00) 55%);
     --catchlight-strong: linear-gradient(180deg, rgba(255,255,255,0.90) 0%, rgba(255,255,255,0.10) 45%);
@@ -249,7 +249,7 @@
     --color-danger-subtle:  rgba(217,64,64,  0.08);
     --color-danger-border:  rgba(217,64,64,  0.35);
 
-    --glow-accent:  0 0 10px hsl(var(--accent-h), 70%, 50%, 0.22);
+    --glow-accent:  0 0 10px hsl(var(--accent-h), var(--user-accent-s, 70%), 50%, 0.22);
     --glow-success: 0 0  8px rgba(42, 157, 82, 0.22);
     --glow-warning: 0 0  8px rgba(201,125, 10, 0.22);
     --glow-danger:  0 0  8px rgba(217, 64, 64, 0.22);
@@ -285,26 +285,26 @@
 @media (prefers-color-scheme: light) {
     :root:not(.dark):not(.light) {
         color-scheme: light;
-        --accent-s: 85%; --accent-l: 52%;
-        --color-accent:        hsl(210,85%,52%);
-        --color-accent-hover:  hsl(210,85%,44%);
-        --color-accent-active: hsl(210,85%,40%);
-        --color-accent-subtle: hsl(210,70%,50%,0.10);
-        --color-accent-glow:   hsl(210,70%,50%,0.28);
-        --color-accent-text:   hsl(210,80%,30%);
-        --color-accent-border: hsl(210,60%,55%,0.50);
+        --accent-s: var(--user-accent-s, 85%); --accent-l: var(--user-accent-l, 52%);
+        --color-accent:        hsl(var(--accent-h),var(--accent-s),var(--accent-l));
+        --color-accent-hover:  hsl(var(--accent-h),var(--accent-s),clamp(0%, calc(var(--accent-l) - 8%), 100%));
+        --color-accent-active: hsl(var(--accent-h),var(--accent-s),clamp(0%, calc(var(--accent-l) - 12%), 100%));
+        --color-accent-subtle: hsl(var(--accent-h), var(--user-accent-s, 70%),50%,0.10);
+        --color-accent-glow:   hsl(var(--accent-h), var(--user-accent-s, 70%),50%,0.28);
+        --color-accent-text:   hsl(var(--accent-h), var(--user-accent-s, 80%),clamp(0%, var(--accent-l), 30%));
+        --color-accent-border: hsl(var(--accent-h), var(--user-accent-s, 60%),55%,0.50);
         --color-bg: #f2ece0db;
         --color-bg-solid: #f2ece0;
         --color-surface-0: rgba(255,255,255,0.35);
         --color-surface-1: rgba(255,255,255,0.55);
         --color-surface-2: rgba(255,255,255,0.72);
         --color-surface-3: rgba(255,255,255,0.88);
-        --color-glass-header:  rgba(242,236,224,0.78);
-        --color-glass-modal:   rgba(248,244,236,0.90);
-        --color-glass-overlay: rgba(220,214,200,0.60);
-        --color-border:        rgba(0,0,0,0.07);
-        --color-border-bright: rgba(0,0,0,0.14);
-        --color-border-input:  rgba(0,0,0,0.10);
+        --color-glass-header:  rgba(242,236,224,clamp(0.35, calc(0.78 + var(--glass-offset, 0)), 1));
+        --color-glass-modal:   rgba(248,244,236,clamp(0.35, calc(0.90 + var(--glass-offset, 0)), 1));
+        --color-glass-overlay: rgba(220,214,200,clamp(0.35, calc(0.60 + var(--glass-offset, 0)), 1));
+        --color-border:        rgba(0,0,0,clamp(0, calc(0.07 * var(--border-scale, 1)), 1));
+        --color-border-bright: rgba(0,0,0,clamp(0, calc(0.14 * var(--border-scale, 1)), 1));
+        --color-border-input:  rgba(0,0,0,clamp(0, calc(0.10 * var(--border-scale, 1)), 1));
         --catchlight:        linear-gradient(180deg,rgba(255,255,255,0.70) 0%,rgba(255,255,255,0.00) 55%);
         --catchlight-strong: linear-gradient(180deg,rgba(255,255,255,0.90) 0%,rgba(255,255,255,0.10) 45%);
         --color-text:           #1a1713;
@@ -317,7 +317,7 @@
         --color-warning-subtle: rgba(201,125,10,0.08); --color-warning-border: rgba(201,125,10,0.35);
         --color-danger: #d94040; --color-danger-glow: rgba(217,64,64,0.22);
         --color-danger-subtle: rgba(217,64,64,0.08); --color-danger-border: rgba(217,64,64,0.35);
-        --glow-accent: 0 0 10px hsl(210,70%,50%,0.22);
+        --glow-accent: 0 0 10px hsl(var(--accent-h), var(--user-accent-s, 70%),50%,0.22);
         --glow-success: 0 0 8px rgba(42,157,82,0.22);
         --glow-warning: 0 0 8px rgba(201,125,10,0.22);
         --glow-danger: 0 0 8px rgba(217,64,64,0.22);
@@ -332,6 +332,94 @@
         --stop-bg: rgba(20,20,28,0.85); --stop-shadow: 0 2px 8px rgba(0,0,0,0.22);
         --color-mono-bg: rgba(0,0,0,0.05); --scrollbar-thumb: rgba(0,0,0,0.12);
     }
+}
+
+/* Optional surface palettes. Keep text and status colours independent of the tint. */
+body[data-palette] {
+    --color-bg: rgba(var(--palette-rgb), 0.82);
+    --color-bg-solid: rgb(var(--palette-rgb));
+    --color-glass-header: rgba(var(--palette-rgb), clamp(0.35, calc(0.70 + var(--glass-offset, 0)), 1));
+    --color-glass-modal: rgba(var(--palette-rgb), clamp(0.35, calc(0.85 + var(--glass-offset, 0)), 1));
+    --color-glass-overlay: rgba(var(--palette-rgb), clamp(0.35, calc(0.65 + var(--glass-offset, 0)), 1));
+}
+body[data-palette-mode="dark"] {
+    --color-text: color-mix(in srgb, white 91%, rgb(var(--palette-rgb)));
+    --color-text-secondary: color-mix(in srgb, var(--color-text) 65%, transparent);
+    --color-text-dim: color-mix(in srgb, var(--color-text) 40%, transparent);
+}
+body[data-palette-mode="light"] {
+    --color-glass-header: rgba(var(--palette-rgb), clamp(0.35, calc(0.78 + var(--glass-offset, 0)), 1));
+    --color-glass-modal: rgba(var(--palette-rgb), clamp(0.35, calc(0.90 + var(--glass-offset, 0)), 1));
+    --color-glass-overlay: rgba(var(--palette-rgb), clamp(0.35, calc(0.60 + var(--glass-offset, 0)), 1));
+    --color-text: color-mix(in srgb, black 88%, rgb(var(--palette-rgb)));
+    --color-text-secondary: color-mix(in srgb, var(--color-text) 65%, transparent);
+    --color-text-dim: color-mix(in srgb, var(--color-text) 40%, transparent);
+}
+body[data-palette="matrix"][data-palette-mode="dark"] {
+    --color-text: #b9efc7;
+}
+
+body[data-custom-colours] {
+    --color-bg: rgba(var(--custom-bg-rgb), 0.82);
+    --color-bg-solid: rgb(var(--custom-bg-rgb));
+    --color-glass-header: rgba(var(--custom-bg-rgb), clamp(0.35, calc(0.78 + var(--glass-offset, 0)), 1));
+    --color-glass-modal: rgba(var(--custom-bg-rgb), clamp(0.35, calc(0.90 + var(--glass-offset, 0)), 1));
+    --color-glass-overlay: rgba(var(--custom-bg-rgb), clamp(0.35, calc(0.65 + var(--glass-offset, 0)), 1));
+    --color-text: var(--custom-text);
+    --color-text-secondary: var(--custom-muted-text);
+    --color-text-dim: color-mix(in srgb, var(--custom-muted-text) 75%, transparent);
+    --color-border: var(--custom-border);
+    --color-border-bright: color-mix(in srgb, var(--custom-border) 70%, var(--custom-text));
+    --color-border-input: var(--custom-border);
+    --color-surface-0: color-mix(in srgb, var(--custom-surface) 12%, rgb(var(--custom-bg-rgb)));
+    --color-surface-1: color-mix(in srgb, var(--custom-surface) 35%, rgb(var(--custom-bg-rgb)));
+    --color-surface-2: color-mix(in srgb, var(--custom-surface) 65%, rgb(var(--custom-bg-rgb)));
+    --color-surface-3: var(--custom-surface);
+}
+
+body[data-appearance-transition],
+body.no-transparency[data-appearance-transition] {
+    background: var(--animated-theme-gradient) fixed center / 100vw 100vh;
+}
+body[data-appearance-transition] .ed-root,
+body[data-appearance-transition] .ed-fallback { background: transparent; }
+body[data-gradient-morph]::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--previous-theme-gradient) fixed center / 100vw 100vh;
+    opacity: var(--previous-gradient-opacity, 0);
+}
+
+body[data-gradient],
+body.no-transparency[data-gradient] {
+    background: var(--animated-theme-gradient, var(--theme-gradient)) fixed center / 100vw 100vh;
+}
+body[data-gradient] .al-header,
+body[data-gradient] .al-sidebar {
+    background-image: var(--shell-gradient, none);
+    background-attachment: fixed;
+    background-position: center;
+    background-size: 100vw 100vh;
+}
+body[data-gradient] .al-card,
+body[data-gradient] .al-pane {
+    background-image: var(--panels-gradient, none);
+    background-attachment: fixed;
+    background-position: center;
+    background-size: 100vw 100vh;
+}
+body[data-gradient] .al-btn:not(.al-btn-ghost):not(.al-btn-danger) {
+    background-image: var(--buttons-gradient, none);
+    background-attachment: fixed;
+    background-position: center;
+    background-size: 100vw 100vh;
+}
+body[data-gradient] .ed-root,
+body[data-gradient] .ed-fallback {
+    background: transparent;
 }
 
 /* ── Motion tiers ─────────────────────────────────────────────────── */
@@ -352,6 +440,8 @@ body.motion-none *::after {
     transition-duration:       0.001ms !important;
 }
 
+
+
 /* ── Base reset ───────────────────────────────────────────────────── */
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
@@ -368,7 +458,7 @@ html {
 
 body {
     height:      100%;
-    background:  var(--color-bg);
+    background:  color-mix(in srgb, var(--color-bg) calc(100% - var(--window-transparency, 0) * 1%), transparent);
     color:       var(--color-text);
     font-family: "Syne", -apple-system, BlinkMacSystemFont,
                  'Segoe UI Variable', 'Segoe UI', system-ui,
@@ -381,6 +471,15 @@ body {
     transition:  color var(--duration-slow) var(--ease-smooth),
                  background var(--duration-slow) var(--ease-smooth);
     isolation:   isolate;
+}
+
+/* Use continuous corners where the webview supports CSS corner shapes. */
+@supports (corner-shape: squircle) {
+    :where(.al-card, .al-pane, .al-btn, .al-icon-btn, .al-input, .al-select,
+        .al-modal, .al-pm-container, .al-home-card, .al-ai-card, .al-toast,
+        .al-setting-control, .al-sidebar-icon, .al-chip) {
+        corner-shape: squircle;
+    }
 }
 
 /* fallback when vibrancy is unavailable: see troubleshooting */
@@ -452,10 +551,13 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     content:        '';
     position:       fixed;
     inset:          0;
-    background:     hsl(var(--accent-h), 40%, 50%, 0.028);
+    background:     color-mix(in srgb, var(--color-accent) 3%, transparent);
     pointer-events: none;
     z-index:        0;
     transition:     background var(--duration-slow) var(--ease-smooth);
+}
+body.no-transparency #aerolux::before {
+    display: none;
 }
 /* Keep ordinary shell children in the app's stacking context, but let the
    route veil (and toasts) remain viewport-fixed overlays. Without this
@@ -481,14 +583,14 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     padding:        var(--space-4) 0;
     gap:            var(--space-2);
     border-right:   1px solid var(--color-border);
-    background:              var(--color-glass-header);
-    backdrop-filter:         blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background:              color-mix(in srgb, var(--color-bg-solid) calc(42% + var(--glass-offset, 0) * 100%), transparent);
+    backdrop-filter:         blur(calc(24px * var(--blur-scale, 1))) saturate(1.2);
+    -webkit-backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(1.2);
     border-right:            1px solid var(--color-border);
     position:       sticky;
     top:            0;
     height:         100vh;
-    z-index:        1;
+    z-index:        110;
     transition: opacity var(--duration-slow) var(--ease-smooth);
 }
 .al-app-shell.sidebar-hidden .al-sidebar {
@@ -540,10 +642,15 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     border-bottom:    1px solid var(--color-border);
     position:         sticky;
     top:              0;
-    z-index:          1;
-    background:       var(--color-glass-header);
-    backdrop-filter:         blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    z-index:          100;
+    background:       color-mix(in srgb, var(--color-bg-solid) calc(42% + var(--glass-offset, 0) * 100%), transparent);
+    backdrop-filter:         blur(calc(24px * var(--blur-scale, 1))) saturate(1.2);
+    -webkit-backdrop-filter: blur(calc(24px * var(--blur-scale, 1))) saturate(1.2);
+}
+
+body.no-transparency .al-sidebar,
+body.no-transparency .al-header {
+    background: var(--color-bg-solid);
 }
 
 .al-header-brand   { display: flex; align-items: baseline; gap: var(--space-2); }
@@ -611,8 +718,8 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     position:                relative;
     overflow:                hidden;
     box-shadow:              var(--shadow-card);
-    backdrop-filter:         blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter:         blur(calc(4px * var(--blur-scale, 1)));
+    -webkit-backdrop-filter: blur(calc(4px * var(--blur-scale, 1)));
     transition:
         box-shadow   var(--duration-base) var(--ease-smooth),
         border-color var(--duration-base) var(--ease-smooth);
@@ -837,7 +944,7 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
     align-items:     center;
     justify-content: center;
     gap:             var(--space-1);
-    height:          30px;
+    height:          calc(30px * var(--ui-scale, 1));
     padding:         0 var(--space-3);
     border-radius:   var(--radius-md);
     font-family:     inherit;
@@ -915,7 +1022,7 @@ h4 { font-size: var(--font-size-lg);  font-weight: var(--font-weight-medium); }
 .al-btn-ghost::before, .al-btn-ghost::after { display: none; }
 .al-btn-ghost:hover:not(:disabled) { background: var(--color-surface-2); border-color: var(--color-border); color: var(--color-text-secondary); box-shadow: var(--shadow-btn); }
 
-.al-btn-sm    { height: 24px; padding: 0 var(--space-2); font-size: var(--font-size-xs); border-radius: var(--radius-sm); }
+.al-btn-sm    { height: calc(24px * var(--ui-scale, 1)); padding: 0 var(--space-2); font-size: var(--font-size-xs); border-radius: var(--radius-sm); }
 .al-btn--w-sm { width: var(--w-btn-sm); }
 .al-btn--w-md { width: var(--w-btn-md); }
 .al-btn--w-lg { width: var(--w-btn-lg); }
@@ -1257,8 +1364,8 @@ code.al-code       { font-family:'Syne', monospace; font-size:var(--font-size-xs
     position:        fixed; inset:0; z-index:1000;
     display:         flex; align-items:center; justify-content:center;
     background:      var(--color-glass-overlay);
-    backdrop-filter:         blur(10px) saturate(1.2);
-    -webkit-backdrop-filter: blur(10px) saturate(1.2);
+    backdrop-filter:         blur(calc(10px * var(--blur-scale, 1))) saturate(1.2);
+    -webkit-backdrop-filter: blur(calc(10px * var(--blur-scale, 1))) saturate(1.2);
     animation:       al-overlay-in var(--duration-enter) var(--ease-out) both;
 }
 
@@ -1272,8 +1379,8 @@ code.al-code       { font-family:'Syne', monospace; font-size:var(--font-size-xs
     width:           calc(100% - var(--space-8));
     max-height:      85vh;
     overflow-y:      auto;
-    backdrop-filter:         blur(20px) saturate(1.4);
-    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter:         blur(calc(20px * var(--blur-scale, 1))) saturate(1.4);
+    -webkit-backdrop-filter: blur(calc(20px * var(--blur-scale, 1))) saturate(1.4);
     box-shadow:      var(--shadow-modal);
     animation:       al-modal-in var(--duration-enter) var(--ease-spring) both;
 }
@@ -1288,15 +1395,15 @@ code.al-code       { font-family:'Syne', monospace; font-size:var(--font-size-xs
 #import-dropzone { border:2px dashed var(--color-border-bright); border-radius:var(--radius-lg); padding:var(--space-10) var(--space-6); text-align:center; cursor:pointer; transition:border-color var(--duration-fast) var(--ease-smooth),background var(--duration-fast) var(--ease-smooth); }
 #import-dropzone:hover { border-color:var(--color-accent); background:var(--color-accent-subtle); }
 
-.al-pm-overlay    { position:fixed; inset:0; z-index:900; background:var(--color-glass-overlay); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); display:flex; align-items:center; justify-content:center; animation:al-overlay-in var(--duration-enter) var(--ease-out) both; }
-.al-pm-container  { background:var(--color-glass-modal); backdrop-filter:blur(20px) saturate(1.4); -webkit-backdrop-filter:blur(20px) saturate(1.4); border:1px solid var(--color-border-bright); border-radius:var(--radius-xl); display:flex; width:min(95vw,1200px); max-height:90vh; overflow:hidden; box-shadow:var(--shadow-modal); animation:al-modal-in var(--duration-enter) var(--ease-spring) both; position:relative; }
+.al-pm-overlay    { position:fixed; inset:0; z-index:900; background:var(--color-glass-overlay); backdrop-filter:blur(calc(10px * var(--blur-scale, 1))); -webkit-backdrop-filter:blur(calc(10px * var(--blur-scale, 1))); display:flex; align-items:center; justify-content:center; animation:al-overlay-in var(--duration-enter) var(--ease-out) both; }
+.al-pm-container  { background:var(--color-glass-modal); backdrop-filter:blur(calc(20px * var(--blur-scale, 1))) saturate(1.4); -webkit-backdrop-filter:blur(calc(20px * var(--blur-scale, 1))) saturate(1.4); border:1px solid var(--color-border-bright); border-radius:var(--radius-xl); display:flex; width:min(95vw,1200px); max-height:90vh; overflow:hidden; box-shadow:var(--shadow-modal); animation:al-modal-in var(--duration-enter) var(--ease-spring) both; position:relative; }
 .al-pm-close-btn  { position:absolute; top:var(--space-3); right:var(--space-3); width:28px; height:28px; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-2); color:var(--color-text-secondary); font-size:18px; cursor:pointer; display:flex; align-items:center; justify-content:center; box-shadow:var(--shadow-btn); z-index:10; transition:background var(--duration-fast) var(--ease-smooth),color var(--duration-fast) var(--ease-smooth),border-color var(--duration-fast) var(--ease-smooth); }
 .al-pm-close-btn:hover { background:var(--color-danger-subtle); color:var(--color-danger); border-color:var(--color-danger-border); }
 
 /* ── Toasts ───────────────────────────────────────────────────────── */
 
 #al-toasts { position:fixed; bottom:var(--space-6); right:var(--space-6); display:flex; flex-direction:column; gap:var(--space-2); z-index:9999; pointer-events:none; }
-.al-toast { padding:var(--space-2) var(--space-4); border-radius:var(--radius-lg); font-size:var(--font-size-sm); font-weight:var(--font-weight-medium); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border:1px solid; opacity:0; transform:translateY(8px) scale(0.95); transition:opacity var(--duration-base) var(--ease-out),transform var(--duration-base) var(--ease-spring); max-width:320px; }
+.al-toast { padding:var(--space-2) var(--space-4); border-radius:var(--radius-lg); font-size:var(--font-size-sm); font-weight:var(--font-weight-medium); backdrop-filter:blur(calc(12px * var(--blur-scale, 1))); -webkit-backdrop-filter:blur(calc(12px * var(--blur-scale, 1))); border:1px solid; opacity:0; transform:translateY(8px) scale(0.95); transition:opacity var(--duration-base) var(--ease-out),transform var(--duration-base) var(--ease-spring); max-width:320px; }
 .al-toast.show    { opacity:1; transform:translateY(0) scale(1); }
 .al-toast.success { background:rgba(8,28,16,0.94);  color:var(--color-success); border-color:var(--color-success-border); box-shadow:0 8px 24px rgba(0,0,0,0.40),var(--glow-success); }
 .al-toast.error   { background:rgba(28,8,8,0.94);   color:var(--color-danger);  border-color:var(--color-danger-border);  box-shadow:0 8px 24px rgba(0,0,0,0.40),var(--glow-danger);  }
@@ -1346,8 +1453,8 @@ code.al-code       { font-family:'Syne', monospace; font-size:var(--font-size-xs
     cursor:        pointer;
     position:      relative;
     overflow:      hidden;
-    backdrop-filter:         blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter:         blur(calc(4px * var(--blur-scale, 1)));
+    -webkit-backdrop-filter: blur(calc(4px * var(--blur-scale, 1)));
     box-shadow:    var(--shadow-card);
     transition:    box-shadow   var(--duration-base) var(--ease-smooth),
                    border-color var(--duration-base) var(--ease-smooth),
@@ -1386,8 +1493,8 @@ code.al-code       { font-family:'Syne', monospace; font-size:var(--font-size-xs
     border-radius: var(--radius-lg);
     cursor:        pointer;
     background:    var(--color-surface-1);
-    backdrop-filter:         blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter:         blur(calc(4px * var(--blur-scale, 1)));
+    -webkit-backdrop-filter: blur(calc(4px * var(--blur-scale, 1)));
     box-shadow:    var(--shadow-card);
     transition:    box-shadow var(--duration-fast) var(--ease-smooth),
                    border-color var(--duration-fast) var(--ease-smooth);

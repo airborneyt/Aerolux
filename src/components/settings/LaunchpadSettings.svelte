@@ -6,6 +6,8 @@
     Mk3 into Programmer Mode implicitly.
 -->
 <script>
+import { impressionsDeviceConnected, impressionsDeviceDisconnected } from '../../lib/aerolux/impressions/index.js';
+import { rememberSettingsCategory } from '../../lib/aerolux/remember-settings-category.js';
     import { onMount, onDestroy } from 'svelte';
     import { invoke } from '@tauri-apps/api/core';
     import { listen } from '@tauri-apps/api/event';
@@ -93,7 +95,9 @@
     async function connect(device) {
         busy = true;
         try {
-            apply(await invoke('launchpad_connect', { output: device.output, input: device.input ?? null }));
+            const next = await invoke('launchpad_connect', { output: device.output, input: device.input ?? null });
+            apply(next);
+            if (next?.active) impressionsDeviceConnected('launchpad', next.active.model);
         } catch (err) {
             showToast?.(String(err), 'error');
         } finally {
@@ -105,6 +109,7 @@
         busy = true;
         try {
             apply(await invoke('launchpad_disconnect'));
+            impressionsDeviceDisconnected('launchpad');
         } finally {
             busy = false;
         }
@@ -303,7 +308,7 @@
                     </div>
                     <div class="al-dim lp-line">{device.output}{#if device.input} → {device.input}{/if}</div>
                     {#if device.warnings?.length}
-                        <details class="lp-details">
+                        <details class="lp-details" use:rememberSettingsCategory={{ key: 'launchpad.details' }}>
                             <summary>{t('settings.launchpad.warnings', { count: device.warnings.length })}</summary>
                             <ul class="lp-warnings">
                                 {#each device.warnings as warning}<li>{warning}</li>{/each}

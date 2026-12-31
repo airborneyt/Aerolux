@@ -1,4 +1,5 @@
 <script>
+import { rememberSettingsCategory } from '../../lib/aerolux/remember-settings-category.js';
 import { onMount } from 'svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { settingsStore } from '../../lib/aerolux/store.js';
@@ -219,7 +220,7 @@ function radioNav(e, values, current, pick) {
                 {@render samplingRow(f)}
             {/each}
 
-            <details class="ai-advanced">
+            <details class="ai-advanced" use:rememberSettingsCategory={{ key: 'airbot.advanced' }}>
                 <summary class="ai-advanced-summary">
                     <span class="ai-advanced-chevron" aria-hidden="true">▸</span>
                     {t('settings.airbot.advancedSampling')}
