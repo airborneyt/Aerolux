@@ -1,7 +1,29 @@
 <!-- src/components/shared/VirtualLP.svelte -->
+<script module>
+function linearToSrgbByte(value) {
+    const v = Math.min(1, Math.max(0, value));
+    return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055));
+}
+const offMaxLinear = Math.pow((148 / 255 + 0.055) / 1.055, 2.4);
+let colourTableLevel = null;
+const colourTable = new Uint8Array(64 * 64);
+function updateColourTable(level) {
+    const off = offMaxLinear * Math.min(1, Math.max(0, level));
+    if (off === colourTableLevel) return;
+    colourTableLevel = off;
+    for (let peak = 0; peak < 64; peak++) {
+        const base = off * (1 - peak / 63);
+        for (let channel = 0; channel <= peak; channel++) {
+            colourTable[peak * 64 + channel] = linearToSrgbByte(base + channel / 63);
+        }
+    }
+}
+const ledValue = value => Math.min(63, Math.max(0, Math.round(value ?? 0)));
+
+</script>
+
 <script>
 import { onMount, onDestroy } from 'svelte';
-import { scheduleVlpFrame, cancelVlpFrame, disposeVlpInstance } from '../../lib/aerolux/vlpScheduler.js';
 import { getCachedGrid } from '../../lib/aerolux/midi-layout.js';
 import { subscribeFrame } from '../../lib/aerolux/frameTicker.js';
 import { GAP, FRAME_RATIO } from '../../lib/aerolux/vlpMetrics.js';
@@ -63,25 +85,13 @@ function centerBevelFor(cell) {
     return 0;
 }
 
-const instanceId = (() => {
-    try {
-        if (globalThis.crypto?.randomUUID) return `vlp-${globalThis.crypto.randomUUID()}`;
-    } catch { }
-    return `vlp-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
-})();
-
 let canvas  = $state(null);
 let ctx2d   = null;
 let dpr     = 1;
 let dirty   = true;
 let destroyed = false;
 let unsubscribeFrame = null;
-let fallback2d = false;
 let padEntries = [];
-
-function hasTauri() {
-    return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-}
 
 function ensureCtx2d() {
     if (!ctx2d && canvas) ctx2d = canvas.getContext('2d');
@@ -102,7 +112,7 @@ function buildPadEntries(sz) {
     padEntries = [];
     for (const cell of getCachedGrid()) {
         const { px, py, pw, ph } = cellToPixel(cell, sz);
-        padEntries.push({ cell, px, py, pw, ph });
+        padEntries.push({ cell, px, py, pw, ph, signature: null });
     }
     dirty = true;
 }
@@ -130,88 +140,64 @@ function updatePressFade(now = performance.now()) {
     for (const sx of pressedPads) prevHeldKeySet.add(sx);
 }
 
-// Snapshots props at flush time (not schedule time), so coalesced requests render latest state.
-const vlpEntry = {
-    id: instanceId,
-    collect: () => {
-        if (destroyed) return null;
-        if (!ensureCtx2d()) { fallback2d = true; draw2d(); return null; }
-
-        // Flat [pad, r6, g6, b6]... Rust normalises /63 (as the old
-        // texture upload did).
-        const colors = [];
-        const map = sysexColors instanceof Map ? sysexColors : new Map();
-        for (const [pad, rgb] of map) {
-            if (pad < 0 || pad > 127) continue;
-            colors.push(pad, rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0);
-        }
-
-        const now = performance.now();
-        updatePressFade(now);
-        const pressed = [];
-        for (const { cell } of padEntries) {
-            if (cell.sysexPad == null) continue;
-            const v = intensityFor(cell.sysexPad, now);
-            if (v > 0) pressed.push(cell.sysexPad, v);
-        }
-
-        return {
-            instanceId,
-            size,
-            width: canvas.width,
-            height: canvas.height,
-            brightness,
-            colors,
-            pressed,
-        };
-    },
-    apply: ( bytes, W, H) => {
-        if (destroyed) return;
-        if (canvas.width !== W || canvas.height !== H) { dirty = true; return; }
-        // Zero-copy view over the scheduler response buffer; putImageData still copies into the canvas.
-        const view = new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        ctx2d.putImageData(new ImageData(view, W, H), 0, 0);
-        dirty = false;
-    },
-    fail: ( e) => {
-        if (destroyed) return;
-        console.warn('VirtualLP wgpu render failed, using 2d fallback:', e);
-        fallback2d = true;
-        draw2d();
-    },
-};
-
 function draw() {
     if (destroyed) return;
-    if (fallback2d) return draw2d();
-    scheduleVlpFrame(vlpEntry);
-}
-
-function draw2d() {
     const ctx = ensureCtx2d();
     if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.save(); ctx.scale(dpr, dpr);
+    const now = performance.now();
+    updatePressFade(now);
     const map = sysexColors instanceof Map ? sysexColors : new Map();
-    for (const { cell, px, py, pw, ph } of padEntries) {
+    updateColourTable(brightness);
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    for (const entry of padEntries) {
+        const { cell, px, py, pw, ph } = entry;
         const rgb = cell.sysexPad == null ? null : map.get(cell.sysexPad);
-        const pressed = cell.sysexPad != null && pressedPads.has(cell.sysexPad);
-        ctx.fillStyle = pressed ? '#fff' : rgb && (rgb[0] || rgb[1] || rgb[2])
-            ? `rgb(${Math.round(rgb[0] * 255 / 63)},${Math.round(rgb[1] * 255 / 63)},${Math.round(rgb[2] * 255 / 63)})`
-            : `rgb(${Math.round(148 * brightness)},${Math.round(148 * brightness)},${Math.round(148 * brightness)})`;
+        const red = ledValue(rgb?.[0]);
+        const green = ledValue(rgb?.[1]);
+        const blue = ledValue(rgb?.[2]);
+        const row = Math.max(red, green, blue) * 64;
+        const intensity = cell.sysexPad == null ? 0 : intensityFor(cell.sysexPad, now);
+        const r = colourTable[row + red];
+        const g = colourTable[row + green];
+        const b = colourTable[row + blue];
+        const signature = `${r},${g},${b},${intensity}`;
+        if (entry.signature === signature) continue;
+        entry.signature = signature;
+        const line = Math.max(0.5, pw * 0.035);
+        const left = Math.floor(px * dpr) / dpr;
+        const top = Math.floor(py * dpr) / dpr;
+        const right = Math.ceil((px + pw) * dpr) / dpr;
+        const bottom = Math.ceil((py + ph) * dpr) / dpr;
+        ctx.clearRect(left, top, right - left, bottom - top);
+        ctx.fillStyle = `rgb(${Math.round(r + (255 - r) * intensity * 0.94)},${Math.round(g + (255 - g) * intensity * 0.94)},${Math.round(b + (255 - b) * intensity * 0.94)})`;
         const bevel = centerBevelFor(cell);
         if (bevel) {
             const cut = pw * 0.19;
             ctx.beginPath();
             if (bevel === 1) { ctx.moveTo(px + cut, py); ctx.lineTo(px + pw, py); ctx.lineTo(px + pw, py + ph); ctx.lineTo(px, py + ph); ctx.lineTo(px, py + cut); }
             else if (bevel === 2) { ctx.moveTo(px, py); ctx.lineTo(px + pw - cut, py); ctx.lineTo(px + pw, py + cut); ctx.lineTo(px + pw, py + ph); ctx.lineTo(px, py + ph); }
-            else if (bevel === 3) { ctx.moveTo(px, py); ctx.lineTo(px + pw, py); ctx.lineTo(px + pw, py + ph - cut); ctx.lineTo(px + pw - cut, py + ph); ctx.lineTo(px, py + ph); }
-            else { ctx.moveTo(px, py); ctx.lineTo(px + pw, py); ctx.lineTo(px + pw, py + ph); ctx.lineTo(px + cut, py + ph); ctx.lineTo(px, py + ph - cut); }
-            ctx.closePath(); ctx.fill();
-        } else ctx.fillRect(px, py, pw, ph);
-        ctx.strokeStyle = 'rgba(0,0,0,.28)'; ctx.lineWidth = Math.max(0.5, pw * 0.035); ctx.strokeRect(px, py, pw, ph);
+            else if (bevel === 3) { ctx.moveTo(px, py); ctx.lineTo(px + pw, py); ctx.lineTo(px + pw, py + ph); ctx.lineTo(px + cut, py + ph); ctx.lineTo(px, py + ph - cut); }
+            else { ctx.moveTo(px, py); ctx.lineTo(px + pw, py); ctx.lineTo(px + pw, py + ph - cut); ctx.lineTo(px + pw - cut, py + ph); ctx.lineTo(px, py + ph); }
+            ctx.closePath();
+            ctx.fill();
+        } else {
+            ctx.fillRect(px, py, pw, ph);
+        }
+        ctx.strokeStyle = 'rgba(0,0,0,.28)';
+        ctx.lineWidth = line;
+        if (bevel) {
+            ctx.save();
+            ctx.clip();
+            ctx.lineWidth = line * 2;
+            ctx.stroke();
+            ctx.restore();
+        } else {
+            ctx.strokeRect(px + line / 2, py + line / 2, pw - line, ph - line);
+        }
     }
-    ctx.restore(); dirty = false;
+    ctx.restore();
+    dirty = false;
 }
 
 function hitTest(cx, cy) {
@@ -302,7 +288,6 @@ function onKeyUp(e)   { if (e.key === 'Shift') releaseLatched(); }
 onMount(() => {
     applyCanvasSize(size);
     buildPadEntries(size);
-    fallback2d = !hasTauri();
     dirty = true;
     unsubscribeFrame = subscribeFrame(now => {
         // Every frame: gating on pressFade.size would mean releases are never seen.
@@ -310,8 +295,7 @@ onMount(() => {
         if (pressFade.size) dirty = true;
         if (dirty) draw();
     });
-    if (fallback2d) draw2d();
-    else draw();
+    draw();
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup',   onKeyUp);
     window.addEventListener('blur',    releaseLatched);
@@ -323,8 +307,6 @@ onDestroy(() => {
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup',   onKeyUp);
     window.removeEventListener('blur',    releaseLatched);
-    cancelVlpFrame(instanceId);
-    if (hasTauri()) disposeVlpInstance(instanceId);
 });
 
 
@@ -333,7 +315,6 @@ $effect(() => {
     if (!canvas) return;
     applyCanvasSize(size);
     buildPadEntries(size);
-    if (fallback2d) draw2d();
 });
 
 // Fingerprint covers membership AND values, so same-reference in-place mutations are caught.
@@ -351,7 +332,6 @@ $effect(() => {
     if (sig !== _prevColSig) {
         _prevColSig = sig;
         dirty = true;
-        if (fallback2d) draw2d();
     }
 });
 
@@ -360,13 +340,11 @@ $effect(() => {
     const key = [...pressedPads].sort((a, b) => a - b).join(',');
     void key;
     dirty = true;
-    if (fallback2d) draw2d();
 });
 
 $effect(() => {
     void brightness;
     dirty = true;
-    if (fallback2d) draw2d();
 });
 </script>
 
