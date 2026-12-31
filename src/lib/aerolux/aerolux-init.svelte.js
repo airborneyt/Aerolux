@@ -19,6 +19,14 @@ const aerolux = createAeroluxAPI(editor, gradResult, history, emitter, utils, co
 
 window.Aerolux = aerolux
 
+if (import.meta.env?.DEV) {
+    const dev = { impressions: { open: async options => {
+        const { openDeveloperImpressions } = await import('./impressions/presentation.svelte.js');
+        return openDeveloperImpressions(options);
+    } } };
+    aerolux.dev = dev;
+}
+
 /* calls the api */
 
 let previous = { 

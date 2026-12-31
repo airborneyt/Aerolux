@@ -11,6 +11,7 @@ import UnsavedChangesModal from './components/modals/UnsavedChangesModal.svelte'
 import RecoveryModal from './components/modals/RecoveryModal.svelte';
 import UpdateModal from './components/modals/UpdateModal.svelte';
 
+import ImpressionsPage from './components/pages/ImpressionsPage.svelte';
 import HomePage     from './components/pages/HomePage.svelte';
 import VelocityPage from './components/pages/VelocityPage.svelte';
 import KineticPage  from './components/pages/KineticPage.svelte';
@@ -109,6 +110,9 @@ onMount(() => {
 
 <div id="aerolux">
 
+{#if router.page === 'impressions'}
+    <ImpressionsPage />
+{:else}
 <div class="al-app-shell" class:sidebar-hidden={!sidebar.sidebarVisible}>
 
     <aside class="al-sidebar">
@@ -192,6 +196,8 @@ onMount(() => {
 
 </div>
 
+{/if}
+
 <div id="al-toasts" aria-live="polite" aria-atomic="false"></div>
 
 {#if routeEpoch > 0 && settings.motion.tier !== 'motion-none'}
@@ -257,12 +263,12 @@ onMount(() => {
         display: block;
         background: linear-gradient(
             90deg,
-            #ffd27a 0%,
-            #e5a2d8 18%,
-            #b9a6ff 38%,
-            #7fb0ff 56%,
-            #e8c17a 76%,
-            #ffd27a 100%
+            #FFA000 0%,
+            #FF0096 18%,
+            #6600FF 38%,
+            #2f2bff 56%,
+            #7FB0FF 76%,
+            #FFA000 100%
         );
         background-size: 300% 100%;
         animation: al-route-sweep 620ms cubic-bezier(0.4, 0, 0.2, 1) forwards;

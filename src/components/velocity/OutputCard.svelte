@@ -1,5 +1,6 @@
 <!-- src/components/velocity/OutputCard.svelte -->
 <script>
+import { trackGradientExport } from '../../lib/aerolux/impressions/index.js';
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { invoke } from '@tauri-apps/api/core';
 import { pushHistory } from '../../stores/velocityActions.svelte.js';
@@ -67,7 +68,8 @@ function confirmSave() {
 async function handleExport() {
     const text     = gradToText(gr);
     const filename = gr.map(g => g.velocity).join(' ');
-    await downloadText(text, filename);
+    if (!await downloadText(text, filename)) return;
+    trackGradientExport('text', gr, editor.palette);
     pushHistory({
         ts:        Date.now(),
         stops:     JSON.parse(JSON.stringify(editor.stops)),

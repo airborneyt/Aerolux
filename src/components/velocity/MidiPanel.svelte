@@ -1,6 +1,7 @@
 <!-- src/components/velocity/MidiPanel.svelte -->
 <!-- to be rewritten entirely! use midi-layout calculation instead -->
 <script>
+import { trackImpressionsEvent, trackGradientExport } from '../../lib/aerolux/impressions/index.js';
 import { onMount, onDestroy } from 'svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -22,6 +23,7 @@ let devices         = $state([]);
 let selectedDevice  = $state('');
 let connected       = $state(false);
 
+let injectedGradient = null;
 let loadedMidiBytes   = null;
 let parsedMidiData    = null;
 let detectedGradVels  = $state([]);
@@ -155,6 +157,7 @@ async function loadMidiFile() {
         fileStatus       = t('velocity.midiStepsDetected', { count: detectedGradVels.length });
         showGradPreview  = true;
         showPadPreview   = true;
+        trackImpressionsEvent('transfer.import', { format: 'midi' });
         showToast(t('toasts.velocity.midiLoaded', { count: detectedGradVels.length }), 'success');
     } catch (e) {
         showToast(t('toasts.velocity.midiParseError', { error: e.message }), 'error');
@@ -163,9 +166,11 @@ async function loadMidiFile() {
 
 function injectGradientIntoMidi() {
     if (!parsedMidiData || !detectedGradVels.length) return;
+    const result = gradResult();
     injectedMidiBytes = injectGradient(
-        loadedMidiBytes, parsedMidiData.noteOns, detectedGradVels, gradResult()
+        loadedMidiBytes, parsedMidiData.noteOns, detectedGradVels, result
     );
+    injectedGradient = { result: result.map(g => ({ velocity: g.velocity })), palette: editor.palette.map(c => ({ r: c.r, g: c.g, b: c.b })) };
     showToast(t('toasts.velocity.gradientInjected'), 'success');
     sendGradient();
 }
@@ -176,11 +181,13 @@ async function exportMidi() {
     const path = await save({ defaultPath: defaultName, filters: [{ name: 'MIDI', extensions: ['mid'] }] });
     if (!path) return;
     await writeFile(path, injectedMidiBytes);
+    if (injectedGradient) trackGradientExport('midi', injectedGradient.result, injectedGradient.palette);
     showToast(t('toasts.velocity.midiExported'), 'success');
     playSound('exportSuccess');
 }
 
 function clearMidi() {
+    injectedGradient = null;
     loadedMidiBytes = null; parsedMidiData = null;
     detectedGradVels = []; injectedMidiBytes = null;
     fileStatus = null;

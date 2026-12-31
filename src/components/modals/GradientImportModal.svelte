@@ -1,5 +1,6 @@
 <!-- src/components/modals/GradientImportModal.svelte -->
 <script>
+import { trackImpressionsEvent } from '../../lib/aerolux/impressions/index.js';
 import { open }         from '@tauri-apps/plugin-dialog';
 import { readTextFile } from '@tauri-apps/plugin-fs';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -103,6 +104,7 @@ function confirm() {
     editor.steps   = Math.max(2, Math.min(32, pendingSteps));
     editor.nextId  = pendingNextId;
     editor.selStop = pendingStops[0].id;
+    trackImpressionsEvent('transfer.import', { format: 'gradient' });
     showToast(t('modals.import.gradientImported'), 'success');
     closeModal();
 }

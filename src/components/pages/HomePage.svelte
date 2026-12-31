@@ -1,6 +1,9 @@
 <!-- src/components/pages/HomePage.svelte -->
 <script>
   import { onMount } from 'svelte';
+  import { getLatestImpressionsMonth } from '../../lib/aerolux/impressions/index.js';
+  import { presentImpressions } from '../../lib/aerolux/impressions/presentation.svelte.js';
+  import { formatDate } from '../../stores/locale.svelte.js';
   import { setDiscordContext } from '../../lib/aerolux/discord';
   import NewProjectModal from '../modals/NewProjectModal.svelte';
   import EditorialRecents from '../home/EditorialRecents.svelte';
@@ -15,9 +18,16 @@
   import { hapticMajorAction } from '../../lib/aerolux/haptics';
   import { loadProjectEnvironment } from '../../lib/aerolux/home/ambient/projectAdapter.js';
   import { t } from '../../stores/locale.svelte.js';
+  import { showToast } from '../../lib/aerolux/toast.js';
 
   let { onNewProject, onOpenProject, onOpenRecent } = $props();
 
+  let latestImpressions = $state(null);
+  onMount(() => {
+    let mounted = true;
+    getLatestImpressionsMonth().then(s => { if (mounted) latestImpressions = s; }).catch(() => {});
+    return () => { mounted = false; };
+  });
   let newProjectModalOpen = $state(false);
   let rootEl = $state(null);
   let engine = null;
@@ -106,14 +116,21 @@
   }
 
   async function handleOpenRecent(recent) {
+    if (openingProject) return;
     hapticMajorAction();
     resetPreview();
     openingProject = recent;
-    if (engine) engine.beginOpenTransition();
-    const opened = await loadRecentProject(recent.path);
-    if (!opened) {
-      openingProject = null;
-      if (engine) engine.setProject(null);
+    let opened = false;
+    try {
+      engine?.beginOpenTransition?.();
+      opened = await loadRecentProject(recent.path);
+    } catch (err) {
+      showToast(err?.message ?? String(err), 'error', 5000);
+    } finally {
+      if (!opened) {
+        openingProject = null;
+        engine?.setProject(null);
+      }
     }
   }
 
@@ -254,6 +271,11 @@
 
     <footer class="ed-foot">
       <span>{t('home.footerCredit')}</span>
+      {#if latestImpressions}
+        <button class="al-btn al-btn-sm" onclick={() => presentImpressions(latestImpressions)}>
+          {t('impressions.openMonth', { month: formatDate(new Date(latestImpressions.year, latestImpressions.month - 1, 1), { month: 'long', year: 'numeric' }) })}
+        </button>
+      {/if}
     </footer>
   </div>
 
@@ -290,17 +312,20 @@
     inset: 0;
     z-index: 0;
     overflow: hidden;
-    background:
-      linear-gradient(160deg, #0d1120 0%, #0b0e1a 60%, #090b14 100%);
+    background: linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--color-bg-solid) 96%, var(--color-accent)) 0%,
+      var(--color-bg-solid) 60%,
+      color-mix(in srgb, var(--color-bg-solid) 96%, var(--color-text)) 100%
+    );
     transition: opacity 900ms var(--ease-smooth);
-  }
-  :global(.light) .ed-fallback {
-    background:
-      linear-gradient(160deg, #f2ece0 0%, #ece3cf 60%, #e2d7bd 100%);
   }
   .ed-fallback.ed-fallback-ready {
     opacity: 0;
     pointer-events: none;
+  }
+  :global(body.no-transparency) .ed-fallback {
+    background: var(--color-bg-solid);
   }
 
   .ed-root.window-transparent {

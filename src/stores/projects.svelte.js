@@ -35,6 +35,8 @@ import {
   basenameFromPath,
   dirnameFromPath,
 } from '../lib/aerolux/project-io.js';
+import { trackImpressionsEvent, setImpressionsProject } from '../lib/aerolux/impressions/index.js';
+import { projectIdOrNew } from '../lib/aerolux/impressions/schema.js';
 
 const recentsStore = new LazyStore('recents.json');
 const RECENTS_KEY = 'recents';
@@ -44,6 +46,7 @@ export const projects = $state({
   currentPath:      null,
   activeEditor:     null,  
   currentName:      t('projects.untitled'),
+  impressionsProjectId: null,
   currentCreatedAt: null,    // preserved across re-saves; set on new/open
   isDirty:          false,
   recents:          [],     
@@ -55,6 +58,7 @@ let loadingProject = false;
 // bumped on every user edit so a save can tell whether the document
 // changed while its write was in flight (see writeCurrentProjectTo)
 let editRevision = 0;
+let implicitProject = false;
 
 // with no project open, an edit silently starts an implicit Velocity project
 
@@ -66,6 +70,9 @@ emitter.on('gradient:change', () => {
     projects.currentPath      = null;
     projects.currentName      = t('projects.untitled');
     projects.currentCreatedAt = null;
+    implicitProject = true;
+    projects.impressionsProjectId = projectIdOrNew(null);
+    setImpressionsProject(projects.impressionsProjectId);
   }
   projects.isDirty = true;
 });
@@ -78,6 +85,9 @@ emitter.on('kinetic:change', () => {
     projects.currentPath      = null;
     projects.currentName      = t('projects.untitled');
     projects.currentCreatedAt = null;
+    implicitProject = true;
+    projects.impressionsProjectId = projectIdOrNew(null);
+    setImpressionsProject(projects.impressionsProjectId);
   }
   projects.isDirty = true;
 });
@@ -167,7 +177,11 @@ export function newProject(activeEditor) {
   projects.activeEditor     = activeEditor;
   projects.currentName      = t('projects.untitled');
   projects.currentCreatedAt = null;
+  implicitProject = false;
+  projects.impressionsProjectId = projectIdOrNew(null);
+  setImpressionsProject(projects.impressionsProjectId);
   projects.isDirty          = false;
+  trackImpressionsEvent('project.create', { projectId: projects.impressionsProjectId });
   } finally {
     queueMicrotask(() => { loadingProject = false; });
   }
@@ -224,6 +238,9 @@ async function loadProjectFromPath(path) {
     projects.activeEditor     = loadedEditor;
     projects.currentName      = data.name ?? basenameFromPath(path);
     projects.currentCreatedAt = data.createdAt ?? Date.now();
+    implicitProject = false;
+    projects.impressionsProjectId = projectIdOrNew(data.impressionsProjectId ?? data.wrappedProjectId);
+    setImpressionsProject(projects.impressionsProjectId);
     projects.isDirty          = false;
 
     await Promise.resolve();
@@ -231,23 +248,33 @@ async function loadProjectFromPath(path) {
     loadingProject = false;
   }
 
-  await upsertRecent({
-    path,
-    name:      projects.currentName,
-    activeEditor:      projects.activeEditor,
-    thumbnail: data.thumbnail ?? null,
-    touchModified: false,
-  });
-
-  const dir = dirnameFromPath(path);
-  if (dir) await saveSetting('paths.lastProjectDir', dir);
-
   navigate(
     projects.activeEditor === 'kinetic'
       ? 'kinetic'
       : 'velocity'
   );
+  trackImpressionsEvent('project.open', { projectId: projects.impressionsProjectId });
   showToast(t('toasts.projects.loaded', { name: projects.currentName }), 'success');
+
+  try {
+    await upsertRecent({
+      path,
+      name: projects.currentName,
+      activeEditor: projects.activeEditor,
+      thumbnail: data.thumbnail ?? null,
+      touchModified: false,
+    });
+  } catch (err) {
+    console.warn('Could not update recent projects:', err);
+  }
+  const dir = dirnameFromPath(path);
+  if (dir) {
+    try {
+      await saveSetting('paths.lastProjectDir', dir);
+    } catch (err) {
+      console.warn('Could not update the project directory:', err);
+    }
+  }
   return true;
 }
 
@@ -273,10 +300,13 @@ async function writeCurrentProjectTo(path) {
   }
 
   const revAtStart = editRevision;
+  const projectId = projects.impressionsProjectId = projectIdOrNew(projects.impressionsProjectId);
+  setImpressionsProject(projectId);
 
   const data = {
     aerolux: true,
     version: 1,
+    impressionsProjectId: projectId,
     name,
     createdAt: projects.currentCreatedAt,
     modifiedAt: Date.now(),
@@ -293,6 +323,11 @@ async function writeCurrentProjectTo(path) {
     return false;
   }
 
+  if (implicitProject && projects.impressionsProjectId === projectId) {
+    implicitProject = false;
+    trackImpressionsEvent('project.create', { projectId });
+  }
+  trackImpressionsEvent('project.save', { projectId });
   projects.currentPath = path;
   projects.currentName = name;
 

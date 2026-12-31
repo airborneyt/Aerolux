@@ -1,4 +1,5 @@
 <script>
+import { trackImpressionsEvent } from '../../lib/aerolux/impressions/index.js';
 import { onMount } from 'svelte';
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { pushUndo } from '../../stores/velocityActions.svelte.js';
@@ -185,6 +186,7 @@ function loadPresetIntoEditor(preset) {
     editor.steps     = s.steps;
     editor.selStop   = s.stops[0].id;
     editor.nextId    = Math.max(...s.stops.map(s => s.id)) + 1;
+    trackImpressionsEvent('preset.load');
     showToast(t('preset.loadedNamed', { name: preset.name }), 'success');
     overlayOpen = false;
 }
@@ -239,7 +241,8 @@ function toggleTag(tag) {
 
 async function handleExport() {
     const json = await exportPresetsJSON();
-    downloadText(json, `aerolux_presets_${Date.now()}.json`);
+    if (!await downloadText(json, `aerolux_presets_${Date.now()}.json`)) return;
+    trackImpressionsEvent('transfer.export', { format: 'preset' });
     showToast(t('preset.exported'), 'success');
 }
 

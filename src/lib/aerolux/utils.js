@@ -19,7 +19,8 @@ export async function downloadText(text, filename) {
     filters: [{ name: t('dialogs.textFilter'), extensions: ['txt'] }],
   });
 
-  if (!path) return;
+  if (!path) return false;
 
   await writeTextFile(path, text);
+  return true;
 }

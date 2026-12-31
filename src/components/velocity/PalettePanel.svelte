@@ -1,5 +1,6 @@
 <!-- src/components/velocity/PalettePanel.svelte -->
 <script>
+import { trackColourSelection } from '../../lib/aerolux/impressions/index.js';
 import { onMount } from 'svelte';
 import { editor, gradResult } from '../../stores/velocity.svelte.js';
 import { pushUndo, undoState } from '../../stores/velocityActions.svelte.js';
@@ -31,6 +32,7 @@ onMount(() => {
             const sel = editor.stops.find(s => s.id === editor.selStop);
             if (!sel) return;
             sel.ci = ci;
+            trackColourSelection(editor.palette[ci]);
             const sorted = [...editor.stops].sort((a, b) => a.pos - b.pos);
             const curIdx = sorted.findIndex(s => s.id === editor.selStop);
             const next   = sorted[(curIdx + 1) % sorted.length];
@@ -39,6 +41,7 @@ onMount(() => {
         onTintColourPicked: (ci) => {
             pushUndo;
             editor.tint.ci     = ci;
+            trackColourSelection(editor.palette[ci]);
             editor.pickingTint = false;
             showToast(t('toasts.velocity.tintSetPalette', { index: ci }), 'info', 1500);
         },

@@ -164,10 +164,6 @@ import { rememberSettingsCategory } from '../../lib/aerolux/remember-settings-ca
     let attempted = $state(false);
 
     $effect(() => {
-        // Refresh once when the panel first appears; the listener handles the
-        // rest. Kept separate from onMount so the panel works when mounted
-        // inside an {#if} that is recreated. `attempted` (not `status`) gates
-        // it so a failing backend cannot loop-refresh and spam toasts.
         if (!attempted && !busy) {
             attempted = true;
             refresh();

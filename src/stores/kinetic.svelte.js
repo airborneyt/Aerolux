@@ -18,6 +18,7 @@ import { validatePattern } from '../lib/aerolux/kinetic/nodes/generators/notePat
 import { showToast } from '../lib/aerolux/toast.js';
 import { midiToPattern } from '../lib/aerolux/kinetic/noteImport.js';
 import { t } from './locale.svelte.js';
+import { trackImpressionsEvent, impressionsDeviceConnected, impressionsDeviceDisconnected } from '../lib/aerolux/impressions/index.js';
 
 // id helpers
 
@@ -366,6 +367,7 @@ export function addNode(nodeId, params = {}, position) {
         bakedCache: null,
     };
     instances.push(instance);
+    trackImpressionsEvent('node.add', { node: nodeId });
     kinetic.selectedInstanceId = instance.instanceId;
     return instances.find(n => n.instanceId === instance.instanceId);
 }
@@ -382,7 +384,10 @@ export function removeNode(instanceId) {
     invalidateBakesAlongPath();
     const instances = currentInstances();
     const idx = instances.findIndex(n => n.instanceId === instanceId);
-    if (idx !== -1) instances.splice(idx, 1);
+    if (idx !== -1) {
+        const [removed] = instances.splice(idx, 1);
+        trackImpressionsEvent('node.remove', { node: removed.nodeId });
+    }
 
     const wires = currentWires();
     replaceContents(wires, wires.filter(w => w.fromId !== instanceId && w.toId !== instanceId));
@@ -497,6 +502,7 @@ export function duplicateNode(instanceId) {
         bakedCache: null,
     };
     instances.push(clone);
+    trackImpressionsEvent('node.add', { node: clone.nodeId });
     kinetic.selectedInstanceId = clone.instanceId;
     return instances.find(n => n.instanceId === clone.instanceId);
 }
@@ -560,6 +566,7 @@ export function pasteClipboard(offset = { x: 32, y: 32 }) {
         };
     });
     instances.push(...pasted);
+    for (const node of pasted) trackImpressionsEvent('node.add', { node: node.nodeId });
 
     const pastedWires = clipboard.wires.map(w => ({
         id: makeId('wire'),
@@ -691,6 +698,7 @@ export function groupSelectionIntoComposite(instanceIds, label = null) {
     }
 
     kinetic.selectedInstanceId = composite.instanceId;
+    trackImpressionsEvent('composite.create');
     return { ok: true, composite: instances.find(n => n.instanceId === composite.instanceId) };
 }
 
@@ -950,9 +958,12 @@ export function addWire(fromId, fromPort, toId, toPort) {
     pushKineticUndo();
     invalidateBakesAlongPath();
     const wires = currentWires();
+    const alreadyConnected = wires.some(w => w.fromId === fromId && w.fromPort === fromPort && w.toId === toId && w.toPort === toPort);
+    const validEndpoints = [fromId, toId].every(id => currentInstances().some(n => n.instanceId === id));
     replaceContents(wires, wires.filter(w => !(w.toId === toId && w.toPort === toPort)));
     const wire = { id: makeId('wire'), fromId, fromPort, toId, toPort };
     wires.push(wire);
+    if (validEndpoints && !alreadyConnected) trackImpressionsEvent('wire.add');
     // Same fix as addNode -- return the live, proxied reference.
     return wires.find(w => w.id === wire.id);
 }
@@ -1096,6 +1107,7 @@ export async function connectDeviceOutput(deviceId, portName) {
     });
 
     await pushClearFrame(deviceId, index, device.logoOrMode ?? 'logo');
+    impressionsDeviceConnected('kinetic:' + deviceId, device.hardwareModel);
 }
 
 export async function disconnectDeviceOutput(deviceId) {
@@ -1110,6 +1122,7 @@ export async function disconnectDeviceOutput(deviceId) {
 
     await invoke('kinetic_live_disconnect', { key: deviceId });
     invalidateDeviceAddresses(deviceId);
+    impressionsDeviceDisconnected('kinetic:' + deviceId);
     updateDevice(deviceId, { outputPort: null, outputIndex: null });
 }
 
@@ -1140,6 +1153,7 @@ export async function initKineticLiveDisconnectListener() {
 
     await listen('kinetic:device-disconnected', (event) => {
         const deviceId = event.payload;
+        impressionsDeviceDisconnected('kinetic:' + deviceId);
         const device = kinetic.devices.find(d => d.id === deviceId);
         const label = device?.instanceNo ?? t('kinetic.device.aDevice');
         showToast(t('toasts.kinetic.deviceDisconnected', { name: label }), 'warning', 5000);

@@ -1,5 +1,6 @@
 <!-- src/components/velocity/GradientEditor.svelte -->
 <script>
+import { trackImpressionsEvent } from '../../lib/aerolux/impressions/index.js';
 import { onMount, onDestroy } from 'svelte';
 import { editor, gradResult, repeatSteps, sortStopsInPlace } from '../../stores/velocity.svelte.js';
 import { pushUndo, undoState } from '../../stores/velocityActions.svelte.js';
@@ -153,6 +154,7 @@ function reverse() {
     pushUndo();
     editor.stops = editor.stops.map(s => ({ ...s, pos: 1 - s.pos }));
     sortStopsInPlace();
+    trackImpressionsEvent('gradient.commit');
     showToast(t('toasts.velocity.gradientReversed'), 'info', 1500);
 }
 
@@ -166,6 +168,7 @@ function randomise() {
     }));
     sortStopsInPlace();
     editor.selStop = editor.stops[0].id;
+    trackImpressionsEvent('gradient.commit');
     showToast(t('toasts.velocity.randomised'), 'info', 1500);
 }
 
@@ -177,6 +180,7 @@ function invert() {
         const compRgb = hslToRgb63((h + 0.5) % 1.0, s, l);
         return { ...stop, ci: findNearest(compRgb, editor.palette, 'rgb') };
     });
+    trackImpressionsEvent('gradient.commit');
     showToast(t('toasts.velocity.coloursInverted'), 'info', 1500);
 }
 

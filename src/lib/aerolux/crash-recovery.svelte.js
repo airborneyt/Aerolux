@@ -2,6 +2,8 @@
 // session.json: { cleanExit: boolean }
 // autosave.json: single-slot snapshot of the dirty project, or null
 
+import { setImpressionsProject } from './impressions/index.js';
+import { projectIdOrNew } from './impressions/schema.js';
 import { t } from '../../stores/locale.svelte.js';
 import { LazyStore } from '@tauri-apps/plugin-store';
 import { editor } from '../../stores/velocity.svelte.js';
@@ -70,6 +72,7 @@ function buildAutosavePayload() {
     name:         projects.currentName,
     originalPath: projects.currentPath,
     createdAt:    projects.currentCreatedAt,
+    impressionsProjectId: projects.impressionsProjectId,
     savedAt:      Date.now(),
     velocity:     serializeVelocityState(editor),
     kinetic:      serializeKineticState(kinetic),
@@ -133,6 +136,8 @@ function applyRecoveredSnapshot(snapshot) {
   projects.activeEditor     = snapshot.type === 'kinetic' ? 'kinetic' : 'velocity';
   projects.currentName      = snapshot.name ?? t('projects.recoveredName');
   projects.currentCreatedAt = snapshot.createdAt ?? Date.now();
+  projects.impressionsProjectId = projectIdOrNew(snapshot.impressionsProjectId ?? snapshot.wrappedProjectId);
+  setImpressionsProject(projects.impressionsProjectId);
   projects.isDirty          = true;
 }
 

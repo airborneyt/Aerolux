@@ -30,3 +30,7 @@ tests
 internal
 src-tauri/src/ambience/docs
 m4l/README.md
+!/tests/
+/tests/*
+!/tests/impressions.test.mjs
+!/tests/impressions-monthly.test.mjs

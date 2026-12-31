@@ -1,8 +1,10 @@
 // src/stores/ambience.svelte.js
+
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { showToast } from '../lib/aerolux/toast.js';
 import { t } from './locale.svelte.js';
+import { trackImpressionsEvent } from '../lib/aerolux/impressions/index.js';
 
 export const ambience = $state({
     state: 'idle',           
@@ -173,6 +175,7 @@ export async function handoverDevice(device) {
 
 export async function addLayer(mode) {
     applyStatus(await invoke('ambience_add_layer', { mode }));
+    trackImpressionsEvent('ambience.mode', { mode });
 }
 
 export async function duplicateLayer(id) {
@@ -189,16 +192,19 @@ export async function moveLayer(id, to) {
 
 export async function setLayer(id, field, value, key = null) {
     applyStatus(await invoke('ambience_set_layer', { id, field, value, key }));
+    if (field === 'mode') trackImpressionsEvent('ambience.mode', { mode: value });
 }
 
 export async function start(devices) {
     const res = await invoke('ambience_start', { devices });
     applyStatus(res.status);
+    trackImpressionsEvent('ambience.start');
     return res;
 }
 
 export async function stop() {
     applyStatus(await invoke('ambience_stop'));
+    trackImpressionsEvent('ambience.stop');
 }
 
 export async function sceneText() {

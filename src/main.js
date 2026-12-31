@@ -1,3 +1,4 @@
+import { initImpressions } from './lib/aerolux/impressions/index.js';
 import { mount, tick } from 'svelte';
 import { invoke } from '@tauri-apps/api/core';
 import App from './App.svelte';
@@ -82,7 +83,11 @@ setDiscordContext('home');
 
 const app = mount(App, { target: document.getElementById('app') });
 initWindowTitle();
-void finishBoot();
+void finishBoot().then(async () => {
+    const { maybePresentImpressions } = await import('./lib/aerolux/impressions/presentation.svelte.js');
+    await maybePresentImpressions();
+}).catch(() => {});
+void initImpressions();
 
 void (async () => {
     try {

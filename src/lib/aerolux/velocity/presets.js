@@ -4,7 +4,7 @@
 import { toHSL } from './palette.js';
 import { parseImportedGradient } from './import-logic.js';
 import { t, locale } from '../../../stores/locale.svelte.js';
-
+import { trackImpressionsEvent } from '../impressions/index.js';
 
 const STORAGE_KEY         = 'aerolux_presets';
 const DELETED_STORAGE_KEY = 'aerolux_deleted_presets';
@@ -132,6 +132,7 @@ export async function savePreset(name, state, gradResult, palette) {
 
     presets.unshift(preset);
     const result = await writeStorage(STORAGE_KEY, presets);
+    if (result.ok) trackImpressionsEvent('preset.save');
 
     return {
         preset,
@@ -172,8 +173,9 @@ export async function softDeletePreset(id, origin = 'local') {
     if (deleted.length >= DELETED_MAX) deleted.pop();
     deleted.unshift(deletedEntry);
 
-    await writeStorage(STORAGE_KEY, presets.filter(p => p.id !== id));
-    await writeStorage(DELETED_STORAGE_KEY, deleted);
+    const removed = await writeStorage(STORAGE_KEY, presets.filter(p => p.id !== id));
+    const saved = await writeStorage(DELETED_STORAGE_KEY, deleted);
+    if (removed.ok && saved.ok) trackImpressionsEvent('preset.delete');
 }
 
 export async function loadDeletedPresets() {
@@ -189,8 +191,9 @@ export async function restorePreset(id) {
     const presets = await readStorage(STORAGE_KEY);
     presets.unshift(restored);
 
-    await writeStorage(STORAGE_KEY, presets);
-    await writeStorage(DELETED_STORAGE_KEY, deleted.filter(p => p.id !== id)); 
+    const saved = await writeStorage(STORAGE_KEY, presets);
+    const removed = await writeStorage(DELETED_STORAGE_KEY, deleted.filter(p => p.id !== id));
+    if (saved.ok && removed.ok) trackImpressionsEvent('preset.restore');
 }
 
 export async function permanentDeletePreset(id) {
@@ -410,6 +413,7 @@ export async function importPresetsJSON(jsonString, fallbackName = null, palette
         existing.push(preset);
         existing.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
         const result = await writeStorage(STORAGE_KEY, existing);
+        if (result.ok) trackImpressionsEvent('transfer.import', { format: 'gradient' });
         return {
             imported: 1,
             skipped: 0,
@@ -448,6 +452,7 @@ export async function importPresetsJSON(jsonString, fallbackName = null, palette
     existing.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
 
     const result = await writeStorage(STORAGE_KEY, existing);
+    if (result.ok && imported > 0) trackImpressionsEvent('transfer.import', { format: 'preset' });
     return {
         imported,
         skipped,
