@@ -6,7 +6,7 @@
 // ============================================================================
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 // layout constants
 pub const GAP: f32 = 2.5;
@@ -439,6 +439,10 @@ pub struct InstanceGpu {
     bind_group: wgpu::BindGroup,
     count: u32,
     pressed_scratch: HashMap<i32, f32>,
+    geometry_size: Option<f32>,
+    instance_bytes: Vec<u8>,
+    last_colors: Option<Vec<u8>>,
+    last_pressed: Vec<f32>,
 }
 
 fn align256(x: u32) -> u32 {
@@ -525,6 +529,10 @@ impl InstanceGpu {
             bind_group,
             count: grid_len as u32,
             pressed_scratch: HashMap::new(),
+            geometry_size: None,
+            instance_bytes: Vec::with_capacity(grid_len * STRIDE as usize),
+            last_colors: None,
+            last_pressed: Vec::new(),
         }
     }
 }
@@ -584,23 +592,27 @@ fn prepare_frame(renderer: &Renderer, inst: &mut InstanceGpu, grid: &[Cell], req
     pack_f32s(&mut uniform, &[req.size, req.size, brightness, 0.0]);
     renderer.queue.write_buffer(&inst.uniform_buf, 0, &uniform);
 
-    // colour table
-    let mut table = vec![0f32; 128 * 4];
-    for quad in req.colors.chunks_exact(4) {
-        let pad = quad[0] as usize;
-        if pad > 127 {
-            continue;
+    if inst.last_colors.as_deref() != Some(req.colors.as_slice()) {
+        let mut table = [0f32; 128 * 4];
+        for quad in req.colors.chunks_exact(4) {
+            let pad = quad[0] as usize;
+            if pad > 127 {
+                continue;
+            }
+            table[pad * 4] = quad[1] as f32 / 63.0;
+            table[pad * 4 + 1] = quad[2] as f32 / 63.0;
+            table[pad * 4 + 2] = quad[3] as f32 / 63.0;
+            table[pad * 4 + 3] = 1.0;
         }
-        table[pad * 4] = quad[1] as f32 / 63.0;
-        table[pad * 4 + 1] = quad[2] as f32 / 63.0;
-        table[pad * 4 + 2] = quad[3] as f32 / 63.0;
-        table[pad * 4 + 3] = 1.0;
+        let mut colour_bytes = [0u8; 128 * 16];
+        for (dst, value) in colour_bytes.chunks_exact_mut(4).zip(table) {
+            dst.copy_from_slice(&value.to_le_bytes());
+        }
+        renderer
+            .queue
+            .write_buffer(&inst.colour_buf, 0, &colour_bytes);
+        inst.last_colors = Some(req.colors.clone());
     }
-    let mut colour_bytes = Vec::with_capacity(table.len() * 4);
-    pack_f32s(&mut colour_bytes, &table);
-    renderer
-        .queue
-        .write_buffer(&inst.colour_buf, 0, &colour_bytes);
 
     // pressed intensities by pad
     // in the instance's reused scratch map (cleared each frame)
@@ -610,35 +622,47 @@ fn prepare_frame(renderer: &Renderer, inst: &mut InstanceGpu, grid: &[Cell], req
         inst.pressed_scratch.insert(pad, pair[1].clamp(0.0, 1.0));
     }
 
-    // instance data: rect + colIdx + pressed + centerBevel per cell
-    let mut instance_bytes = Vec::with_capacity(grid.len() * STRIDE as usize);
-    for cell in grid {
-        let r = cell_to_pixel(cell, req.size);
-        let pressed_i = if cell.sysex_pad >= 0 {
-            inst.pressed_scratch
-                .get(&cell.sysex_pad)
-                .copied()
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        pack_f32s(
-            &mut instance_bytes,
-            &[
-                r.px,
-                r.py,
-                r.pw,
-                r.ph,
-                cell.sysex_pad as f32,
-                pressed_i,
-                center_bevel_for(cell),
-            ],
-        );
+    let geometry_changed = inst.geometry_size != Some(req.size);
+    if geometry_changed {
+        inst.instance_bytes.clear();
+        for cell in grid {
+            let r = cell_to_pixel(cell, req.size);
+            pack_f32s(
+                &mut inst.instance_bytes,
+                &[
+                    r.px,
+                    r.py,
+                    r.pw,
+                    r.ph,
+                    cell.sysex_pad as f32,
+                    0.0,
+                    center_bevel_for(cell),
+                ],
+            );
+        }
+        inst.geometry_size = Some(req.size);
     }
-    debug_assert_eq!(instance_bytes.len(), grid.len() * STRIDE as usize);
-    renderer
-        .queue
-        .write_buffer(&inst.instance_buf, 0, &instance_bytes);
+    if geometry_changed || inst.last_pressed != req.pressed {
+        for (cell, bytes) in grid
+            .iter()
+            .zip(inst.instance_bytes.chunks_exact_mut(STRIDE as usize))
+        {
+            let pressed_i = if cell.sysex_pad >= 0 {
+                inst.pressed_scratch
+                    .get(&cell.sysex_pad)
+                    .copied()
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            bytes[20..24].copy_from_slice(&pressed_i.to_le_bytes());
+        }
+        debug_assert_eq!(inst.instance_bytes.len(), grid.len() * STRIDE as usize);
+        renderer
+            .queue
+            .write_buffer(&inst.instance_buf, 0, &inst.instance_bytes);
+        inst.last_pressed.clone_from(&req.pressed);
+    }
 
     // recreate render targets + readback if the physical size changed
     if inst.width != req.width || inst.height != req.height {
@@ -667,7 +691,7 @@ fn encode_frame(renderer: &Renderer, inst: &InstanceGpu, encoder: &mut wgpu::Com
                 resolve_target: Some(&target_view),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
+                    store: wgpu::StoreOp::Discard,
                 },
                 depth_slice: None,
             })],
@@ -746,11 +770,9 @@ async fn render_frames_packed(
             transients.push(None);
         }
     }
-    renderer.queue.submit(Some(encoder.finish()));
+    let submission = renderer.queue.submit(Some(encoder.finish()));
 
-    let mut receivers: Vec<
-        Option<tokio::sync::oneshot::Receiver<Result<(), wgpu::BufferAsyncError>>>,
-    > = Vec::with_capacity(sources.len());
+    let mut receivers = Vec::with_capacity(sources.len());
     for (buffer, _, _) in &sources {
         let (tx, rx) = tokio::sync::oneshot::channel();
         buffer
@@ -758,36 +780,27 @@ async fn render_frames_packed(
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = tx.send(result);
             });
-        receivers.push(Some(rx));
+        receivers.push(rx);
     }
 
-    let mut results: Vec<Option<Result<(), wgpu::BufferAsyncError>>> =
-        (0..receivers.len()).map(|_| None).collect();
-    let mut remaining = receivers.len();
-    let started = Instant::now();
-    while remaining > 0 {
-        if started.elapsed() > READBACK_TIMEOUT {
-            return Err("vlp: readback timed out".into());
-        }
-        let _ = renderer.device.poll(wgpu::PollType::Poll);
-        for (i, slot) in receivers.iter_mut().enumerate() {
-            if let Some(rx) = slot {
-                match rx.try_recv() {
-                    Ok(result) => {
-                        results[i] = Some(result);
-                        *slot = None;
-                        remaining -= 1;
-                    }
-                    Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
-                    Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                        return Err("vlp: readback channel closed".into());
-                    }
-                }
-            }
-        }
-        if remaining > 0 {
-            tokio::task::yield_now().await;
-        }
+    // native wgpu needs a device poll to deliver map callbacks
+    let device = renderer.device.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        device.poll(wgpu::PollType::Wait {
+            submission_index: submission,
+            timeout: Some(READBACK_TIMEOUT),
+        })
+    })
+    .await
+    .map_err(|_| "vlp: GPU wait task failed".to_string())?
+    .map_err(|e| format!("vlp: GPU wait failed: {e}"))?;
+
+    let mut results = Vec::with_capacity(receivers.len());
+    for receiver in receivers {
+        let result = receiver
+            .await
+            .map_err(|_| "vlp: readback channel closed".to_string())?;
+        results.push(Some(result));
     }
 
     // unpack rows in frame order
