@@ -82,7 +82,7 @@ pub fn load(app_data_dir: PathBuf) -> Mutex<AmbienceRuntime> {
     let settings = settings_parsed
         .as_ref()
         .map(|v| AmbienceSettings {
-            unlocked: v["unlocked"].as_bool().unwrap_or(false),
+            unlocked: v["unlocked"].as_bool().unwrap_or(true),
             last_mode: v["last_mode"].as_str().map(str::to_string),
             mapping_enabled: v["mapping_enabled"].as_bool().unwrap_or(false),
             generative_enabled: v["generative_enabled"].as_bool().unwrap_or(false),
