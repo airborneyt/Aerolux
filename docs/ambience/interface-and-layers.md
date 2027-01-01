@@ -37,7 +37,7 @@ Each connected output runs on its own dedicated worker thread, transmitting only
 
 * **Spatial layout:** Enable the optional spatial layout controls in the Stage pane to position and rotate multiple devices across a shared scene canvas. When spatial layout is turned off — or when only one device is attached — Ambience sends the same **10 × 10** frame to every connected device.
 
->> **Note:** The Stage referred to here talks about Stage within Ambience, not Stage within Kinetic. See [Stage](stage/index.md).
+>> **Note:** The Stage referred to here talks about Stage within Ambience, not Stage within Kinetic. See [Stage](../stage/index.md).
 
 ## Audio listening
 

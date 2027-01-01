@@ -12,7 +12,7 @@ Aerolux keeps its node graph and canvas separate from specific hardware protocol
 | Feature or target | Support status |
 | --- | --- |
 | **Launchpad Pro Mk1 hardware output** | Fully tested and verified target. |
-| **Other Launchpad models with a listed profile** | Lighting protocols are implemented, though physical units have not been verified in this build. See [Hardware protocols](../midi/launchpad-hardware.md). |
+| **Other Launchpad models with a listed profile** | Lighting protocols are implemented, though physical units have not been verified in this build. See [Hardware protocols](../midi/devices.md). |
 | **Other MIDI grid controllers** | Not officially supported — Aerolux does not provide device profiles or generic RGB pad translation for third-party controllers. |
 | **Kinetic MIDI files** | Exported using the Launchpad Pro Drum Rack layout and palette indices; receiving software must follow those conventions to render colours accurately. |
 | **Hardware input in Kinetic** | Pad presses are used inside the **Note** node editor for step entry and live recording, rather than controlling the main graph canvas. |

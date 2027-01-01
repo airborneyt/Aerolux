@@ -1,6 +1,10 @@
 // src/lib/aerolux/project-kinetic.js
 // MAIN ENGINE FILE (KINETIC)
 
+function cloneGroups(groups) {
+    return (groups ?? []).map(g => ({ ...g, nodeIds: [...(g.nodeIds ?? [])] }));
+}
+
 function stripBakesForSave(instances) {
     return instances.map(n => ({
         ...n,

@@ -42,6 +42,6 @@ Progress tracks arc length rather than control-point index, so longer segments t
 ## Notes
 
 * **Non-looping dark tails:** Confirm whether **Loop** is enabled if a **Note** pattern drops out after its initial span.
-* **Graph rules:** Bypass, active-range, and connection semantics follow [Graphs and connections](../../graphs-and-connections.md).
+* **Graph rules:** Bypass, active-range, and connection semantics follow [Graphs and connections](../graphs-and-connections.md).
 
 Return to [Kinetic guides](index.md).

@@ -57,7 +57,8 @@ export function buildAdviseGoal({ question, selectedRef = null }) {
 
 export function retrieveForQuestion(question, history = []) {
     const direct = searchKnowledge(question, { limit: 4 });
-    if (direct.confident || direct.unsupportedNode || !history?.length) return direct;
+    const contextual = /\b(it|its|this node|that node|that one)\b/i.test(question);
+    if ((direct.confident && !contextual) || direct.unsupportedNode || !history?.length) return direct;
     const lastUser = [...history].reverse().find(item => item.role === 'user' && item.text?.trim());
     if (!lastUser) return direct;
     const combined = searchKnowledge(`${lastUser.text}\n${question}`, { limit: 4 });

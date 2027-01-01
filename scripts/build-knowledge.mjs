@@ -81,8 +81,7 @@ export function stripMarkdown(md) {
 }
 
 function metadataValue(markdown, label) {
-    const line = markdown.split('\n').find(row => /^\s*(?:Category|Node ID|Kind):/i.test(row)) ?? '';
-    for (const part of line.split('|')) {
+    for (const part of markdown.split('\n').flatMap(row => row.split('|'))) {
         const match = part.match(new RegExp(`^\\s*${label}\\s*:\\s*\`?([^\`]+?)\`?\\s*$`, 'i'));
         if (match) return match[1].trim();
     }

@@ -22,5 +22,5 @@ Tool-assisted Kinetic runs require a tool-capable model with a context window of
 
 * [Advise](advise.md): Read-only questions and graph critique.
 * [Fix](fix.md): Deterministic fault repairs followed, when needed, by model-proposed corrections.
-* [Ideate](ideate.md): Candidate variation generation (not selectable in the current interface).
-* [Autonomous](autonomous.md): Full graph authoring and branching (not selectable in the current interface).
+* **Ideate**: Candidate variation generation (not selectable in the current interface).
+* **Autonomous**: Full graph authoring and branching (not selectable in the current interface).

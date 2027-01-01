@@ -47,7 +47,7 @@ $effect(() => {
 onMount(() => {
     setDiscordContext('velocity');
     setActiveEditor('velocity');
-    initKeyboardShortcuts({
+    return initKeyboardShortcuts({
         undo,
         redo,
         focusSwatch:         (idx) => palettePanel?.focusSwatch(idx),
@@ -56,6 +56,7 @@ onMount(() => {
         getSwatchEls:        ()    => palettePanel?.getSwatchEls() ?? [],
         setPickingTint:      (v)   => { editor.pickingTint = v; },
         showToast,
+        getOutputText: () => gradResult().map(g => `${g.step}, ${g.velocity};`).join('\n'),
     });
 });
 

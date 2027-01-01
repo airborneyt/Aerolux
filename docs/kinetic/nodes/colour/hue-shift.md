@@ -1,6 +1,14 @@
 # Hue Shift node
 
+Node ID: `hueShift`
+Category: Colour
+Kind: Stateless
+
+## Overview
+
 `hueShift` rotates the input colour's hue in **HSL** space, shifting tones while preserving the incoming shape and — apart from conversion rounding — its saturation and lightness.
+
+## Controls
 
 | Control | Default | Range | Notes |
 | --- | ---: | ---: | --- |

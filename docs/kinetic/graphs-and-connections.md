@@ -23,7 +23,7 @@ Outside text fields, press `0` with a node selected to toggle bypass.
 
 An **Active** range restricts a node to a start and end tick (unset ranges remain active across the full project). Outside that window, stateless nodes return no field, while stateful nodes halt advancement but can still be sampled at their current state — useful for switching sections without rewiring.
 
-## Automating parameters
+## Automation
 
 Animatable parameters accept keyframes at project ticks with **Hold**, **Linear**, **Ease In**, **Ease Out**, or **Ease In/Out** interpolation, holding the nearest boundary value before the first key and after the last. Once a lane exists, the inspector displays the evaluated value at the playhead rather than letting a static control overwrite the lane.
 

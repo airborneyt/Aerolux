@@ -11,7 +11,7 @@ This panel manages its MIDI connection independently of Kinetic Stage — connec
 
 Once connected, Aerolux immediately pushes the active gradient to your hardware and updates the pads automatically as you edit. Use **Send** to re-transmit the gradient manually, or **Clear** to turn off all preview pads.
 
-In static preview mode, Velocity displays up to **32 steps** laid out across four rows of eight pads. Because this panel communicates using the Launchpad Pro lighting protocol, non-Launchpad hardware may not respond properly — see [Launchpad hardware support](../midi/launchpad-hardware.md).
+In static preview mode, Velocity displays up to **32 steps** laid out across four rows of eight pads. Because this panel communicates using the Launchpad Pro lighting protocol, non-Launchpad hardware may not respond properly — see [Launchpad hardware support](../midi/devices.md).
 
 ## Animating the gradient
 

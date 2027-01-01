@@ -2,14 +2,9 @@
 // MAIN ENGINE FILE
 // once a device has a position this is never consulted again for it; StageModal is the only caller
 // local grid span (incl. side buttons/corners), canvas units
-export const DEVICE_FOOTPRINT = { width: 10, height: 10 };
+import { DEVICE_FOOTPRINT, rotatedFootprint, deviceBounds } from './deviceGeometry.js';
+export { DEVICE_FOOTPRINT, rotatedFootprint } from './deviceGeometry.js';
 export const DEVICE_GAP = 0;
-
-export function rotatedFootprint(rotation, footprint) {
-    const rad = (Number(rotation) || 0) * Math.PI / 180;
-    const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
-    return { width: footprint.width * c + footprint.height * s, height: footprint.width * s + footprint.height * c };
-}
 
 /* wrap to a new row past maxRowWidth; rotated AABB bounds keep packing gapless */
 export function computeAutoPosition(existingDevices, opts = {}) {
@@ -22,12 +17,7 @@ export function computeAutoPosition(existingDevices, opts = {}) {
 
     if (!existingDevices.length) return { x: 0, y: 0 };
 
-    const bounds = existingDevices.map(d => {
-        const fp = rotatedFootprint(d.rotation, footprint);
-        const offsetX = (footprint.width - fp.width) / 2;
-        const offsetY = (footprint.height - fp.height) / 2;
-        return { left: d.position.x + offsetX, top: d.position.y + offsetY, width: fp.width, height: fp.height };
-    });
+    const bounds = existingDevices.map(d => deviceBounds(d, footprint));
     const minX = Math.min(...bounds.map(b => b.left));
     const minY = Math.min(...bounds.map(b => b.top));
     const maxX = Math.max(...bounds.map(b => b.left + b.width));

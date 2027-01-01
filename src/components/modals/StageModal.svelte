@@ -10,7 +10,8 @@ import {
 import { showToast } from '../../lib/aerolux/toast.js';
 import { invoke } from '@tauri-apps/api/core';
 import { kineticPreview } from '../../stores/kineticPreview.svelte.js';
-import { computeAutoPosition, DEVICE_FOOTPRINT } from '../../lib/aerolux/kinetic/devicePlacement.js';
+import { computeAutoPosition } from '../../lib/aerolux/kinetic/devicePlacement.js';
+import { DEVICE_FOOTPRINT, rotatedFootprint, deviceBounds, resolveDeviceSnap } from '../../lib/aerolux/kinetic/deviceGeometry.js';
 import { getDeviceGrid } from '../../lib/aerolux/kinetic/sampleDevice.js';
 import { LIVE_PUSH_RATE_PRESETS, getLivePushRateHz, setLivePushRateHz, invalidateDeviceAddresses } from '../../lib/aerolux/kinetic/livePush.js';
 import { hapticSnap } from '../../lib/aerolux/haptics.js'
@@ -27,13 +28,7 @@ let { open = $bindable(false) } = $props();
 
 const SCALE = 16;
 const MINI_GRID_SIZE = 10;
-const GRID_SIZE = 1;
-
-function footprintFor(device) {
-    const rad = (Number(device.rotation) || 0) * Math.PI / 180;
-    const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
-    return { width: DEVICE_FOOTPRINT.width * c + DEVICE_FOOTPRINT.height * s, height: DEVICE_FOOTPRINT.width * s + DEVICE_FOOTPRINT.height * c };
-}
+const SNAP_DISTANCE_PX = 8;
 
 const gridIndex = (() => {
     const byCoord = new Map();
@@ -44,44 +39,70 @@ const gridIndex = (() => {
 let dragging = null;
 let lastSnapPoint = null;
 
-function snapToGrid(value) {
-    return Math.round(value / GRID_SIZE) * GRID_SIZE
-}
-
 function onDevicePointerDown(e, device) {
     e.stopPropagation();
-    if (e.button !== 0) return;
-    pushKineticUndo();
+    if (e.button !== 0 || dragging) return;
+    e.preventDefault();
     dragging = {
-        deviceId: device.id,
+        deviceId: device.id, pointerId: e.pointerId,
         startX: e.clientX, startY: e.clientY,
         origX: device.position.x, origY: device.position.y,
+        rotation: device.rotation, moved: false, lastPosition: { ...device.position }, latch: null,
     };
+    lastSnapPoint = null;
     window.addEventListener('pointermove', onDragMove);
     window.addEventListener('pointerup', onDragUp);
+    window.addEventListener('pointercancel', onDragCancel);
 }
 function onDragMove(e) {
-    if (!dragging) return;
-    const rawDx = (e.clientX - dragging.startX) / SCALE;
-    const rawDy = (e.clientY - dragging.startY) / SCALE;
-    const dx = e.shiftKey ? rawDx : snapToGrid(rawDx);
-    const dy = e.shiftKey ? rawDy : snapToGrid(rawDy);
-    updateDevice(dragging.deviceId, {
-        position: { x: dragging.origX + dx, y: dragging.origY + dy },
-    });
+    if (!dragging || e.pointerId !== dragging.pointerId) return;
+    const raw = {
+        x: dragging.origX + (e.clientX - dragging.startX) / SCALE,
+        y: dragging.origY + (e.clientY - dragging.startY) / SCALE,
+    };
+    if (!dragging.moved && raw.x === dragging.origX && raw.y === dragging.origY) return;
+    const snap = e.shiftKey ? { position: raw, latch: null } : resolveDeviceSnap(raw, dragging.rotation,
+        kinetic.devices.filter(d => d.id !== dragging.deviceId), {
+            threshold: SNAP_DISTANCE_PX / SCALE, latch: dragging.latch,
+        });
+    dragging.latch = snap.latch;
+    const position = snap.position;
+    if (position.x !== dragging.lastPosition.x || position.y !== dragging.lastPosition.y) {
+        if (!dragging.moved) pushKineticUndo();
+        dragging.moved = true;
+        dragging.lastPosition = position;
+        updateDevice(dragging.deviceId, { position });
+    }
     if (!e.shiftKey) {
-        const snapPoint = `${dragging.origX + dx},${dragging.origY + dy}`;
-        if (snapPoint !== lastSnapPoint) {
-            hapticSnap();
-            lastSnapPoint = snapPoint;
-        }
+        const snapPoint = `${position.x},${position.y}`;
+        if (snapPoint !== lastSnapPoint) hapticSnap();
+        lastSnapPoint = snapPoint;
+    } else {
+        lastSnapPoint = null;
     }
 }
-function onDragUp() {
+function finishDrag() {
     dragging = null;
+    lastSnapPoint = null;
     window.removeEventListener('pointermove', onDragMove);
     window.removeEventListener('pointerup', onDragUp);
+    window.removeEventListener('pointercancel', onDragCancel);
 }
+function onDragUp(e) {
+    if (!dragging || e.pointerId !== dragging.pointerId) return;
+    onDragMove(e);
+    finishDrag();
+}
+function onDragCancel(e) {
+    if (!dragging || e.pointerId !== dragging.pointerId) return;
+    if (dragging.moved) updateDevice(dragging.deviceId, { position: { x: dragging.origX, y: dragging.origY } });
+    finishDrag();
+}
+
+$effect(() => {
+    if (!open && dragging) finishDrag();
+    return () => { if (dragging) finishDrag(); };
+});
 
 function setRotation(device, value) {
     const rotation = ((Number(value) || 0) % 360 + 360) % 360;
@@ -207,12 +228,13 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
         <div class="stg-canvas-wrap">
             <div class="stg-canvas">
                 {#each kinetic.devices as device (device.id)}
-                    {@const fp = footprintFor(device)}
+                    {@const fp = rotatedFootprint(device.rotation, DEVICE_FOOTPRINT)}
+                    {@const box = deviceBounds(device)}
                     {@const frame = frameFor(device.id)}
                     <div
                         class="stg-device {device.isPrimary ? 'primary' : ''} {device.enabled ? '' : 'disabled'}"
-                        style="left:{(device.position.x + (10 - fp.width) / 2) * SCALE}px;
-                               top:{(device.position.y + (10 - fp.height) / 2) * SCALE}px;
+                        style="left:{box.left * SCALE}px;
+                               top:{box.top * SCALE}px;
                                width:{fp.width * SCALE}px; height:{fp.height * SCALE}px; z-index:{device.layer ?? layerPosition(device)};"
                         onpointerdown={e => onDevicePointerDown(e, device)}
                     >
@@ -425,7 +447,8 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
     flex-direction: column;
     overflow: visible;
     background: transparent;
-    user-select: none; 
+    user-select: none;
+    pointer-events: none;
     -webkit-user-select: none;
 }
 .stg-device:active { cursor: grabbing; }
@@ -441,7 +464,7 @@ function layerPosition(device) { return deviceLayerPosition(device.id); }
     border-radius: var(--radius-sm);
     background: rgba(18,22,40,0.9);
     transform-origin: center;
-    transition: transform var(--duration-base, 200ms) var(--ease-smooth, ease);
+    pointer-events: auto;
 }
 .stg-mini-grid {
     display: grid;

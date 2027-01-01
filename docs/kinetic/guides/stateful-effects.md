@@ -38,6 +38,6 @@ Particle modifiers spawn particles from lit input cells. Each particle tracks it
 ## Notes
 
 * **Temporal nodes:** Temporal nodes do not retime stateful inputs — adjust the simulation's speed controls, restrict execution with **Active range**, or bake a [Composite](../nodes/utility/composite.md) (remembering bake caches are not saved in `.alx` files; see [Execution](../execution.md)).
-* **Graph rules:** Bypass, active-range, and connection semantics follow [Graphs and connections](../../graphs-and-connections.md).
+* **Graph rules:** Bypass, active-range, and connection semantics follow [Graphs and connections](../graphs-and-connections.md).
 
 Return to [Kinetic guides](index.md).

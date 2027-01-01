@@ -307,6 +307,11 @@ export function searchDocs(query, index) {
         const title = normalizeSearch(entry.title);
         const path = normalizeSearch(entry.path);
         let score = 1;
+        if (entry.path.endsWith('/index.md')) score -= 30;
+        if (entry.path.startsWith('kinetic/nodes/') && !entry.path.endsWith('/index.md')) {
+            const pathTerms = normalizeSearch(entry.path).split(/[^a-z0-9]+/);
+            if (terms.every(term => pathTerms.includes(term))) score += 120;
+        }
         if (title === normalized) score += 140;
         else if (title.startsWith(normalized)) score += 90;
         else if (title.includes(normalized)) score += 55;
@@ -327,6 +332,7 @@ export function searchDocs(query, index) {
 export function normalizeSearch(value) {
     return String(value ?? '')
         .toLowerCase()
+        .replace(/colour/g, 'color')
         .normalize('NFKD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/\s+/g, ' ');

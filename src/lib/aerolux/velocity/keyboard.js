@@ -10,8 +10,9 @@ export function initKeyboardShortcuts({
   getSwatchEls,
   setPickingTint,
   showToast,
+  getOutputText,
 }) {
-  document.addEventListener('keydown', e => {
+  const handleKeyDown = e => {
     const tag = document.activeElement.tagName;
 
     const typingInText = tag === 'TEXTAREA' ||
@@ -54,13 +55,20 @@ export function initKeyboardShortcuts({
       if (e.key === 'z') { e.preventDefault(); undo(); }
       if (e.key === 'y' || e.key === 'Y') { e.preventDefault(); redo(); }
       if (e.key === 'c') {
+        if (window.getSelection()?.toString()) return;
+        const output = getOutputText();
+        if (!output) return;
         e.preventDefault();
-        navigator.clipboard.writeText(document.getElementById('out-text').value);
-        showToast(t('toasts.copiedToClipboard'), 'success', 1500);
+        navigator.clipboard.writeText(output).then(
+          () => showToast(t('toasts.copiedToClipboard'), 'success', 1500),
+          () => {}
+        );
       }
     }
 
     if (e.key === 'r' || e.key === 'R') document.getElementById('randomise-btn')?.click();
     if (e.key === 'Delete')             document.getElementById('stop-del-btn')?.click();
-  });
+  };
+  document.addEventListener('keydown', handleKeyDown);
+  return () => document.removeEventListener('keydown', handleKeyDown);
 }

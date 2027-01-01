@@ -33,6 +33,6 @@ When only one input is lit at a sample point, **Blend** passes that lit field st
 ## Notes
 
 * **Hard vs. soft edges:** Prefer [Mask](../nodes/utility/mask.md) for luminance-weighted apertures and [Logic](../nodes/utility/logic.md) (`AND`) for crisp `0`/`63` cutouts.
-* **Graph rules:** Bypass, active-range, and connection semantics follow [Graphs and connections](../../graphs-and-connections.md).
+* **Graph rules:** Bypass, active-range, and connection semantics follow [Graphs and connections](../graphs-and-connections.md).
 
 Return to [Kinetic guides](index.md).
