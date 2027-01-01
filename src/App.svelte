@@ -27,11 +27,11 @@ function whenIdle(fn, timeout = 1200) {
     }
 }
 
-import { ambience, initAmbience } from './stores/ambience.svelte.js';
+import { initAmbience } from './stores/ambience.svelte.js';
 import { settings } from './stores/settings.svelte.js';
 import { t } from './stores/locale.svelte.js';
-import { fly, scale } from 'svelte/transition';
-import { backOut, cubicOut } from 'svelte/easing';
+import { fly } from 'svelte/transition';
+import { cubicOut } from 'svelte/easing';
 
 import { createAppMenu } from './lib/aerolux/menu.svelte.js';
 
@@ -86,6 +86,7 @@ const navItems = $derived([
     { page: 'home',     icon: '⌂', label: t('nav.home')     },
     { page: 'velocity', icon: '◈', label: t('nav.velocity')  },
     { page: 'kinetic',  icon: '⟁', label: t('nav.kinetic')   },
+    { page: 'ambience', icon: '≋', label: t('nav.ambience')  },
 ]);
 
 onMount(() => {
@@ -142,13 +143,6 @@ onMount(() => {
         {/each}
 
         <div class="al-sidebar-spacer"></div>
-
-        <button
-            class="al-sidebar-icon {router.page === 'ambience' ? 'active' : ''}"
-            in:scale={{ start: 0.5, duration: 300, easing: backOut }}
-            onclick={() => navigate('ambience')}
-            title={t('nav.ambience')}
-        >≋</button>
 
         <button
             class="al-sidebar-icon {router.page === 'docs' ? 'active' : ''}"

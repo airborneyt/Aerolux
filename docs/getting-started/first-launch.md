@@ -6,7 +6,7 @@ Your recent projects list holds up to **200** entries by default (adjustable via
 
 ## Navigating with the sidebar
 
-The left sidebar switches between **Home**, **Velocity**, **Kinetic**, **Ambience** (once unlocked), **Docs**, and **Settings**. Switching between these views preserves your current work without discarding unsaved changes. If you have unsaved edits when opening another project, creating a new project, or quitting Aerolux, the application prompts you to save first.
+The left sidebar switches between **Home**, **Velocity**, **Kinetic**, **Ambience**, **Docs**, and **Settings**. Switching between these views preserves your current work without discarding unsaved changes. If you have unsaved edits when opening another project, creating a new project, or quitting Aerolux, the application prompts you to save first.
 
 You can also jump directly between views using global keyboard shortcuts:
 

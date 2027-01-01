@@ -271,7 +271,6 @@ pub fn run() {
             audio::capture::audio_set_input_gain,
             audio::capture::audio_feature_schema,
             ambience::commands::ambience_status,
-            ambience::commands::ambience_unlock,
             ambience::commands::ambience_list_outputs,
             ambience::commands::ambience_attach_device,
             ambience::commands::ambience_detach_device,

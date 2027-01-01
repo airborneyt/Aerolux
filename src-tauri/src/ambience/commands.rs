@@ -68,7 +68,7 @@ pub struct AmbienceRuntime {
     pub training_flag: Arc<AtomicBool>,
 }
 
-/// loads persisted unlock state and the last scene from `app_data_dir`
+/// loads persisted settings and the last scene from `app_data_dir`
 pub fn load(app_data_dir: PathBuf) -> Mutex<AmbienceRuntime> {
     let settings_path = app_data_dir.join(SETTINGS_FILE);
     let scene_path = app_data_dir.join(SCENE_FILE);
@@ -82,7 +82,6 @@ pub fn load(app_data_dir: PathBuf) -> Mutex<AmbienceRuntime> {
     let settings = settings_parsed
         .as_ref()
         .map(|v| AmbienceSettings {
-            unlocked: v["unlocked"].as_bool().unwrap_or(true),
             last_mode: v["last_mode"].as_str().map(str::to_string),
             mapping_enabled: v["mapping_enabled"].as_bool().unwrap_or(false),
             generative_enabled: v["generative_enabled"].as_bool().unwrap_or(false),
@@ -119,7 +118,7 @@ pub fn load(app_data_dir: PathBuf) -> Mutex<AmbienceRuntime> {
     if let Ok(text) = std::fs::read_to_string(&scene_path) {
         scene_loaded = engine.load_scene_json(&text).is_ok();
     }
-    if !scene_loaded && settings.unlocked {
+    if !scene_loaded {
         let _ = engine.add_layer("flowing");
     }
     engine.set_spatial_enabled(settings.spatial_enabled);
@@ -157,7 +156,6 @@ impl AmbienceRuntime {
             let _ = std::fs::create_dir_all(dir);
         }
         let v = json!({
-            "unlocked": self.settings.unlocked,
             "last_mode": self.settings.last_mode,
             "mapping_enabled": self.settings.mapping_enabled,
             "generative_enabled": self.settings.generative_enabled,
@@ -191,9 +189,6 @@ impl AmbienceRuntime {
 
     /// writes the current layer stack so the page reopens where it was left
     fn persist_scene(&self) {
-        if !self.settings.unlocked {
-            return;
-        }
         if let Some(dir) = self.scene_path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -334,7 +329,6 @@ fn status_json(rt: &AmbienceRuntime) -> Value {
         "devices": stage_devices,
     });
     json!({
-        "unlocked": rt.settings.unlocked,
         "state": state,
         "devices": devices,
         "layers": layers,
@@ -580,26 +574,7 @@ pub fn ambience_status(state: State<'_, Mutex<AmbienceRuntime>>) -> Value {
 }
 
 #[tauri::command]
-pub fn ambience_unlock(state: State<'_, Mutex<AmbienceRuntime>>, code: String) -> bool {
-    let mut rt = lock(&state);
-    let unlocked = rt.settings.try_unlock(&code);
-    if unlocked {
-        if rt.engine.layers().is_empty() {
-            let _ = rt.engine.add_layer("flowing");
-        }
-        rt.persist();
-        rt.persist_scene();
-    }
-    unlocked
-}
-
-#[tauri::command]
-pub fn ambience_list_outputs(
-    state: State<'_, Mutex<AmbienceRuntime>>,
-) -> Result<Vec<String>, String> {
-    if !lock(&state).settings.unlocked {
-        return Err("locked".into());
-    }
+pub fn ambience_list_outputs() -> Result<Vec<String>, String> {
     Ok(midir_sink::list_outputs())
 }
 
@@ -674,9 +649,6 @@ pub fn ambience_attach_device(
     firmware: Option<String>,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     let stored = rt
         .engine
         .stage_layout()
@@ -737,9 +709,6 @@ pub fn ambience_stage_update_placement(
     rotation: i64,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     if !rt.hub.attached_devices().contains(&device) {
         return Err(format!("unknown device {device}"));
     }
@@ -757,9 +726,6 @@ pub fn ambience_stage_reorder(
     action: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     if !rt.hub.attached_devices().contains(&device) {
         return Err(format!("unknown device {device}"));
     }
@@ -777,9 +743,6 @@ pub fn ambience_stage_reset_layout(
     state: State<'_, Mutex<AmbienceRuntime>>,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     let ids = rt.hub.attached_devices();
     for id in &ids {
         rt.engine.ensure_stage_device(id);
@@ -799,9 +762,6 @@ pub fn ambience_stage_set_io(
     firmware: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     if !rt.hub.attached_devices().contains(&device) {
         return Err(format!("unknown device {device}"));
     }
@@ -860,9 +820,6 @@ pub fn ambience_rebind_device(
     port_name: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     let new_port = port_name.trim().to_string();
     if new_port.is_empty() {
         return Err("no output port selected".into());
@@ -917,9 +874,6 @@ pub fn ambience_handover_device(
     device: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     if rt.engine.is_running() {
         return Err("stop Ambience before taking over a device".into());
     }
@@ -939,9 +893,6 @@ pub fn ambience_add_layer(
     mode: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     if mode == "generated" && !rt.settings.generative_enabled {
         return Err("enable Generative mode before adding a Generated layer".into());
     }
@@ -1226,9 +1177,6 @@ pub fn ambience_mapping_load_preset(
     name: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     let profile = mapping::builtin_profile(&name)
         .ok_or_else(|| format!("unknown mapping preset '{name}'"))?;
     rt.mapping_profile = profile;
@@ -1252,9 +1200,6 @@ pub fn ambience_mapping_save(
     text: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     let profile = MappingProfile::from_json(&text)?;
     let changed = profile != rt.mapping_profile;
     let old_profile = rt.mapping_profile.clone();
@@ -1303,9 +1248,6 @@ pub fn ambience_generative_set_enabled(
     enabled: bool,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.settings.generative_enabled = enabled;
     rt.persist();
     Ok(generative_status_json(&rt))
@@ -1323,9 +1265,6 @@ pub fn ambience_generative_generate(
 ) -> Result<Value, String> {
     let (slot, flag) = {
         let rt = lock(&state);
-        if !rt.settings.unlocked {
-            return Err("locked".into());
-        }
         if !rt.settings.generative_enabled {
             return Err("enable Generative mode first".into());
         }
@@ -1371,13 +1310,9 @@ pub fn ambience_generated_reject(state: State<'_, Mutex<AmbienceRuntime>>) -> Va
 #[tauri::command]
 pub fn ambience_generated_preview(
     app: AppHandle,
-    state: State<'_, Mutex<AmbienceRuntime>>,
     text: String,
     elapsed: f64,
 ) -> Result<Value, String> {
-    if !lock(&state).settings.unlocked {
-        return Err("locked".into());
-    }
     let program = GrammarProgram::from_json(&text)?;
     let audio = app
         .try_state::<crate::audio::AudioService>()
@@ -1409,9 +1344,6 @@ pub fn ambience_generated_add_layer(
     text: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     if !rt.settings.generative_enabled {
         return Err("enable Generative mode first".into());
     }
@@ -1475,9 +1407,6 @@ pub fn ambience_learning_set_enabled(
     enabled: bool,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.settings.learning_enabled = enabled;
     rt.persist();
     Ok(personalisation_status_json(&rt))
@@ -1489,9 +1418,6 @@ pub fn ambience_example_add(
     text: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     let example: TrainingExample =
         serde_json::from_str(&text).map_err(|e| format!("not a training example: {e}"))?;
     rt.dataset.add(example)?;
@@ -1505,9 +1431,6 @@ pub fn ambience_example_remove(
     id: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     if !rt.dataset.remove(&id) {
         return Err(format!("no example '{id}'"));
     }
@@ -1518,9 +1441,6 @@ pub fn ambience_example_remove(
 #[tauri::command]
 pub fn ambience_examples_clear(state: State<'_, Mutex<AmbienceRuntime>>) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.dataset.clear();
     rt.persist_dataset();
     Ok(personalisation_status_json(&rt))
@@ -1536,9 +1456,6 @@ pub fn ambience_personalisation_train(
 ) -> Result<Value, String> {
     let (dataset, next_version, parent_version, flag) = {
         let rt = lock(&state);
-        if !rt.settings.unlocked {
-            return Err("locked".into());
-        }
         if rt.training_flag.load(Ordering::Relaxed) {
             return Ok(personalisation_status_json(&rt));
         }
@@ -1635,9 +1552,6 @@ pub fn ambience_personalisation_revert(
     domain: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.bundle.revert(&domain)?;
     if domain == "visual" {
         rt.selector_current = None;
@@ -1657,9 +1571,6 @@ pub fn ambience_personalisation_clear_profile(
     domain: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.bundle.clear_domain(&domain)?;
     if domain == "visual" {
         rt.selector_current = None;
@@ -1686,9 +1597,6 @@ pub fn ambience_personalisation_import(
     text: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     let bundle = PersonalisationBundle::from_json(&text)?;
     rt.bundle = bundle;
     rt.selector_current = None;
@@ -1715,13 +1623,7 @@ fn peek_kind(text: &str) -> Result<String, String> {
 /// parses + compatibility-checks a portable profile without
 /// installing it (UI preview step before import)
 #[tauri::command]
-pub fn ambience_profile_preview(
-    state: State<'_, Mutex<AmbienceRuntime>>,
-    text: String,
-) -> Result<Value, String> {
-    if !lock(&state).settings.unlocked {
-        return Err("locked".into());
-    }
+pub fn ambience_profile_preview(text: String) -> Result<Value, String> {
     match peek_kind(&text)?.as_str() {
         "perception-profile" => {
             let doc = PerceptionProfileDoc::from_json(&text)?;
@@ -1765,9 +1667,6 @@ pub fn ambience_profile_import(
     text: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     let domain = match peek_kind(&text)?.as_str() {
         "perception-profile" => {
             let doc = PerceptionProfileDoc::from_json(&text)?;
@@ -1842,9 +1741,6 @@ pub fn ambience_profile_set_enabled(
     enabled: bool,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.bundle.set_enabled(&domain, &id, enabled)?;
     rt.persist_bundle();
     drop(rt);
@@ -1863,9 +1759,6 @@ pub fn ambience_profile_set_weight(
     weight: f32,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.bundle.set_weight(&domain, &id, weight)?;
     rt.persist_bundle();
     drop(rt);
@@ -1883,9 +1776,6 @@ pub fn ambience_profile_remove(
     id: String,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.bundle.remove_profile(&domain, &id)?;
     rt.persist_bundle();
     drop(rt);
@@ -1902,9 +1792,6 @@ pub fn ambience_spatial_set_enabled(
     enabled: bool,
 ) -> Result<Value, String> {
     let mut rt = lock(&state);
-    if !rt.settings.unlocked {
-        return Err("locked".into());
-    }
     rt.settings.spatial_enabled = enabled;
     rt.engine.set_spatial_enabled(enabled);
     rt.persist();

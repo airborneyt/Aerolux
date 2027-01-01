@@ -8,7 +8,7 @@
 //!   arbiter                     -> who may drive which device
 //!   output                      -> per-device writers (the Device Output Service)
 //!   engine                      -> session lifecycle, fades, layer stack
-//!   settings                    -> unlock state and the secret code
+//!   settings                    -> persisted settings
 
 pub mod commands;
 pub mod midir_sink;
