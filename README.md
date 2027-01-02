@@ -16,7 +16,7 @@ Two powerful creative environments power Aerolux: **Velocity** and **Kinetic**. 
 
 Velocity is a supercharged gradient builder designed for Launchpad-compatible palettes.
 
-<img width="1437" height="855" alt="Aerolux - Velocity Editor" src="https://github.com/user-attachments/assets/b31abea2-33ea-4b4d-bd17-fd313d7f1733" />
+<img width="3072" height="1728" alt="Aerolux – Velocity Editor" src="https://github.com/user-attachments/assets/98de4d88-3dbf-4d4f-988e-5bb91758cc32" />
 
 Featuring a suite of mathematical algorithms, Velocity can generate smooth, precise gradients from virtually any combination of colours. With support for multiple colours and accurate transitions across Aerolux's fixed 128-colour palette [1], Velocity gives you precise control over how your Launchpad's colours are constructed and displayed.
 
@@ -34,7 +34,7 @@ With optional support for **Airbot**, Aerolux's locally integrated LLM, Velocity
 
 Kinetic separates your creative workspace from the physical limitations of your Launchpad through an entirely new workflow.
 
-<img width="1437" height="855" alt="Aerolux - Kinetic Editor" src="https://github.com/user-attachments/assets/0f9f4be7-57b1-4faf-abe2-9ae177882b70" />
+<img width="3072" height="1728" alt="Aerolux – Kinetic Editor" src="https://github.com/user-attachments/assets/a4b5808e-c8fb-4926-8a7c-92ba23b86eb7" />
 
 The **Canvas engine** is a lightweight visual processing environment designed to make complex, multi-Launchpad lightshows possible without significant performance overhead.
 
